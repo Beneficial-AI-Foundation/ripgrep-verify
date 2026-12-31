@@ -292,4 +292,280 @@ recall process.CommandReader.drop_spec
       ∃ res : core.result.Result Unit IoErr,
         CommandClosePost chv iv self res self' ⦄
 
+-- === Axiom guards (verified by Lean kernel via #guard_msgs) ===
+
+/--
+info: 'grep_cli.process.CommandError.from_io_error_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.io.error.Error]
+-/
+#guard_msgs in
+#print axioms process.CommandError.from_io_error_spec
+
+/--
+info: 'grep_cli.process.CommandError.into_io_error_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ io_err_other,
+ Shared0T.Insts.CoreFmtDisplay.fmt,
+ Str.Insts.AllocBorrowToOwnedString.to_owned,
+ Str.Insts.CoreFmtDisplay.fmt,
+ alloc.str.Str.repeat,
+ alloc.string.String.from_utf8_lossy,
+ core.io.error.Error,
+ core.num.error.ParseIntError,
+ core.str.Str.is_empty,
+ core.str.Str.trim,
+ alloc.borrow.Cow.Insts.CoreOpsDerefDeref.deref,
+ alloc.string.String.Insts.CoreBorrowBorrowStr.borrow,
+ alloc.string.String.Insts.CoreFmtDebug.fmt,
+ alloc.string.String.Insts.CoreFmtDisplay.fmt,
+ core.io.error.Error.Insts.CoreFmtDebug.fmt,
+ core.io.error.Error.Insts.CoreFmtDisplay.fmt,
+ core.num.error.ParseIntError.Insts.CoreFmtDebug.fmt,
+ core.num.error.ParseIntError.Insts.CoreFmtDisplay.fmt]
+-/
+#guard_msgs in
+#print axioms process.CommandError.into_io_error_spec
+
+/--
+info: 'grep_cli.process.CommandReaderBuilder.default_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms process.CommandReaderBuilder.default_spec
+
+/--
+info: 'grep_cli.process.CommandReaderBuilder.new_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms process.CommandReaderBuilder.new_spec
+
+/--
+info: 'grep_cli.process.CommandReaderBuilder.async_stderr_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms process.CommandReaderBuilder.async_stderr_spec
+
+/--
+info: 'grep_cli.process.CommandReaderBuilder.build_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ process.child_take_stderr,
+ process.child_take_stdout,
+ process.stderr_to_command_error,
+ std.path.Path,
+ std.path.PathBuf,
+ Child,
+ ChildStderr,
+ ChildStdout,
+ Command,
+ Stdio,
+ Shared0T.Insts.CoreConvertAsRef.as_ref,
+ SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter,
+ core.io.error.Error,
+ std.ffi.os_str.OsStr,
+ std.ffi.os_str.OsString,
+ Command.arg,
+ Command.args,
+ Command.new,
+ Command.spawn,
+ Command.stderr,
+ Command.stdout,
+ Stdio.piped,
+ std.thread.functions.spawn,
+ std.thread.join_handle.JoinHandle,
+ std.path.Path.Insts.CoreConvertAsRefOsStr.as_ref,
+ std.path.PathBuf.Insts.CoreConvertAsRefOsStr.as_ref,
+ std.ffi.os_str.OsString.Insts.CoreConvertAsRefOsStr.as_ref]
+-/
+#guard_msgs in
+#print axioms process.CommandReaderBuilder.build_spec
+
+/--
+info: 'grep_cli.process.CommandReader.new_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ process.child_take_stderr,
+ process.child_take_stdout,
+ process.stderr_to_command_error,
+ std.path.Path,
+ std.path.PathBuf,
+ Child,
+ ChildStderr,
+ ChildStdout,
+ Command,
+ Stdio,
+ Shared0T.Insts.CoreConvertAsRef.as_ref,
+ SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter,
+ core.io.error.Error,
+ std.ffi.os_str.OsStr,
+ std.ffi.os_str.OsString,
+ Command.arg,
+ Command.args,
+ Command.new,
+ Command.spawn,
+ Command.stderr,
+ Command.stdout,
+ Stdio.piped,
+ std.thread.functions.spawn,
+ std.thread.join_handle.JoinHandle,
+ std.path.Path.Insts.CoreConvertAsRefOsStr.as_ref,
+ std.path.PathBuf.Insts.CoreConvertAsRefOsStr.as_ref,
+ std.ffi.os_str.OsString.Insts.CoreConvertAsRefOsStr.as_ref]
+-/
+#guard_msgs in
+#print axioms process.CommandReader.new_spec
+
+/--
+info: 'grep_cli.process.CommandReader.close_idempotent_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ io_err_other,
+ process.child_take_stdout,
+ process.join_stderr_handle,
+ process.stderr_to_command_error,
+ core.mem.drop,
+ Child,
+ ChildStderr,
+ ChildStdout,
+ ExitStatus,
+ Shared0T.Insts.CoreFmtDisplay.fmt,
+ Str.Insts.AllocBorrowToOwnedString.to_owned,
+ Str.Insts.CoreFmtDisplay.fmt,
+ alloc.str.Str.repeat,
+ alloc.string.String.from_utf8_lossy,
+ core.io.error.Error,
+ core.str.Str.is_empty,
+ core.str.Str.trim,
+ Child.wait,
+ ExitStatus.success,
+ std.thread.join_handle.JoinHandle,
+ alloc.borrow.Cow.Insts.CoreOpsDerefDeref.deref,
+ alloc.string.String.Insts.CoreBorrowBorrowStr.borrow,
+ alloc.string.String.Insts.CoreFmtDisplay.fmt,
+ core.io.error.Error.Insts.CoreFmtDebug.fmt,
+ core.io.error.Error.Insts.CoreFmtDisplay.fmt]
+-/
+#guard_msgs in
+#print axioms process.CommandReader.close_idempotent_spec
+
+/--
+info: 'grep_cli.process.CommandReader.close_active_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ io_err_other,
+ process.child_take_stdout,
+ process.join_stderr_handle,
+ process.stderr_to_command_error,
+ core.hint.must_use,
+ core.mem.drop,
+ Child,
+ ChildStderr,
+ ChildStdout,
+ ExitStatus,
+ Shared0T.Insts.CoreFmtDisplay.fmt,
+ Str.Insts.AllocBorrowToOwnedString.to_owned,
+ Str.Insts.CoreFmtDisplay.fmt,
+ alloc.str.Str.repeat,
+ alloc.string.String.from_utf8_lossy,
+ core.io.error.Error,
+ core.num.error.ParseIntError,
+ core.str.Str.is_empty,
+ core.str.Str.trim,
+ Child.wait,
+ ExitStatus.success,
+ std.thread.join_handle.JoinHandle,
+ alloc.borrow.Cow.Insts.CoreOpsDerefDeref.deref,
+ alloc.string.String.Insts.CoreBorrowBorrowStr.borrow,
+ alloc.string.String.Insts.CoreFmtDebug.fmt,
+ alloc.string.String.Insts.CoreFmtDisplay.fmt,
+ core.io.error.Error.Insts.CoreFmtDebug.fmt,
+ core.io.error.Error.Insts.CoreFmtDisplay.fmt,
+ core.num.error.ParseIntError.Insts.CoreFmtDebug.fmt,
+ core.num.error.ParseIntError.Insts.CoreFmtDisplay.fmt]
+-/
+#guard_msgs in
+#print axioms process.CommandReader.close_active_spec
+
+/--
+info: 'grep_cli.process.CommandReader.read_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ io_err_other,
+ process.child_read_stdout,
+ process.child_take_stdout,
+ process.join_stderr_handle,
+ process.stderr_to_command_error,
+ core.hint.must_use,
+ core.mem.drop,
+ Child,
+ ChildStderr,
+ ChildStdout,
+ ExitStatus,
+ Shared0T.Insts.CoreFmtDisplay.fmt,
+ Str.Insts.AllocBorrowToOwnedString.to_owned,
+ Str.Insts.CoreFmtDisplay.fmt,
+ alloc.str.Str.repeat,
+ alloc.string.String.from_utf8_lossy,
+ core.io.error.Error,
+ core.num.error.ParseIntError,
+ core.str.Str.is_empty,
+ core.str.Str.trim,
+ Child.wait,
+ ExitStatus.success,
+ std.thread.join_handle.JoinHandle,
+ alloc.borrow.Cow.Insts.CoreOpsDerefDeref.deref,
+ alloc.string.String.Insts.CoreBorrowBorrowStr.borrow,
+ alloc.string.String.Insts.CoreFmtDebug.fmt,
+ alloc.string.String.Insts.CoreFmtDisplay.fmt,
+ core.io.error.Error.Insts.CoreFmtDebug.fmt,
+ core.io.error.Error.Insts.CoreFmtDisplay.fmt,
+ core.num.error.ParseIntError.Insts.CoreFmtDebug.fmt,
+ core.num.error.ParseIntError.Insts.CoreFmtDisplay.fmt]
+-/
+#guard_msgs in
+#print axioms process.CommandReader.read_spec
+
+/--
+info: 'grep_cli.process.CommandReader.drop_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ io_err_other,
+ process.child_take_stdout,
+ process.join_stderr_handle,
+ process.log_warn_err,
+ process.stderr_to_command_error,
+ core.hint.must_use,
+ core.mem.drop,
+ Child,
+ ChildStderr,
+ ChildStdout,
+ ExitStatus,
+ Shared0T.Insts.CoreFmtDisplay.fmt,
+ Str.Insts.AllocBorrowToOwnedString.to_owned,
+ Str.Insts.CoreFmtDisplay.fmt,
+ alloc.str.Str.repeat,
+ alloc.string.String.from_utf8_lossy,
+ core.io.error.Error,
+ core.num.error.ParseIntError,
+ core.str.Str.is_empty,
+ core.str.Str.trim,
+ Child.wait,
+ ExitStatus.success,
+ std.thread.join_handle.JoinHandle,
+ alloc.borrow.Cow.Insts.CoreOpsDerefDeref.deref,
+ alloc.string.String.Insts.CoreBorrowBorrowStr.borrow,
+ alloc.string.String.Insts.CoreFmtDebug.fmt,
+ alloc.string.String.Insts.CoreFmtDisplay.fmt,
+ core.io.error.Error.Insts.CoreFmtDebug.fmt,
+ core.io.error.Error.Insts.CoreFmtDisplay.fmt,
+ core.num.error.ParseIntError.Insts.CoreFmtDebug.fmt,
+ core.num.error.ParseIntError.Insts.CoreFmtDisplay.fmt]
+-/
+#guard_msgs in
+#print axioms process.CommandReader.drop_spec
+
+-- === End axiom guards ===
+
 end grep_cli

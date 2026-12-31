@@ -279,4 +279,352 @@ recall wtr.StandardStream.is_synchronous_spec
       | .LineBuffered s => b = vStd.isSync s
       | .BlockBuffered s => b = vBuf.isSync s ⦄
 
+-- === Axiom guards (verified by Lean kernel via #guard_msgs) ===
+
+/--
+info: 'grep_cli.wtr.stdout_buffered_line_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ termcolor.BufferedStandardStream,
+ termcolor.ColorSpec,
+ termcolor.HyperlinkSpec,
+ termcolor.StandardStream,
+ termcolor.BufferedStandardStream.stdout,
+ termcolor.StandardStream.stdout,
+ core.io.error.Error,
+ termcolor.BufferedStandardStream.Insts.CoreIoWriteWrite.flush,
+ termcolor.BufferedStandardStream.Insts.CoreIoWriteWrite.write,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.is_synchronous,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.reset,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.set_color,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.set_hyperlink,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.supports_color,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.supports_hyperlinks,
+ termcolor.StandardStream.Insts.CoreIoWriteWrite.flush,
+ termcolor.StandardStream.Insts.CoreIoWriteWrite.write,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.is_synchronous,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.reset,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.set_color,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.set_hyperlink,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.supports_color,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.supports_hyperlinks]
+-/
+#guard_msgs in
+#print axioms wtr.stdout_buffered_line_spec
+
+/--
+info: 'grep_cli.wtr.stdout_buffered_block_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ termcolor.BufferedStandardStream,
+ termcolor.ColorSpec,
+ termcolor.HyperlinkSpec,
+ termcolor.StandardStream,
+ termcolor.BufferedStandardStream.stdout,
+ termcolor.StandardStream.stdout,
+ core.io.error.Error,
+ termcolor.BufferedStandardStream.Insts.CoreIoWriteWrite.flush,
+ termcolor.BufferedStandardStream.Insts.CoreIoWriteWrite.write,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.is_synchronous,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.reset,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.set_color,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.set_hyperlink,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.supports_color,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.supports_hyperlinks,
+ termcolor.StandardStream.Insts.CoreIoWriteWrite.flush,
+ termcolor.StandardStream.Insts.CoreIoWriteWrite.write,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.is_synchronous,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.reset,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.set_color,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.set_hyperlink,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.supports_color,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.supports_hyperlinks]
+-/
+#guard_msgs in
+#print axioms wtr.stdout_buffered_block_spec
+
+/--
+info: 'grep_cli.wtr.stdout_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ termcolor.BufferedStandardStream,
+ termcolor.ColorSpec,
+ termcolor.HyperlinkSpec,
+ termcolor.StandardStream,
+ termcolor.BufferedStandardStream.stdout,
+ termcolor.StandardStream.stdout,
+ core.io.error.Error,
+ stdio.Stdout,
+ stdio.stdout,
+ termcolor.BufferedStandardStream.Insts.CoreIoWriteWrite.flush,
+ termcolor.BufferedStandardStream.Insts.CoreIoWriteWrite.write,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.is_synchronous,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.reset,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.set_color,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.set_hyperlink,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.supports_color,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.supports_hyperlinks,
+ termcolor.StandardStream.Insts.CoreIoWriteWrite.flush,
+ termcolor.StandardStream.Insts.CoreIoWriteWrite.write,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.is_synchronous,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.reset,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.set_color,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.set_hyperlink,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.supports_color,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.supports_hyperlinks,
+ StdIoStdioIsTerminal.is_terminal]
+-/
+#guard_msgs in
+#print axioms wtr.stdout_spec
+
+/--
+info: 'grep_cli.wtr.StandardStream.write_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ termcolor.BufferedStandardStream,
+ termcolor.ColorSpec,
+ termcolor.HyperlinkSpec,
+ termcolor.StandardStream,
+ termcolor.BufferedStandardStream.stdout,
+ termcolor.StandardStream.stdout,
+ core.io.error.Error,
+ termcolor.BufferedStandardStream.Insts.CoreIoWriteWrite.flush,
+ termcolor.BufferedStandardStream.Insts.CoreIoWriteWrite.write,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.is_synchronous,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.reset,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.set_color,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.set_hyperlink,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.supports_color,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.supports_hyperlinks,
+ termcolor.StandardStream.Insts.CoreIoWriteWrite.flush,
+ termcolor.StandardStream.Insts.CoreIoWriteWrite.write,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.is_synchronous,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.reset,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.set_color,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.set_hyperlink,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.supports_color,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.supports_hyperlinks]
+-/
+#guard_msgs in
+#print axioms wtr.StandardStream.write_spec
+
+/--
+info: 'grep_cli.wtr.StandardStream.flush_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ termcolor.BufferedStandardStream,
+ termcolor.ColorSpec,
+ termcolor.HyperlinkSpec,
+ termcolor.StandardStream,
+ termcolor.BufferedStandardStream.stdout,
+ termcolor.StandardStream.stdout,
+ core.io.error.Error,
+ termcolor.BufferedStandardStream.Insts.CoreIoWriteWrite.flush,
+ termcolor.BufferedStandardStream.Insts.CoreIoWriteWrite.write,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.is_synchronous,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.reset,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.set_color,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.set_hyperlink,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.supports_color,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.supports_hyperlinks,
+ termcolor.StandardStream.Insts.CoreIoWriteWrite.flush,
+ termcolor.StandardStream.Insts.CoreIoWriteWrite.write,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.is_synchronous,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.reset,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.set_color,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.set_hyperlink,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.supports_color,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.supports_hyperlinks]
+-/
+#guard_msgs in
+#print axioms wtr.StandardStream.flush_spec
+
+/--
+info: 'grep_cli.wtr.StandardStream.supports_color_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ termcolor.BufferedStandardStream,
+ termcolor.ColorSpec,
+ termcolor.HyperlinkSpec,
+ termcolor.StandardStream,
+ termcolor.BufferedStandardStream.stdout,
+ termcolor.StandardStream.stdout,
+ core.io.error.Error,
+ termcolor.BufferedStandardStream.Insts.CoreIoWriteWrite.flush,
+ termcolor.BufferedStandardStream.Insts.CoreIoWriteWrite.write,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.is_synchronous,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.reset,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.set_color,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.set_hyperlink,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.supports_color,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.supports_hyperlinks,
+ termcolor.StandardStream.Insts.CoreIoWriteWrite.flush,
+ termcolor.StandardStream.Insts.CoreIoWriteWrite.write,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.is_synchronous,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.reset,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.set_color,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.set_hyperlink,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.supports_color,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.supports_hyperlinks]
+-/
+#guard_msgs in
+#print axioms wtr.StandardStream.supports_color_spec
+
+/--
+info: 'grep_cli.wtr.StandardStream.supports_hyperlinks_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ termcolor.BufferedStandardStream,
+ termcolor.ColorSpec,
+ termcolor.HyperlinkSpec,
+ termcolor.StandardStream,
+ termcolor.BufferedStandardStream.stdout,
+ termcolor.StandardStream.stdout,
+ core.io.error.Error,
+ termcolor.BufferedStandardStream.Insts.CoreIoWriteWrite.flush,
+ termcolor.BufferedStandardStream.Insts.CoreIoWriteWrite.write,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.is_synchronous,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.reset,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.set_color,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.set_hyperlink,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.supports_color,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.supports_hyperlinks,
+ termcolor.StandardStream.Insts.CoreIoWriteWrite.flush,
+ termcolor.StandardStream.Insts.CoreIoWriteWrite.write,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.is_synchronous,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.reset,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.set_color,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.set_hyperlink,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.supports_color,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.supports_hyperlinks]
+-/
+#guard_msgs in
+#print axioms wtr.StandardStream.supports_hyperlinks_spec
+
+/--
+info: 'grep_cli.wtr.StandardStream.set_color_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ termcolor.BufferedStandardStream,
+ termcolor.ColorSpec,
+ termcolor.HyperlinkSpec,
+ termcolor.StandardStream,
+ termcolor.BufferedStandardStream.stdout,
+ termcolor.StandardStream.stdout,
+ core.io.error.Error,
+ termcolor.BufferedStandardStream.Insts.CoreIoWriteWrite.flush,
+ termcolor.BufferedStandardStream.Insts.CoreIoWriteWrite.write,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.is_synchronous,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.reset,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.set_color,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.set_hyperlink,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.supports_color,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.supports_hyperlinks,
+ termcolor.StandardStream.Insts.CoreIoWriteWrite.flush,
+ termcolor.StandardStream.Insts.CoreIoWriteWrite.write,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.is_synchronous,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.reset,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.set_color,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.set_hyperlink,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.supports_color,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.supports_hyperlinks]
+-/
+#guard_msgs in
+#print axioms wtr.StandardStream.set_color_spec
+
+/--
+info: 'grep_cli.wtr.StandardStream.set_hyperlink_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ termcolor.BufferedStandardStream,
+ termcolor.ColorSpec,
+ termcolor.HyperlinkSpec,
+ termcolor.StandardStream,
+ termcolor.BufferedStandardStream.stdout,
+ termcolor.StandardStream.stdout,
+ core.io.error.Error,
+ termcolor.BufferedStandardStream.Insts.CoreIoWriteWrite.flush,
+ termcolor.BufferedStandardStream.Insts.CoreIoWriteWrite.write,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.is_synchronous,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.reset,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.set_color,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.set_hyperlink,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.supports_color,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.supports_hyperlinks,
+ termcolor.StandardStream.Insts.CoreIoWriteWrite.flush,
+ termcolor.StandardStream.Insts.CoreIoWriteWrite.write,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.is_synchronous,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.reset,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.set_color,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.set_hyperlink,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.supports_color,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.supports_hyperlinks]
+-/
+#guard_msgs in
+#print axioms wtr.StandardStream.set_hyperlink_spec
+
+/--
+info: 'grep_cli.wtr.StandardStream.reset_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ termcolor.BufferedStandardStream,
+ termcolor.ColorSpec,
+ termcolor.HyperlinkSpec,
+ termcolor.StandardStream,
+ termcolor.BufferedStandardStream.stdout,
+ termcolor.StandardStream.stdout,
+ core.io.error.Error,
+ termcolor.BufferedStandardStream.Insts.CoreIoWriteWrite.flush,
+ termcolor.BufferedStandardStream.Insts.CoreIoWriteWrite.write,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.is_synchronous,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.reset,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.set_color,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.set_hyperlink,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.supports_color,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.supports_hyperlinks,
+ termcolor.StandardStream.Insts.CoreIoWriteWrite.flush,
+ termcolor.StandardStream.Insts.CoreIoWriteWrite.write,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.is_synchronous,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.reset,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.set_color,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.set_hyperlink,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.supports_color,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.supports_hyperlinks]
+-/
+#guard_msgs in
+#print axioms wtr.StandardStream.reset_spec
+
+/--
+info: 'grep_cli.wtr.StandardStream.is_synchronous_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ termcolor.BufferedStandardStream,
+ termcolor.ColorSpec,
+ termcolor.HyperlinkSpec,
+ termcolor.StandardStream,
+ termcolor.BufferedStandardStream.stdout,
+ termcolor.StandardStream.stdout,
+ core.io.error.Error,
+ termcolor.BufferedStandardStream.Insts.CoreIoWriteWrite.flush,
+ termcolor.BufferedStandardStream.Insts.CoreIoWriteWrite.write,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.is_synchronous,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.reset,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.set_color,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.set_hyperlink,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.supports_color,
+ termcolor.BufferedStandardStream.Insts.TermcolorWriteColor.supports_hyperlinks,
+ termcolor.StandardStream.Insts.CoreIoWriteWrite.flush,
+ termcolor.StandardStream.Insts.CoreIoWriteWrite.write,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.is_synchronous,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.reset,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.set_color,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.set_hyperlink,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.supports_color,
+ termcolor.StandardStream.Insts.TermcolorWriteColor.supports_hyperlinks]
+-/
+#guard_msgs in
+#print axioms wtr.StandardStream.is_synchronous_spec
+
+-- === End axiom guards ===
+
 end grep_cli

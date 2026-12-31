@@ -866,4 +866,572 @@ recall Matcher.captures_iter_default_spec {M F C E : Type}
     Matcher.captures_iter.default inst fnInst self haystack caps matched ⦃
       ((r, c) : core.result.Result Unit E × C) => P r c ⦄
 
+-- === Axiom guards (verified by Lean kernel via #guard_msgs) ===
+
+/--
+info: 'grep_matcher.Match.new_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Match.new_spec
+
+/--
+info: 'grep_matcher.Match.new_panic' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Match.new_panic
+
+/--
+info: 'grep_matcher.Match.zero_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Match.zero_spec
+
+/--
+info: 'grep_matcher.Match.impl.start_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Match.impl.start_spec
+
+/--
+info: 'grep_matcher.Match.impl.end_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Match.impl.end_spec
+
+/--
+info: 'grep_matcher.Match.with_start_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Match.with_start_spec
+
+/--
+info: 'grep_matcher.Match.with_start_panic' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Match.with_start_panic
+
+/--
+info: 'grep_matcher.Match.with_end_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Match.with_end_spec
+
+/--
+info: 'grep_matcher.Match.with_end_panic' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Match.with_end_panic
+
+/--
+info: 'grep_matcher.Match.offset_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Match.offset_spec
+
+/--
+info: 'grep_matcher.Match.offset_overflow' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Match.offset_overflow
+
+/--
+info: 'grep_matcher.Match.len_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Match.len_spec
+
+/--
+info: 'grep_matcher.Match.len_underflow' depends on axioms: [propext, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Match.len_underflow
+
+/--
+info: 'grep_matcher.Match.is_empty_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Match.is_empty_spec
+
+/--
+info: 'grep_matcher.Match.eq_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Match.eq_spec
+
+/--
+info: 'grep_matcher.SliceU8.index_match_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms SliceU8.index_match_spec
+
+/--
+info: 'grep_matcher.SliceU8.index_match_panic' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms SliceU8.index_match_panic
+
+/--
+info: 'grep_matcher.SliceU8.index_mut_match_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms SliceU8.index_mut_match_spec
+
+/--
+info: 'grep_matcher.SliceU8.index_mut_match_panic' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms SliceU8.index_mut_match_panic
+
+/--
+info: 'grep_matcher.Str.index_match_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ CoreOpsIndexIndex.index,
+ core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr.get,
+ core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr.get_mut,
+ core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr.get_unchecked,
+ core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr.get_unchecked_mut,
+ core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr.index,
+ core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr.index_mut]
+-/
+#guard_msgs in
+#print axioms Str.index_match_spec
+
+/--
+info: 'grep_matcher.Str.index_match_panic' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ CoreOpsIndexIndex.index,
+ core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr.get,
+ core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr.get_mut,
+ core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr.get_unchecked,
+ core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr.get_unchecked_mut,
+ core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr.index,
+ core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr.index_mut]
+-/
+#guard_msgs in
+#print axioms Str.index_match_panic
+
+/--
+info: 'grep_matcher.LineTerminator.byte_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms LineTerminator.byte_spec
+
+/--
+info: 'grep_matcher.LineTerminator.crlf_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms LineTerminator.crlf_spec
+
+/--
+info: 'grep_matcher.LineTerminator.is_crlf_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms LineTerminator.is_crlf_spec
+
+/--
+info: 'grep_matcher.LineTerminator.as_byte_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms LineTerminator.as_byte_spec
+
+/--
+info: 'grep_matcher.LineTerminator.as_bytes_crlf_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.slice.raw.from_ref]
+-/
+#guard_msgs in
+#print axioms LineTerminator.as_bytes_crlf_spec
+
+/--
+info: 'grep_matcher.LineTerminator.as_bytes_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ U32.Insts.CoreStrTraitsFromStrParseIntError.from_str,
+ core.num.error.ParseIntError,
+ core.option.Option.map_or,
+ core.slice.Slice.last,
+ core.slice.raw.from_ref,
+ core.str.Str.parse,
+ core.str.converts.from_utf8,
+ core.str.error.Utf8Error,
+ core.option.Option.Insts.CoreCmpPartialEqOption.eq]
+-/
+#guard_msgs in
+#print axioms LineTerminator.as_bytes_spec
+
+/--
+info: 'grep_matcher.LineTerminator.is_suffix_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ U32.Insts.CoreStrTraitsFromStrParseIntError.from_str,
+ core.num.error.ParseIntError,
+ core.option.Option.map_or,
+ core.slice.Slice.last,
+ core.slice.raw.from_ref,
+ core.str.Str.parse,
+ core.str.converts.from_utf8,
+ core.str.error.Utf8Error,
+ core.option.Option.Insts.CoreCmpPartialEqOption.eq]
+-/
+#guard_msgs in
+#print axioms LineTerminator.is_suffix_spec
+
+/--
+info: 'grep_matcher.LineTerminator.default_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms LineTerminator.default_spec
+
+/--
+info: 'grep_matcher.LineTerminator.eq_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms LineTerminator.eq_spec
+
+/--
+info: 'grep_matcher.ByteSet.empty_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms ByteSet.empty_spec
+
+/--
+info: 'grep_matcher.ByteSet.full_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms ByteSet.full_spec
+
+/--
+info: 'grep_matcher.ByteSet.contains_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms ByteSet.contains_spec
+
+/--
+info: 'grep_matcher.ByteSet.add_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms ByteSet.add_spec
+
+/--
+info: 'grep_matcher.ByteSet.add_all_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms ByteSet.add_all_spec
+
+/--
+info: 'grep_matcher.ByteSet.remove_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms ByteSet.remove_spec
+
+/--
+info: 'grep_matcher.ByteSet.remove_all_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms ByteSet.remove_all_spec
+
+/--
+info: 'grep_matcher.NoCaptures.new_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms NoCaptures.new_spec
+
+/--
+info: 'grep_matcher.NoCaptures.len_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms NoCaptures.len_spec
+
+/--
+info: 'grep_matcher.NoCaptures.get_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms NoCaptures.get_spec
+
+/--
+info: 'grep_matcher.NoCaptures.as_match_panic' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ memchr_1.memchr.memchr,
+ U32.Insts.CoreStrTraitsFromStrParseIntError.from_str,
+ core.num.error.ParseIntError,
+ core.option.Option.map_or,
+ core.str.Str.parse,
+ core.str.converts.from_utf8,
+ core.str.error.Utf8Error,
+ alloc.vec.Vec.Insts.CoreIterTraitsCollectExtendSharedAT.extend,
+ core.str.error.Utf8Error.Insts.CoreFmtDebug.fmt]
+-/
+#guard_msgs in
+#print axioms NoCaptures.as_match_panic
+
+/--
+info: 'grep_matcher.NoCaptures.is_empty_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ memchr_1.memchr.memchr,
+ U32.Insts.CoreStrTraitsFromStrParseIntError.from_str,
+ core.num.error.ParseIntError,
+ core.option.Option.map_or,
+ core.str.Str.parse,
+ core.str.converts.from_utf8,
+ core.str.error.Utf8Error,
+ alloc.vec.Vec.Insts.CoreIterTraitsCollectExtendSharedAT.extend,
+ core.str.error.Utf8Error.Insts.CoreFmtDebug.fmt]
+-/
+#guard_msgs in
+#print axioms NoCaptures.is_empty_spec
+
+/--
+info: 'grep_matcher.Captures.as_match_default_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Captures.as_match_default_spec
+
+/--
+info: 'grep_matcher.Captures.as_match_default_panic' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Captures.as_match_default_panic
+
+/--
+info: 'grep_matcher.Captures.is_empty_default_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Captures.is_empty_default_spec
+
+/--
+info: 'grep_matcher.Captures.interpolate_default_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ memchr_1.memchr.memchr,
+ U32.Insts.CoreStrTraitsFromStrParseIntError.from_str,
+ core.num.error.ParseIntError,
+ core.option.Option.map_or,
+ core.slice.Slice.last,
+ core.slice.raw.from_ref,
+ core.str.Str.parse,
+ core.str.converts.from_utf8,
+ core.str.error.Utf8Error,
+ alloc.vec.Vec.Insts.CoreIterTraitsCollectExtendSharedAT.extend,
+ core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+ core.str.error.Utf8Error.Insts.CoreFmtDebug.fmt]
+-/
+#guard_msgs in
+#print axioms Captures.interpolate_default_spec
+
+/--
+info: 'grep_matcher.Captures.interpolate_default_oob_panic' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ memchr_1.memchr.memchr,
+ U32.Insts.CoreStrTraitsFromStrParseIntError.from_str,
+ core.num.error.ParseIntError,
+ core.option.Option.map_or,
+ core.slice.Slice.last,
+ core.slice.raw.from_ref,
+ core.str.Str.parse,
+ core.str.converts.from_utf8,
+ core.str.error.Utf8Error,
+ alloc.vec.Vec.Insts.CoreIterTraitsCollectExtendSharedAT.extend,
+ core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+ core.str.error.Utf8Error.Insts.CoreFmtDebug.fmt]
+-/
+#guard_msgs in
+#print axioms Captures.interpolate_default_oob_panic
+
+/--
+info: 'grep_matcher.NoError.description_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms NoError.description_spec
+
+/--
+info: 'grep_matcher.NoError.eq_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms NoError.eq_spec
+
+/--
+info: 'grep_matcher.NoError.display_panic' depends on axioms: [propext, Quot.sound]
+-/
+#guard_msgs in
+#print axioms NoError.display_panic
+
+/--
+info: 'grep_matcher.NoError.into_io_error_panic' depends on axioms: [propext, Quot.sound, core.io.error.Error]
+-/
+#guard_msgs in
+#print axioms NoError.into_io_error_panic
+
+/--
+info: 'grep_matcher.Matcher.capture_count_default_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Matcher.capture_count_default_spec
+
+/--
+info: 'grep_matcher.Matcher.capture_index_default_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Matcher.capture_index_default_spec
+
+/--
+info: 'grep_matcher.Matcher.captures_at_default_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Matcher.captures_at_default_spec
+
+/--
+info: 'grep_matcher.Matcher.non_matching_bytes_default_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Matcher.non_matching_bytes_default_spec
+
+/--
+info: 'grep_matcher.Matcher.line_terminator_default_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Matcher.line_terminator_default_spec
+
+/--
+info: 'grep_matcher.Matcher.find_default_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Matcher.find_default_spec
+
+/--
+info: 'grep_matcher.Matcher.captures_default_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Matcher.captures_default_spec
+
+/--
+info: 'grep_matcher.Matcher.shortest_match_at_default_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Matcher.shortest_match_at_default_spec
+
+/--
+info: 'grep_matcher.Matcher.shortest_match_default_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Matcher.shortest_match_default_spec
+
+/--
+info: 'grep_matcher.Matcher.is_match_at_default_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Matcher.is_match_at_default_spec
+
+/--
+info: 'grep_matcher.Matcher.is_match_default_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Matcher.is_match_default_spec
+
+/--
+info: 'grep_matcher.Matcher.find_candidate_line_default_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Matcher.find_candidate_line_default_spec
+
+/--
+info: 'grep_matcher.Matcher.try_find_iter_at_default_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ U32.Insts.CoreStrTraitsFromStrParseIntError.from_str,
+ core.num.error.ParseIntError,
+ core.option.Option.map_or,
+ core.slice.Slice.last,
+ core.slice.raw.from_ref,
+ core.str.Str.parse,
+ core.str.converts.from_utf8,
+ core.str.error.Utf8Error,
+ core.option.Option.Insts.CoreCmpPartialEqOption.eq]
+-/
+#guard_msgs in
+#print axioms Matcher.try_find_iter_at_default_spec
+
+/--
+info: 'grep_matcher.Matcher.try_find_iter_default_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Matcher.try_find_iter_default_spec
+
+/--
+info: 'grep_matcher.Matcher.try_captures_iter_at_default_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ U32.Insts.CoreStrTraitsFromStrParseIntError.from_str,
+ core.num.error.ParseIntError,
+ core.option.Option.map_or,
+ core.slice.Slice.last,
+ core.slice.raw.from_ref,
+ core.str.Str.parse,
+ core.str.converts.from_utf8,
+ core.str.error.Utf8Error,
+ core.option.Option.Insts.CoreCmpPartialEqOption.eq]
+-/
+#guard_msgs in
+#print axioms Matcher.try_captures_iter_at_default_spec
+
+/--
+info: 'grep_matcher.Matcher.try_captures_iter_at_default_missing_group0_panic' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ U32.Insts.CoreStrTraitsFromStrParseIntError.from_str,
+ core.num.error.ParseIntError,
+ core.option.Option.map_or,
+ core.slice.Slice.last,
+ core.slice.raw.from_ref,
+ core.str.Str.parse,
+ core.str.converts.from_utf8,
+ core.str.error.Utf8Error,
+ core.option.Option.Insts.CoreCmpPartialEqOption.eq]
+-/
+#guard_msgs in
+#print axioms Matcher.try_captures_iter_at_default_missing_group0_panic
+
+/--
+info: 'grep_matcher.Matcher.try_captures_iter_default_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Matcher.try_captures_iter_default_spec
+
+/--
+info: 'grep_matcher.Matcher.find_iter_at_default_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ Matcher.find_iter_at.default]
+-/
+#guard_msgs in
+#print axioms Matcher.find_iter_at_default_spec
+
+/--
+info: 'grep_matcher.Matcher.find_iter_default_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Matcher.find_iter_default_spec
+
+/--
+info: 'grep_matcher.Matcher.captures_iter_at_default_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ Matcher.captures_iter_at.default]
+-/
+#guard_msgs in
+#print axioms Matcher.captures_iter_at_default_spec
+
+/--
+info: 'grep_matcher.Matcher.captures_iter_default_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Matcher.captures_iter_default_spec
+
+-- === End axiom guards ===
+
 end grep_matcher

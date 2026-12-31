@@ -33,4 +33,19 @@ recall hostname.hostname_spec
       | .Err e1, .Err e2 => e1 = e2
       | _, _ => False ⦄
 
+-- === Axiom guards (verified by Lean kernel via #guard_msgs) ===
+
+/--
+info: 'grep_cli.hostname.hostname_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ hostname.gethostname,
+ core.io.error.Error,
+ OsString]
+-/
+#guard_msgs in
+#print axioms hostname.hostname_spec
+
+-- === End axiom guards ===
+
 end grep_cli

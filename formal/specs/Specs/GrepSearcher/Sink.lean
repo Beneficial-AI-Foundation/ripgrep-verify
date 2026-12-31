@@ -222,6 +222,376 @@ recall sinks.Bytes.matched_spec (env : GsEnv) {F : Type _}
         match mat.line_number with
         | none => missingLineNumberErrPost env self res self1
         | some ln => fnInst.call_mut self (ln, mat.bytes) = ok (res, self1) ⦄
+
+-- === Axiom guards (verified by Lean kernel via #guard_msgs) ===
+
+/--
+info: 'grep_searcher.sink.SinkError.error_io_default_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator,
+ core.io.error.Error,
+ alloc.string.ToString.Blanket.to_string,
+ core.io.error.Error.Insts.CoreFmtDisplay.fmt]
+-/
+#guard_msgs in
+#print axioms SinkError.error_io_default_spec
+
+/--
+info: 'grep_searcher.sink.SinkError.error_config_default_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator,
+ Str.Insts.AllocBorrowToOwnedString.to_owned,
+ Str.Insts.CoreFmtDisplay.fmt,
+ alloc.string.String.from_utf8_lossy,
+ core.io.error.Error,
+ alloc.string.ToString.Blanket.to_string,
+ LineTerminator.Insts.CoreFmtDebug.fmt,
+ alloc.borrow.Cow.Insts.CoreFmtDisplay.fmt,
+ alloc.string.String.Insts.CoreBorrowBorrowStr.borrow,
+ alloc.string.String.Insts.CoreFmtDisplay.fmt]
+-/
+#guard_msgs in
+#print axioms SinkError.error_config_default_spec
+
+/--
+info: 'grep_searcher.sink.IoError.error_io_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.io.error.Error]
+-/
+#guard_msgs in
+#print axioms IoError.error_io_spec
+
+/--
+info: 'grep_searcher.sink.IoError.error_message_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs.Encoding,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ ByteSet,
+ LineTerminator,
+ Match,
+ io_error_other,
+ core.cell.RefCell,
+ encoding_opaque.Encoding,
+ core.io.error.Error,
+ Utf8Error,
+ alloc.string.ToString.Blanket.to_string]
+-/
+#guard_msgs in
+#print axioms IoError.error_message_spec
+
+/--
+info: 'grep_searcher.sink.Sink.context_default_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ LineTerminator,
+ core.cell.RefCell,
+ encoding_opaque.Encoding]
+-/
+#guard_msgs in
+#print axioms Sink.context_default_spec
+
+/--
+info: 'grep_searcher.sink.Sink.context_break_default_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ LineTerminator,
+ core.cell.RefCell,
+ encoding_opaque.Encoding]
+-/
+#guard_msgs in
+#print axioms Sink.context_break_default_spec
+
+/--
+info: 'grep_searcher.sink.Sink.binary_data_default_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ LineTerminator,
+ core.cell.RefCell,
+ encoding_opaque.Encoding]
+-/
+#guard_msgs in
+#print axioms Sink.binary_data_default_spec
+
+/--
+info: 'grep_searcher.sink.Sink.begin_default_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ LineTerminator,
+ core.cell.RefCell,
+ encoding_opaque.Encoding]
+-/
+#guard_msgs in
+#print axioms Sink.begin_default_spec
+
+/--
+info: 'grep_searcher.sink.Sink.finish_default_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ LineTerminator,
+ core.cell.RefCell,
+ encoding_opaque.Encoding]
+-/
+#guard_msgs in
+#print axioms Sink.finish_default_spec
+
+/--
+info: 'grep_searcher.sink.BoxSink.matched_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ LineTerminator,
+ core.cell.RefCell,
+ encoding_opaque.Encoding,
+ core.io.error.Error]
+-/
+#guard_msgs in
+#print axioms BoxSink.matched_spec
+
+/--
+info: 'grep_searcher.sink.BoxSink.context_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ LineTerminator,
+ core.cell.RefCell,
+ encoding_opaque.Encoding,
+ core.io.error.Error]
+-/
+#guard_msgs in
+#print axioms BoxSink.context_spec
+
+/--
+info: 'grep_searcher.sink.BoxSink.context_break_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ LineTerminator,
+ core.cell.RefCell,
+ encoding_opaque.Encoding,
+ core.io.error.Error]
+-/
+#guard_msgs in
+#print axioms BoxSink.context_break_spec
+
+/--
+info: 'grep_searcher.sink.BoxSink.binary_data_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ LineTerminator,
+ core.cell.RefCell,
+ encoding_opaque.Encoding,
+ core.io.error.Error]
+-/
+#guard_msgs in
+#print axioms BoxSink.binary_data_spec
+
+/--
+info: 'grep_searcher.sink.BoxSink.begin_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ LineTerminator,
+ core.cell.RefCell,
+ encoding_opaque.Encoding,
+ core.io.error.Error]
+-/
+#guard_msgs in
+#print axioms BoxSink.begin_spec
+
+/--
+info: 'grep_searcher.sink.BoxSink.finish_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ LineTerminator,
+ core.cell.RefCell,
+ encoding_opaque.Encoding,
+ core.io.error.Error]
+-/
+#guard_msgs in
+#print axioms BoxSink.finish_spec
+
+/--
+info: 'grep_searcher.sink.SinkFinish.byte_count_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms SinkFinish.byte_count_spec
+
+/--
+info: 'grep_searcher.sink.SinkFinish.binary_byte_offset_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms SinkFinish.binary_byte_offset_spec
+
+/--
+info: 'grep_searcher.sink.SinkMatch.bytes_spec' depends on axioms: [propext, Classical.choice, Quot.sound, LineTerminator]
+-/
+#guard_msgs in
+#print axioms SinkMatch.bytes_spec
+
+/--
+info: 'grep_searcher.sink.SinkMatch.lines_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs.Encoding,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ ByteSet,
+ LineTerminator,
+ Match,
+ core.cell.RefCell,
+ ByteSet.contains,
+ LineTerminator.as_byte,
+ LineTerminator.as_bytes,
+ encoding_opaque.Encoding,
+ core.io.error.Error,
+ Utf8Error,
+ LineTerminator.Insts.CoreCloneClone.clone,
+ LineTerminator.Insts.CoreCmpPartialEqLineTerminator.eq]
+-/
+#guard_msgs in
+#print axioms SinkMatch.lines_spec
+
+/--
+info: 'grep_searcher.sink.SinkMatch.absolute_byte_offset_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator]
+-/
+#guard_msgs in
+#print axioms SinkMatch.absolute_byte_offset_spec
+
+/--
+info: 'grep_searcher.sink.SinkMatch.line_number_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator]
+-/
+#guard_msgs in
+#print axioms SinkMatch.line_number_spec
+
+/--
+info: 'grep_searcher.sink.SinkMatch.buffer_spec' depends on axioms: [propext, Classical.choice, Quot.sound, LineTerminator]
+-/
+#guard_msgs in
+#print axioms SinkMatch.buffer_spec
+
+/--
+info: 'grep_searcher.sink.SinkMatch.bytes_range_in_buffer_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator,
+ core.ops.range.Range.Insts.CoreCloneClone.clone]
+-/
+#guard_msgs in
+#print axioms SinkMatch.bytes_range_in_buffer_spec
+
+/--
+info: 'grep_searcher.sink.SinkContext.bytes_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms SinkContext.bytes_spec
+
+/--
+info: 'grep_searcher.sink.SinkContext.kind_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms SinkContext.kind_spec
+
+/--
+info: 'grep_searcher.sink.SinkContext.absolute_byte_offset_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms SinkContext.absolute_byte_offset_spec
+
+/--
+info: 'grep_searcher.sink.SinkContext.line_number_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms SinkContext.line_number_spec
+
+/--
+info: 'grep_searcher.sink.sinks.UTF8.matched_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs.Encoding,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ ByteSet,
+ LineTerminator,
+ Match,
+ io_error_other,
+ core.cell.RefCell,
+ encoding_opaque.Encoding,
+ Shared0T.Insts.CoreFmtDisplay.fmt,
+ Str.Insts.CoreFmtDisplay.fmt,
+ core.io.error.Error,
+ core.str.converts.from_utf8,
+ Utf8Error,
+ alloc.string.ToString.Blanket.to_string,
+ Utf8Error.Insts.CoreFmtDisplay.fmt]
+-/
+#guard_msgs in
+#print axioms sinks.UTF8.matched_spec
+
+/--
+info: 'grep_searcher.sink.sinks.Lossy.matched_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs.Encoding,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ ByteSet,
+ LineTerminator,
+ Match,
+ io_error_other,
+ core.cell.RefCell,
+ encoding_opaque.Encoding,
+ Shared0T.Insts.CoreFmtDisplay.fmt,
+ Str.Insts.AllocBorrowToOwnedString.to_owned,
+ Str.Insts.CoreFmtDisplay.fmt,
+ alloc.borrow.Cow.into_owned,
+ alloc.string.String.from_utf8_lossy,
+ core.io.error.Error,
+ core.str.converts.from_utf8,
+ Utf8Error,
+ alloc.string.ToString.Blanket.to_string,
+ alloc.string.String.Insts.CoreBorrowBorrowStr.borrow,
+ alloc.string.String.Insts.CoreOpsDerefDerefStr.deref]
+-/
+#guard_msgs in
+#print axioms sinks.Lossy.matched_spec
+
+/--
+info: 'grep_searcher.sink.sinks.Bytes.matched_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs.Encoding,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ ByteSet,
+ LineTerminator,
+ Match,
+ io_error_other,
+ core.cell.RefCell,
+ encoding_opaque.Encoding,
+ Shared0T.Insts.CoreFmtDisplay.fmt,
+ Str.Insts.CoreFmtDisplay.fmt,
+ core.io.error.Error,
+ Utf8Error,
+ alloc.string.ToString.Blanket.to_string]
+-/
+#guard_msgs in
+#print axioms sinks.Bytes.matched_spec
+
+-- === End axiom guards ===
+
 end RecallsBytes
 
 end Specs.GrepSearcher.Sink

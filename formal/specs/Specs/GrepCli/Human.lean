@@ -58,4 +58,60 @@ recall human.ParseSizeError.from_io_error_spec (iv : IoErrView)
     CoreConvertFromParseSizeError.from size_err ⦃ (e : IoErr) =>
       iv.kind e = .other ∧ iv.fromParseSize e = some size_err ⦄
 
+-- === Axiom guards (verified by Lean kernel via #guard_msgs) ===
+
+/--
+info: 'grep_cli.human.parse_human_readable_size_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ alloc.fmt.format,
+ Str.Insts.AllocBorrowToOwnedString.to_owned,
+ Str.Insts.CoreCmpPartialEqStr.eq,
+ Str.Insts.CoreFmtDisplay.fmt,
+ CoreStrTraitsFromStrParseIntError.from_str,
+ alloc.vec.Vec.as_slice,
+ U8.is_ascii_digit,
+ error.ParseIntError,
+ Option.ok_or_else,
+ Str.as_bytes,
+ Str.is_empty,
+ Str.parse,
+ Str.split_at,
+ alloc.string.ToString.Blanket.to_string,
+ alloc.borrow.Cow.Insts.CoreOpsDerefDeref.deref,
+ alloc.string.String.Insts.CoreBorrowBorrowStr.borrow,
+ alloc.string.String.Insts.CoreCloneClone.clone,
+ alloc.string.String.Insts.CoreOpsDerefDerefStr.deref]
+-/
+#guard_msgs in
+#print axioms human.parse_human_readable_size_spec
+
+/--
+info: 'grep_cli.human.ParseSizeError.from_io_error_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ io_err_other,
+ Shared0T.Insts.CoreFmtDisplay.fmt,
+ Str.Insts.AllocBorrowToOwnedString.to_owned,
+ Str.Insts.CoreFmtDisplay.fmt,
+ alloc.str.Str.repeat,
+ alloc.string.String.from_utf8_lossy,
+ core.io.error.Error,
+ error.ParseIntError,
+ Str.is_empty,
+ Str.trim,
+ alloc.borrow.Cow.Insts.CoreOpsDerefDeref.deref,
+ alloc.string.String.Insts.CoreBorrowBorrowStr.borrow,
+ alloc.string.String.Insts.CoreFmtDebug.fmt,
+ alloc.string.String.Insts.CoreFmtDisplay.fmt,
+ CoreFmtDebug.fmt,
+ CoreFmtDisplay.fmt,
+ error.ParseIntError.Insts.CoreFmtDebug.fmt,
+ error.ParseIntError.Insts.CoreFmtDisplay.fmt]
+-/
+#guard_msgs in
+#print axioms human.ParseSizeError.from_io_error_spec
+
+-- === End axiom guards ===
+
 end grep_cli

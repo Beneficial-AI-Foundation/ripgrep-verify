@@ -32,6 +32,10 @@ theorem hostname.hostname_spec
       | .Ok h1, .Ok h2 => h1 = h2
       | .Err e1, .Err e2 => e1 = e2
       | _, _ => False ⦄ := by
-  sorry
+  unfold hostname.hostname
+  apply WP.spec_mono h_get
+  intro r hr
+  subst hr
+  cases r <;> rfl
 
 end grep_cli

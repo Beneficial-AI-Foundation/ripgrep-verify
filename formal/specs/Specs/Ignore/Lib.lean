@@ -68,4 +68,111 @@ recall Match.or_spec {T : Type _} (self other : Match T) :
     Match.or self other ⦃ (result : Match T) =>
       result = matchOr self other ⦄
 
+-- === Axiom guards (verified by Lean kernel via #guard_msgs) ===
+
+/--
+info: 'ignore.Error.is_partial_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ std.path.PathBuf,
+ core.io.error.Error]
+-/
+#guard_msgs in
+#print axioms Error.is_partial_spec
+
+/--
+info: 'ignore.Error.is_io_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ std.path.PathBuf,
+ core.io.error.Error]
+-/
+#guard_msgs in
+#print axioms Error.is_io_spec
+
+/--
+info: 'ignore.Error.io_error_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ std.path.PathBuf,
+ core.io.error.Error]
+-/
+#guard_msgs in
+#print axioms Error.io_error_spec
+
+/--
+info: 'ignore.Error.into_io_error_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ std.path.PathBuf,
+ alloc.vec.Vec.remove,
+ core.io.error.Error]
+-/
+#guard_msgs in
+#print axioms Error.into_io_error_spec
+
+/--
+info: 'ignore.Error.depth_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ std.path.PathBuf,
+ core.io.error.Error]
+-/
+#guard_msgs in
+#print axioms Error.depth_spec
+
+/--
+info: 'ignore.Error.from_io_error_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ std.path.PathBuf,
+ core.io.error.Error]
+-/
+#guard_msgs in
+#print axioms Error.from_io_error_spec
+
+/--
+info: 'ignore.Match.is_none_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Match.is_none_spec
+
+/--
+info: 'ignore.Match.is_ignore_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Match.is_ignore_spec
+
+/--
+info: 'ignore.Match.is_whitelist_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Match.is_whitelist_spec
+
+/--
+info: 'ignore.Match.invert_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Match.invert_spec
+
+/--
+info: 'ignore.Match.inner_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Match.inner_spec
+
+/--
+info: 'ignore.Match.map_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Match.map_spec
+
+/--
+info: 'ignore.Match.or_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Match.or_spec
+
+-- === End axiom guards ===
+
 end ignore

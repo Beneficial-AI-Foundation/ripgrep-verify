@@ -36,7 +36,11 @@ theorem wtr.stdout_buffered_line_spec
       match s with
       | .LineBuffered inner => vStd.choice inner = choice ∧ vStd.trace inner = []
       | .BlockBuffered _ => False ⦄ := by
-  sorry
+  unfold wtr.stdout_buffered_line
+  apply WP.spec_bind (h_tc.1 choice)
+  intro out hout
+  simp only [WP.spec_ok]
+  exact hout
 
 /-- **Spec theorem for `grep_cli::stdout_buffered_block`**
 
@@ -54,7 +58,11 @@ theorem wtr.stdout_buffered_block_spec
       match s with
       | .LineBuffered _ => False
       | .BlockBuffered inner => vBuf.choice inner = choice ∧ vBuf.trace inner = [] ⦄ := by
-  sorry
+  unfold wtr.stdout_buffered_block
+  apply WP.spec_bind (h_tc.2.1 choice)
+  intro out hout
+  simp only [WP.spec_ok]
+  exact hout
 
 /-- **Spec theorem for `grep_cli::stdout`**
 
@@ -77,7 +85,27 @@ theorem wtr.stdout_spec
         isTty = true ∧ vStd.choice inner = choice ∧ vStd.trace inner = []
       | .BlockBuffered inner =>
         isTty = false ∧ vBuf.choice inner = choice ∧ vBuf.trace inner = [] ⦄ := by
-  sorry
+  unfold wtr.stdout
+  apply WP.spec_bind h_tty
+  intro so hso
+  apply WP.spec_bind hso
+  intro b hb
+  rw [hb]
+  cases isTty with
+  | true =>
+    simp only [↓reduceIte]
+    apply WP.spec_mono (wtr.stdout_buffered_line_spec vStd vBuf choice h_tc)
+    intro s hs
+    cases s with
+    | LineBuffered inner => exact ⟨rfl, trivial, hs⟩
+    | BlockBuffered _ => exact False.elim hs
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    apply WP.spec_mono (wtr.stdout_buffered_block_spec vStd vBuf choice h_tc)
+    intro s hs
+    cases s with
+    | LineBuffered _ => exact False.elim hs
+    | BlockBuffered inner => exact ⟨rfl, trivial, hs⟩
 
 /-- **Spec theorem for `<StandardStream as io::Write>::write`**
 
@@ -114,7 +142,18 @@ theorem wtr.StandardStream.write_spec
         | .Err e1, .Err e2 => e1 = e2 ∧ vBuf.trace s' = vBuf.trace s
         | _, _ => False
       | _, _ => False ⦄ := by
-  sorry
+  unfold CoreIoWriteWrite.write
+  cases self with
+  | LineBuffered w =>
+    dsimp only
+    apply WP.spec_bind (h_tc.2.2.1.1 w buf)
+    rintro ⟨r, w1⟩ hw
+    exact (WP.spec_ok _).mpr hw
+  | BlockBuffered w =>
+    dsimp only
+    apply WP.spec_bind (h_tc.2.2.2.1 w buf)
+    rintro ⟨r, w1⟩ hw
+    exact (WP.spec_ok _).mpr hw
 
 /-- **Spec theorem for `<StandardStream as io::Write>::flush`**
 
@@ -147,7 +186,28 @@ theorem wtr.StandardStream.flush_spec
         | .Err e1, .Err e2 => e1 = e2 ∧ vBuf.trace s' = vBuf.trace s
         | _, _ => False
       | _, _ => False ⦄ := by
-  sorry
+  unfold CoreIoWriteWrite.flush
+  cases self with
+  | LineBuffered w =>
+    dsimp only
+    apply WP.spec_bind (h_tc.2.2.1.2.1 w)
+    rintro ⟨r, w1⟩ ⟨hr, hw1, hch, htr⟩
+    apply (WP.spec_ok _).mpr
+    refine ⟨hw1, hch, ?_⟩
+    rw [hr] at htr ⊢
+    cases hst : (vStd.flushStep w).1 with
+    | Ok u => cases u; rw [hst] at htr; exact htr
+    | Err e => rw [hst] at htr; exact ⟨rfl, htr⟩
+  | BlockBuffered w =>
+    dsimp only
+    apply WP.spec_bind (h_tc.2.2.2.2.1 w)
+    rintro ⟨r, w1⟩ ⟨hr, hw1, hch, htr⟩
+    apply (WP.spec_ok _).mpr
+    refine ⟨hw1, hch, ?_⟩
+    rw [hr] at htr ⊢
+    cases hst : (vBuf.flushStep w).1 with
+    | Ok u => cases u; rw [hst] at htr; exact htr
+    | Err e => rw [hst] at htr; exact ⟨rfl, htr⟩
 
 /-- **Spec theorem for `<StandardStream as WriteColor>::supports_color`**
 
@@ -164,7 +224,10 @@ theorem wtr.StandardStream.supports_color_spec
       match self with
       | .LineBuffered s => b = vStd.supportsColor s
       | .BlockBuffered s => b = vBuf.supportsColor s ⦄ := by
-  sorry
+  unfold TermcolorWriteColor.supports_color
+  cases self with
+  | LineBuffered w => exact h_tc.2.2.1.2.2.1 w
+  | BlockBuffered w => exact h_tc.2.2.2.2.2.1 w
 
 /-- **Spec theorem for `<StandardStream as WriteColor>::supports_hyperlinks`**
 
@@ -182,7 +245,10 @@ theorem wtr.StandardStream.supports_hyperlinks_spec
       match self with
       | .LineBuffered s => b = vStd.supportsHyperlinks s
       | .BlockBuffered s => b = vBuf.supportsHyperlinks s ⦄ := by
-  sorry
+  unfold TermcolorWriteColor.supports_hyperlinks
+  cases self with
+  | LineBuffered w => exact h_tc.2.2.1.2.2.2.1 w
+  | BlockBuffered w => exact h_tc.2.2.2.2.2.2.1 w
 
 /-- **Spec theorem for `<StandardStream as WriteColor>::set_color`**
 
@@ -215,7 +281,28 @@ theorem wtr.StandardStream.set_color_spec
         | .Err e1, .Err e2 => e1 = e2 ∧ vBuf.trace s' = vBuf.trace s
         | _, _ => False
       | _, _ => False ⦄ := by
-  sorry
+  unfold TermcolorWriteColor.set_color
+  cases self with
+  | LineBuffered w =>
+    dsimp only
+    apply WP.spec_bind (h_tc.2.2.1.2.2.2.2.1 w spec)
+    rintro ⟨r, w1⟩ ⟨hr, hw1, hch, htr⟩
+    apply (WP.spec_ok _).mpr
+    refine ⟨hw1, hch, ?_⟩
+    rw [hr] at htr ⊢
+    cases hst : (vStd.setColorStep w spec).1 with
+    | Ok u => cases u; rw [hst] at htr; exact htr
+    | Err e => rw [hst] at htr; exact ⟨rfl, htr⟩
+  | BlockBuffered w =>
+    dsimp only
+    apply WP.spec_bind (h_tc.2.2.2.2.2.2.2.1 w spec)
+    rintro ⟨r, w1⟩ ⟨hr, hw1, hch, htr⟩
+    apply (WP.spec_ok _).mpr
+    refine ⟨hw1, hch, ?_⟩
+    rw [hr] at htr ⊢
+    cases hst : (vBuf.setColorStep w spec).1 with
+    | Ok u => cases u; rw [hst] at htr; exact htr
+    | Err e => rw [hst] at htr; exact ⟨rfl, htr⟩
 
 /-- **Spec theorem for `<StandardStream as WriteColor>::set_hyperlink`**
 
@@ -248,7 +335,28 @@ theorem wtr.StandardStream.set_hyperlink_spec
         | .Err e1, .Err e2 => e1 = e2 ∧ vBuf.trace s' = vBuf.trace s
         | _, _ => False
       | _, _ => False ⦄ := by
-  sorry
+  unfold TermcolorWriteColor.set_hyperlink
+  cases self with
+  | LineBuffered w =>
+    dsimp only
+    apply WP.spec_bind (h_tc.2.2.1.2.2.2.2.2.1 w link)
+    rintro ⟨r, w1⟩ ⟨hr, hw1, hch, htr⟩
+    apply (WP.spec_ok _).mpr
+    refine ⟨hw1, hch, ?_⟩
+    rw [hr] at htr ⊢
+    cases hst : (vStd.setHyperlinkStep w link).1 with
+    | Ok u => cases u; rw [hst] at htr; exact htr
+    | Err e => rw [hst] at htr; exact ⟨rfl, htr⟩
+  | BlockBuffered w =>
+    dsimp only
+    apply WP.spec_bind (h_tc.2.2.2.2.2.2.2.2.1 w link)
+    rintro ⟨r, w1⟩ ⟨hr, hw1, hch, htr⟩
+    apply (WP.spec_ok _).mpr
+    refine ⟨hw1, hch, ?_⟩
+    rw [hr] at htr ⊢
+    cases hst : (vBuf.setHyperlinkStep w link).1 with
+    | Ok u => cases u; rw [hst] at htr; exact htr
+    | Err e => rw [hst] at htr; exact ⟨rfl, htr⟩
 
 /-- **Spec theorem for `<StandardStream as WriteColor>::reset`**
 
@@ -281,7 +389,28 @@ theorem wtr.StandardStream.reset_spec
         | .Err e1, .Err e2 => e1 = e2 ∧ vBuf.trace s' = vBuf.trace s
         | _, _ => False
       | _, _ => False ⦄ := by
-  sorry
+  unfold TermcolorWriteColor.reset
+  cases self with
+  | LineBuffered w =>
+    dsimp only
+    apply WP.spec_bind (h_tc.2.2.1.2.2.2.2.2.2.1 w)
+    rintro ⟨r, w1⟩ ⟨hr, hw1, hch, htr⟩
+    apply (WP.spec_ok _).mpr
+    refine ⟨hw1, hch, ?_⟩
+    rw [hr] at htr ⊢
+    cases hst : (vStd.resetStep w).1 with
+    | Ok u => cases u; rw [hst] at htr; exact htr
+    | Err e => rw [hst] at htr; exact ⟨rfl, htr⟩
+  | BlockBuffered w =>
+    dsimp only
+    apply WP.spec_bind (h_tc.2.2.2.2.2.2.2.2.2.1 w)
+    rintro ⟨r, w1⟩ ⟨hr, hw1, hch, htr⟩
+    apply (WP.spec_ok _).mpr
+    refine ⟨hw1, hch, ?_⟩
+    rw [hr] at htr ⊢
+    cases hst : (vBuf.resetStep w).1 with
+    | Ok u => cases u; rw [hst] at htr; exact htr
+    | Err e => rw [hst] at htr; exact ⟨rfl, htr⟩
 
 /-- **Spec theorem for `<StandardStream as WriteColor>::is_synchronous`**
 
@@ -298,6 +427,9 @@ theorem wtr.StandardStream.is_synchronous_spec
       match self with
       | .LineBuffered s => b = vStd.isSync s
       | .BlockBuffered s => b = vBuf.isSync s ⦄ := by
-  sorry
+  unfold TermcolorWriteColor.is_synchronous
+  cases self with
+  | LineBuffered w => exact h_tc.2.2.1.2.2.2.2.2.2.2 w
+  | BlockBuffered w => exact h_tc.2.2.2.2.2.2.2.2.2.2 w
 
 end grep_cli

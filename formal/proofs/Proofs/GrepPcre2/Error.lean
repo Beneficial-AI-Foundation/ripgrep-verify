@@ -38,7 +38,41 @@ theorem error.Error.kind_spec (self : error.Error) :
     impl.kind self ⦃ (k : error.ErrorKind) =>
       match k with
       | .Regex msg => self.kind = .Regex msg ⦄ := by
-  sorry
+  unfold impl.kind
+  rw [WP.spec_ok]
+
+private theorem byteArray_toList_eq_data_toList (bs : ByteArray) :
+    bs.toList = bs.data.toList := by
+  have hloop : ∀ k i r, bs.size - i ≤ k → i ≤ bs.size →
+      ByteArray.toList.loop bs i r = r.reverse ++ bs.data.toList.drop i := by
+    intro k
+    induction k with
+    | zero =>
+      intro i r hle hi
+      have hnotlt : ¬ i < bs.size := by scalar_tac
+      rw [ByteArray.toList.loop]
+      split
+      · rename_i hlt; exact absurd hlt hnotlt
+      · have hdrop : bs.data.toList.drop i = [] :=
+          List.drop_eq_nil_of_le (Nat.le_of_not_lt hnotlt)
+        rw [hdrop, List.append_nil]
+    | succ k ih =>
+      intro i r hle hi
+      rw [ByteArray.toList.loop]
+      split
+      · rename_i hlt
+        rw [ih (i + 1) (bs.get! i :: r) (by scalar_tac) (by scalar_tac)]
+        have hlt' : i < bs.data.toList.length := hlt
+        have hget : bs.get! i = bs.data.toList[i]'hlt' := by
+          change bs.data[i]! = bs.data[i]'hlt
+          exact getElem!_pos bs.data i hlt
+        rw [List.reverse_cons, List.append_assoc, List.singleton_append, hget,
+          List.getElem_cons_drop]
+      · rename_i hnotlt
+        have hdrop : bs.data.toList.drop i = [] :=
+          List.drop_eq_nil_of_le (Nat.le_of_not_lt hnotlt)
+        rw [hdrop, List.append_nil]
+  simpa [ByteArray.toList] using hloop bs.size 0 [] (Nat.le_refl _) (Nat.zero_le _)
 
 /-- **Spec theorem for `<grep_pcre2::Error as Error>::description`**
 
@@ -50,7 +84,20 @@ Claim: `exact`. -/
 theorem error.Error.description_spec (self : error.Error) :
     CoreErrorError.description self ⦃ (s : Str) =>
       s = toStr errorDescriptionText ∧ strToString s = some errorDescriptionText ⦄ := by
-  sorry
+  unfold CoreErrorError.description errorDescriptionText
+  rw [WP.spec_ok]
+  refine ⟨rfl, ?_⟩
+  unfold strToString toStr
+  rw [Slice.from_val, byteArray_toList_eq_data_toList]
+  have hba : ("regex error").toByteArray.data.toList =
+      "regex error".toList.flatMap String.utf8EncodeChar := by
+    rw [show ("regex error" : String) = String.ofList "regex error".toList from rfl,
+      String.toByteArray_ofList]
+    simp [List.utf8Encode]
+  rw [hba]
+  decide
+
+open error.ErrorKind.Insts in
 
 open error.ErrorKind.Insts in
 /-- **Spec theorem for `<grep_pcre2::ErrorKind as Clone>::clone`**
@@ -66,7 +113,14 @@ theorem error.ErrorKind.clone_spec (self : error.ErrorKind)
     CoreCloneClone.clone self ⦃ (k : error.ErrorKind) =>
       match k with
       | .Regex msg => self = .Regex msg ⦄ := by
-  sorry
+  unfold error.ErrorKind.Insts.CoreCloneClone.clone
+  cases self with
+  | Regex msg =>
+    dsimp only at h_repr ⊢
+    apply WP.spec_bind (h_clone msg h_repr)
+    intro s hs
+    subst hs
+    simp
 
 /-- **Spec theorem for `<grep_pcre2::Error as Clone>::clone`**
 
@@ -81,7 +135,14 @@ theorem error.Error.clone_spec (self : error.Error)
     CoreCloneClone.clone self ⦃ (e : error.Error) =>
       match e.kind with
       | .Regex msg => self.kind = .Regex msg ⦄ := by
-  sorry
+  unfold CoreCloneClone.clone
+  apply WP.spec_bind (error.ErrorKind.clone_spec self.kind h_repr h_clone)
+  intro ek hek
+  rw [WP.spec_ok]
+  cases ek with
+  | Regex msg => exact hek
+
+open error.ErrorKind.Insts in
 
 open error.ErrorKind.Insts in
 /-- **Spec theorem for `<grep_pcre2::ErrorKind as Debug>::fmt`**
@@ -95,7 +156,10 @@ theorem error.ErrorKind.debug_fmt_spec (self : error.ErrorKind) (f : core.fmt.Fo
     CoreFmtDebug.fmt self f ⦃
       ((res, f') : core.result.Result Unit core.fmt.Error × core.fmt.Formatter) =>
       AeneasFmtStubPost f res f' ⦄ := by
-  sorry
+  unfold error.ErrorKind.Insts.CoreFmtDebug.fmt
+  cases self with
+  | Regex msg =>
+    simp [core.fmt.Formatter.debug_tuple_field1_finish, AeneasFmtStubPost]
 
 /-- **Spec theorem for `<grep_pcre2::Error as Debug>::fmt`**
 
@@ -108,7 +172,8 @@ theorem error.Error.debug_fmt_spec (self : error.Error) (f : core.fmt.Formatter)
     CoreFmtDebug.fmt self f ⦃
       ((res, f') : core.result.Result Unit core.fmt.Error × core.fmt.Formatter) =>
       AeneasFmtStubPost f res f' ⦄ := by
-  sorry
+  unfold CoreFmtDebug.fmt
+  simp [core.fmt.Formatter.debug_struct_field1_finish, AeneasFmtStubPost]
 
 /-- **Spec theorem for `<grep_pcre2::Error as Display>::fmt`**
 
@@ -124,6 +189,15 @@ theorem error.Error.display_fmt_spec (self : error.Error) (f : core.fmt.Formatte
     CoreFmtDisplay.fmt self f ⦃
       ((res, f') : core.result.Result Unit core.fmt.Error × core.fmt.Formatter) =>
       AeneasFmtStubPost f res f' ⦄ := by
-  sorry
+  unfold CoreFmtDisplay.fmt
+  cases self.kind with
+  | Regex s =>
+    simp only [core.fmt.rt.Argument.new_display, core.fmt.Arguments.new,
+      core.fmt.Formatter.write_fmt, AeneasFmtStubPost]
+    apply WP.spec_bind ((WP.spec_ok (p := fun _ => True) ()).mpr trivial)
+    intro _ _
+    apply WP.spec_bind ((WP.spec_ok (p := fun _ => True) ()).mpr trivial)
+    intro _ _
+    simp
 
 end grep_pcre2
