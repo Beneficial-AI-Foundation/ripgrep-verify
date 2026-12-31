@@ -4,6 +4,7 @@ open Aeneas Aeneas.Std Result
 open grep_regex grep_regex.config grep_regex.error grep_regex.grep_matcher
 open grep_regex.matcher
 open core.convert core.ops.function
+open Specs.Defs.AeneasCommon
 open Specs.Defs.GrepRegex
 open RegexMatcherBuilder.Insts RegexCaptures.Insts RegexMatcher.Insts
 
@@ -22,77 +23,77 @@ recall RegexMatcherBuilder.case_insensitive_spec
     RegexMatcherBuilder.case_insensitive self yes
       ⦃ (res : RegexMatcherBuilder)
         (back : RegexMatcherBuilder → RegexMatcherBuilder) =>
-        builderSetterPost { self.config with case_insensitive := yes } res back ⦄
+        regexSetterPost { self.config with case_insensitive := yes } res back ⦄
 
 recall RegexMatcherBuilder.case_smart_spec
     (self : RegexMatcherBuilder) (yes : Bool) :
     RegexMatcherBuilder.case_smart self yes
       ⦃ (res : RegexMatcherBuilder)
         (back : RegexMatcherBuilder → RegexMatcherBuilder) =>
-        builderSetterPost { self.config with case_smart := yes } res back ⦄
+        regexSetterPost { self.config with case_smart := yes } res back ⦄
 
 recall RegexMatcherBuilder.multi_line_spec
     (self : RegexMatcherBuilder) (yes : Bool) :
     RegexMatcherBuilder.multi_line self yes
       ⦃ (res : RegexMatcherBuilder)
         (back : RegexMatcherBuilder → RegexMatcherBuilder) =>
-        builderSetterPost { self.config with multi_line := yes } res back ⦄
+        regexSetterPost { self.config with multi_line := yes } res back ⦄
 
 recall RegexMatcherBuilder.dot_matches_new_line_spec
     (self : RegexMatcherBuilder) (yes : Bool) :
     RegexMatcherBuilder.dot_matches_new_line self yes
       ⦃ (res : RegexMatcherBuilder)
         (back : RegexMatcherBuilder → RegexMatcherBuilder) =>
-        builderSetterPost { self.config with dot_matches_new_line := yes } res back ⦄
+        regexSetterPost { self.config with dot_matches_new_line := yes } res back ⦄
 
 recall RegexMatcherBuilder.swap_greed_spec
     (self : RegexMatcherBuilder) (yes : Bool) :
     RegexMatcherBuilder.swap_greed self yes
       ⦃ (res : RegexMatcherBuilder)
         (back : RegexMatcherBuilder → RegexMatcherBuilder) =>
-        builderSetterPost { self.config with swap_greed := yes } res back ⦄
+        regexSetterPost { self.config with swap_greed := yes } res back ⦄
 
 recall RegexMatcherBuilder.ignore_whitespace_spec
     (self : RegexMatcherBuilder) (yes : Bool) :
     RegexMatcherBuilder.ignore_whitespace self yes
       ⦃ (res : RegexMatcherBuilder)
         (back : RegexMatcherBuilder → RegexMatcherBuilder) =>
-        builderSetterPost { self.config with ignore_whitespace := yes } res back ⦄
+        regexSetterPost { self.config with ignore_whitespace := yes } res back ⦄
 
 recall RegexMatcherBuilder.unicode_spec
     (self : RegexMatcherBuilder) (yes : Bool) :
     RegexMatcherBuilder.unicode self yes
       ⦃ (res : RegexMatcherBuilder)
         (back : RegexMatcherBuilder → RegexMatcherBuilder) =>
-        builderSetterPost { self.config with unicode := yes } res back ⦄
+        regexSetterPost { self.config with unicode := yes } res back ⦄
 
 recall RegexMatcherBuilder.octal_spec
     (self : RegexMatcherBuilder) (yes : Bool) :
     RegexMatcherBuilder.octal self yes
       ⦃ (res : RegexMatcherBuilder)
         (back : RegexMatcherBuilder → RegexMatcherBuilder) =>
-        builderSetterPost { self.config with octal := yes } res back ⦄
+        regexSetterPost { self.config with octal := yes } res back ⦄
 
 recall RegexMatcherBuilder.size_limit_spec
     (self : RegexMatcherBuilder) (bytes : Usize) :
     RegexMatcherBuilder.size_limit self bytes
       ⦃ (res : RegexMatcherBuilder)
         (back : RegexMatcherBuilder → RegexMatcherBuilder) =>
-        builderSetterPost { self.config with size_limit := bytes } res back ⦄
+        regexSetterPost { self.config with size_limit := bytes } res back ⦄
 
 recall RegexMatcherBuilder.dfa_size_limit_spec
     (self : RegexMatcherBuilder) (bytes : Usize) :
     RegexMatcherBuilder.dfa_size_limit self bytes
       ⦃ (res : RegexMatcherBuilder)
         (back : RegexMatcherBuilder → RegexMatcherBuilder) =>
-        builderSetterPost { self.config with dfa_size_limit := bytes } res back ⦄
+        regexSetterPost { self.config with dfa_size_limit := bytes } res back ⦄
 
 recall RegexMatcherBuilder.nest_limit_spec
     (self : RegexMatcherBuilder) (limit : U32) :
     RegexMatcherBuilder.nest_limit self limit
       ⦃ (res : RegexMatcherBuilder)
         (back : RegexMatcherBuilder → RegexMatcherBuilder) =>
-        builderSetterPost { self.config with nest_limit := limit } res back ⦄
+        regexSetterPost { self.config with nest_limit := limit } res back ⦄
 
 recall RegexMatcherBuilder.line_terminator_spec
     (self : RegexMatcherBuilder) (line_term : Option U8)
@@ -115,7 +116,7 @@ recall RegexMatcherBuilder.ban_byte_spec
     RegexMatcherBuilder.ban_byte self byte
       ⦃ (res : RegexMatcherBuilder)
         (back : RegexMatcherBuilder → RegexMatcherBuilder) =>
-        builderSetterPost { self.config with ban := byte } res back ⦄
+        regexSetterPost { self.config with ban := byte } res back ⦄
 
 recall RegexMatcherBuilder.crlf_spec
     (self : RegexMatcherBuilder) (yes : Bool)
@@ -140,174 +141,197 @@ recall RegexMatcherBuilder.word_spec
     RegexMatcherBuilder.word self yes
       ⦃ (res : RegexMatcherBuilder)
         (back : RegexMatcherBuilder → RegexMatcherBuilder) =>
-        builderSetterPost { self.config with word := yes } res back ⦄
+        regexSetterPost { self.config with word := yes } res back ⦄
 
 recall RegexMatcherBuilder.fixed_strings_spec
     (self : RegexMatcherBuilder) (yes : Bool) :
     RegexMatcherBuilder.fixed_strings self yes
       ⦃ (res : RegexMatcherBuilder)
         (back : RegexMatcherBuilder → RegexMatcherBuilder) =>
-        builderSetterPost { self.config with fixed_strings := yes } res back ⦄
+        regexSetterPost { self.config with fixed_strings := yes } res back ⦄
 
 recall RegexMatcherBuilder.whole_line_spec
     (self : RegexMatcherBuilder) (yes : Bool) :
     RegexMatcherBuilder.whole_line self yes
       ⦃ (res : RegexMatcherBuilder)
         (back : RegexMatcherBuilder → RegexMatcherBuilder) =>
-        builderSetterPost { self.config with whole_line := yes } res back ⦄
+        regexSetterPost { self.config with whole_line := yes } res back ⦄
 
-recall RegexMatcherBuilder.build_many_spec {P : Type _}
+recall RegexMatcherBuilder.build_many_spec (env : GrEnv) {P : Type _}
     (inst : AsRef P Str) (self : RegexMatcherBuilder) (patterns : Slice P)
     (viewOf : P → String)
     (h_as_ref : asRefStrStable inst patterns viewOf)
     (h_cap : patternsFitIsize (patterns.val.map viewOf))
-    (h_ban : isFixedStringsPath inst self.config patterns = some false →
+    (h_ban : reachesBanCheck inst self.config patterns →
       ∀ b : U8, self.config.ban = some b → isAsciiByte b = true)
-    (h_deps : GrepRegexBuildDeps) :
+    (h_deps : GrepRegexBuildDeps env) :
     RegexMatcherBuilder.build_many inst self patterns
       ⦃ (result : CoreResult RegexMatcher error.Error) =>
         match result with
-        | .Ok m => compiledMatcherSpec inst self.config patterns m
-        | .Err e =>
-          ∃ fp : Bool, isFixedStringsPath inst self.config patterns = some fp ∧
-            regexBuildErrorValid self.config fp e ⦄
+        | .Ok m => compiledMatcherSpec env inst self.config patterns m
+        | .Err e => compiledBuildErrorSpec inst self.config patterns e ⦄
 
-recall RegexMatcherBuilder.build_many_non_ascii_ban_panic {P : Type _}
-    (inst : AsRef P Str) (self : RegexMatcherBuilder) (patterns : Slice P)
-    (viewOf : P → String) (b : U8)
+recall RegexMatcherBuilder.build_many_non_ascii_ban_panic (env : GrEnv)
+    {P : Type _} (inst : AsRef P Str) (self : RegexMatcherBuilder)
+    (patterns : Slice P) (viewOf : P → String) (b : U8)
     (h_ban : self.config.ban = some b)
     (h_non_ascii : isAsciiByte b = false)
     (h_reach : reachesBanCheck inst self.config patterns)
     (h_as_ref : asRefStrStable inst patterns viewOf)
     (h_cap : patternsFitIsize (patterns.val.map viewOf))
-    (h_deps : GrepRegexBuildDeps) :
+    (h_prefix : GrepRegexPrefixDeps env) :
     RegexMatcherBuilder.build_many inst self patterns = fail .assertionFailure
 
-recall RegexMatcherBuilder.build_spec
+recall RegexMatcherBuilder.build_spec (env : GrEnv)
     (self : RegexMatcherBuilder) (pattern : Str) (patStr : String)
     (h_utf8 : ValidUtf8 pattern patStr)
     (h_cap : patternsFitIsize [patStr])
-    (h_ban : ∀ s : Slice Str, s.val = [pattern] →
-      isFixedStringsPath
-        (Shared0T.Insts.CoreConvertAsRef Str.Insts.CoreConvertAsRefStr)
-        self.config s = some false →
+    (h_ban : reachesBanCheck singletonStrAsRef self.config (singletonStrSlice pattern) →
       ∀ b : U8, self.config.ban = some b → isAsciiByte b = true)
-    (h_deps : GrepRegexBuildDeps) :
+    (h_deps : GrepRegexBuildDeps env) :
     RegexMatcherBuilder.build self pattern
       ⦃ (result : CoreResult RegexMatcher error.Error) =>
         match result with
         | .Ok m =>
-          configPreservedNonTerm self.config m.config ∧ regexMatcherInvariant m
+          compiledMatcherSpec env singletonStrAsRef self.config (singletonStrSlice pattern) m
         | .Err e =>
-          ∃ fp : Bool, regexBuildErrorValid self.config fp e ⦄
+          compiledBuildErrorSpec singletonStrAsRef self.config (singletonStrSlice pattern) e ⦄
 
-recall RegexMatcherBuilder.build_literals_spec {B : Type _}
+recall RegexMatcherBuilder.build_literals_spec (env : GrEnv) {B : Type _}
     (inst : AsRef B Str) (self : RegexMatcherBuilder) (literals : Slice B)
     (viewOf : B → String)
     (h_as_ref : asRefStrStable inst literals viewOf)
     (h_cap : patternsFitIsize (literals.val.map viewOf))
-    (h_ban : isFixedStringsPath inst self.config literals = some false →
+    (h_ban : reachesBanCheck inst self.config literals →
       ∀ b : U8, self.config.ban = some b → isAsciiByte b = true)
-    (h_deps : GrepRegexBuildDeps) :
+    (h_deps : GrepRegexBuildDeps env) :
     RegexMatcherBuilder.build_literals inst self literals
       ⦃ (result : CoreResult RegexMatcher error.Error) =>
         match result with
-        | .Ok m => compiledMatcherSpec inst self.config literals m
-        | .Err e =>
-          ∃ fp : Bool, isFixedStringsPath inst self.config literals = some fp ∧
-            regexBuildErrorValid self.config fp e ⦄
+        | .Ok m => compiledMatcherSpec env inst self.config literals m
+        | .Err e => compiledBuildErrorSpec inst self.config literals e ⦄
 
-recall RegexMatcher.new_spec (pattern : Str) (patStr : String)
+recall RegexMatcher.new_spec (env : GrEnv) (pattern : Str) (patStr : String)
     (h_utf8 : ValidUtf8 pattern patStr)
     (h_cap : patternsFitIsize [patStr])
-    (h_deps : GrepRegexBuildDeps) :
+    (h_deps : GrepRegexBuildDeps env) :
     RegexMatcher.new pattern
       ⦃ (result : CoreResult RegexMatcher error.Error) =>
         match result with
         | .Ok m =>
-          configPreservedNonTerm defaultRegexConfig m.config ∧
-          m.config.line_terminator = none ∧
-          regexMatcherInvariant m
+          compiledMatcherSpec env singletonStrAsRef defaultRegexConfig
+            (singletonStrSlice pattern) m ∧
+          m.config.line_terminator = none
         | .Err e =>
+          compiledBuildErrorSpec singletonStrAsRef defaultRegexConfig
+            (singletonStrSlice pattern) e ∧
           match e.kind with
           | .Regex _ => True
           | _ => False ⦄
 
-recall RegexMatcher.new_line_matcher_spec (pattern : Str) (patStr : String)
+recall RegexMatcher.new_line_matcher_spec (env : GrEnv)
+    (pattern : Str) (patStr : String)
     (h_utf8 : ValidUtf8 pattern patStr)
     (h_cap : patternsFitIsize [patStr])
-    (h_deps : GrepRegexBuildDeps) :
+    (h_deps : GrepRegexBuildDeps env) :
     RegexMatcher.new_line_matcher pattern
       ⦃ (result : CoreResult RegexMatcher error.Error) =>
-        match result with
-        | .Ok m =>
-          configPreservedNonTerm defaultRegexConfig m.config ∧
-          regexMatcherInvariant m
-        | .Err e =>
-          match e.kind with
-          | .Regex _ | .NotAllowed _ => True
-          | _ => False ⦄
+        ∃ lt : LineTerminator,
+          LineTerminator.byte 10#u8 = ok lt ∧
+          lineTermIsCrlf lt = some false ∧
+          lineTermByte lt = some 10#u8 ∧
+          match result with
+          | .Ok m =>
+            compiledMatcherSpec env singletonStrAsRef (lfLineTermConfig lt)
+              (singletonStrSlice pattern) m
+          | .Err e =>
+            compiledBuildErrorSpec singletonStrAsRef (lfLineTermConfig lt)
+              (singletonStrSlice pattern) e ∧
+            match e.kind with
+            | .Regex _ => True
+            | .NotAllowed s => s = String.singleton (Char.ofNat 10)
+            | _ => False ⦄
 
-recall RegexCaptures.len_spec (self : RegexCaptures)
-    (h_caps : AutoCapturesClause) :
+recall RegexCaptures.len_spec (env : GrEnv) (re : MetaRegex)
+    (self : RegexCaptures)
+    (h_compat : capsCompatible env re self)
+    (h_meta : AutoCapturesMetaClause env) :
     Grep_matcherCaptures.len self ⦃ (result : Usize) =>
-      capsGroupCount self.caps = some result ∧ result.val ≥ 1 ⦄
+      result.val = (env.schemaOf re).allGroupLen ∧
+      capsGroupCount self.caps = some result ∧
+      result.val ≥ 1 ⦄
 
-recall RegexCaptures.get_spec (self : RegexCaptures) (i : Usize)
-    (h_caps : AutoCapturesClause) (h_m : GrepMatchNewClause) :
+recall RegexCaptures.get_spec (env : GrEnv) (re : MetaRegex)
+    (self : RegexCaptures) (i : Usize)
+    (h_compat : capsCompatible env re self)
+    (h_get : AutoCapturesGetClause env) (h_m : GrepMatchNewClause env) :
     Grep_matcherCaptures.get self i ⦃ (result : Option Match) =>
       match capsGroupSpan self.caps i, result with
       | none, none => True
-      | some (lo, hi), some m => matchEndpoints m lo hi
+      | some (lo, hi), some m =>
+        matchEndpoints env m lo hi ∧ i.val < (env.schemaOf re).allGroupLen
       | _, _ => False ⦄
 
-recall RegexMatcher.find_at_spec (self : RegexMatcher)
+recall RegexMatcher.find_at_spec (env : GrEnv) (self : RegexMatcher)
     (haystack : Slice U8) (atPos : Usize)
-    (h_at : atPos.val ≤ haystack.length + 1)
-    (h_find : AutoFindClause) (h_m : GrepMatchNewClause) :
+    (h_at : ValidSearchStart haystack atPos)
+    (h_find : AutoFindClause env) (h_m : GrepMatchNewClause env) :
     Grep_matcherMatcherRegexCapturesNoError.find_at self haystack atPos
       ⦃ (result : CoreResult (Option Match) NoError) =>
         match result with
         | .Err _ => False
         | .Ok o =>
           (atPos.val = haystack.length + 1 → o = none) ∧
-          match regexFindSpan self.regex haystack atPos, o with
-          | none, none => True
-          | some (lo, hi), some m =>
-            matchEndpoints m lo hi ∧
-            atPos.val ≤ lo.val ∧ hi.val ≤ haystack.length
+          match env.firstMatch self.regex haystack.val atPos.val, o with
+          | none, none => regexFindSpan self.regex haystack atPos = none
+          | some (loN, hiN), some m =>
+            ∃ lo hi : Usize,
+              lo.val = loN ∧ hi.val = hiN ∧
+              regexFindSpan self.regex haystack atPos = some (lo, hi) ∧
+              matchEndpoints env m lo hi ∧
+              atPos.val ≤ lo.val ∧ hi.val ≤ haystack.length
           | _, _ => False ⦄
 
-recall RegexMatcher.new_captures_spec (self : RegexMatcher)
-    (h_caps : AutoCapturesClause) :
+recall RegexMatcher.new_captures_spec (env : GrEnv) (self : RegexMatcher)
+    (h_reach : env.reachableRegex self.regex)
+    (h_new : AutoCapturesNewClause env) :
     Grep_matcherMatcherRegexCapturesNoError.new_captures self
       ⦃ (result : CoreResult RegexCaptures NoError) =>
         match result with
         | .Err _ => False
         | .Ok rc =>
-          capsCompatible self.regex rc ∧
+          capsCompatible env self.regex rc ∧
           capsIsMatchView rc.caps = false ∧
           ∀ i : Usize, capsGroupSpan rc.caps i = none ⦄
 
-recall RegexMatcher.capture_count_spec (self : RegexMatcher)
-    (h_caps : AutoCapturesClause) :
+recall RegexMatcher.capture_count_spec (env : GrEnv) (self : RegexMatcher)
+    (h_reach : env.reachableRegex self.regex)
+    (h_meta : AutoCapturesMetaClause env) :
     Grep_matcherMatcherRegexCapturesNoError.capture_count self
       ⦃ (result : Usize) =>
-        regexGroupCount self.regex = some result ∧ result.val ≥ 1 ⦄
+        result.val = (env.schemaOf self.regex).capturesLen ∧
+        regexGroupCount self.regex = some result ∧
+        result.val ≥ 1 ⦄
 
-recall RegexMatcher.capture_index_spec (self : RegexMatcher) (groupName : Str)
-    (h_caps : AutoCapturesClause) :
+recall RegexMatcher.capture_index_spec (env : GrEnv) (self : RegexMatcher)
+    (groupName : Str)
+    (h_reach : env.reachableRegex self.regex)
+    (h_meta : AutoCapturesMetaClause env) :
     Grep_matcherMatcherRegexCapturesNoError.capture_index self groupName
       ⦃ (result : Option Usize) =>
         result = regexGroupIndex self.regex groupName ∧
-        ∀ idx n, result = some idx → regexGroupCount self.regex = some n →
-          idx.val < n.val ⦄
+        (match (env.schemaOf self.regex).namedIndex groupName.val, result with
+         | none, none => True
+         | some idxN, some idx =>
+           idx.val = idxN ∧ idx.val < (env.schemaOf self.regex).allGroupLen
+         | _, _ => False) ⦄
 
-recall RegexMatcher.try_find_iter_spec {F E : Type _}
+recall RegexMatcher.try_find_iter_spec (env : GrEnv) {F E : Type _}
     (fnInst : FnMut F Match (CoreResult Bool E))
     (self : RegexMatcher) (haystack : Slice U8) (matched : F)
     (step : F → Match → CoreResult Bool E × F)
-    (h_iter : AutoFindIterClause) (h_m : GrepMatchNewClause)
+    (h_hay : RepresentableHaystack haystack)
+    (h_iter : AutoFindIterClause env) (h_m : GrepMatchNewClause env)
     (h_cb : ∀ (f : F) (m : Match),
       fnInst.call_mut f m ⦃ (r : CoreResult Bool E) (f' : F) =>
         (r, f') = step f m ⦄) :
@@ -316,33 +340,48 @@ recall RegexMatcher.try_find_iter_spec {F E : Type _}
         match result with
         | .Err _ => False
         | .Ok inner =>
+          ValidNonOverlappingMatches haystack.length (env.iterMatches self.regex haystack.val) ∧
           ∃ ms : List Match,
-            (∀ m ∈ ms, ∃ lo hi : Usize,
-              matchEndpoints m lo hi ∧ hi.val ≤ haystack.length) ∧
+            List.Forall₂
+              (fun (p : Usize × Usize) (m : Match) => matchEndpoints env m p.1 p.2)
+              (env.iterMatches self.regex haystack.val) ms ∧
             inner = (foldFindMatches step ms matched).1 ⦄
 
-recall RegexMatcher.captures_at_spec (self : RegexMatcher)
+recall RegexMatcher.captures_at_spec (env : GrEnv) (self : RegexMatcher)
     (haystack : Slice U8) (atPos : Usize) (caps : RegexCaptures)
-    (h_at : atPos.val ≤ haystack.length + 1)
-    (h_compat : capsCompatible self.regex caps)
-    (h_caps : AutoCapturesClause) :
+    (h_at : ValidSearchStart haystack atPos)
+    (h_compat : capsCompatible env self.regex caps)
+    (h_search : AutoCapturesSearchClause env) :
     Grep_matcherMatcherRegexCapturesNoError.captures_at self haystack atPos caps
       ⦃ (res : CoreResult Bool NoError) (caps' : RegexCaptures) =>
         match res with
         | .Err _ => False
         | .Ok b =>
           regexSearchCapsView self.regex haystack atPos caps.caps = some caps'.caps ∧
-          capsCompatible self.regex caps' ∧
+          capsCompatible env self.regex caps' ∧
           b = capsIsMatchView caps'.caps ∧
           (atPos.val = haystack.length + 1 → b = false) ∧
-          (b = true ↔ (regexFindSpan self.regex haystack atPos).isSome) ∧
-          (∀ sp, capsGroupSpan caps'.caps 0#usize = some sp →
-            regexFindSpan self.regex haystack atPos = some sp) ⦄
+          match env.firstMatch self.regex haystack.val atPos.val with
+          | none =>
+            b = false ∧ capsGroupSpan caps'.caps 0#usize = none
+          | some (lo, hi) =>
+            b = true ∧
+            (∃ loU hiU : Usize, loU.val = lo ∧ hiU.val = hi ∧
+              capsGroupSpan caps'.caps 0#usize = some (loU, hiU)) ∧
+            ∀ i : Usize,
+              match env.capsSlots self.regex haystack.val atPos.val i.val,
+                    capsGroupSpan caps'.caps i with
+              | none, none => True
+              | some (sN, eN), some (s, e) =>
+                s.val = sN ∧ e.val = eN ∧
+                i.val < (env.schemaOf self.regex).allGroupLen ∧
+                lo ≤ sN ∧ sN ≤ eN ∧ eN ≤ hi
+              | _, _ => False ⦄
 
-recall RegexMatcher.shortest_match_at_spec (self : RegexMatcher)
+recall RegexMatcher.shortest_match_at_spec (env : GrEnv) (self : RegexMatcher)
     (haystack : Slice U8) (atPos : Usize)
-    (h_at : atPos.val ≤ haystack.length + 1)
-    (h_half : AutoHalfMatchClause) :
+    (h_at : ValidSearchStart haystack atPos)
+    (h_half : AutoHalfMatchClause env) :
     Grep_matcherMatcherRegexCapturesNoError.shortest_match_at self haystack atPos
       ⦃ (result : CoreResult (Option Usize) NoError) =>
         match result with
@@ -350,7 +389,12 @@ recall RegexMatcher.shortest_match_at_spec (self : RegexMatcher)
         | .Ok o =>
           (atPos.val = haystack.length + 1 → o = none) ∧
           o = regexHalfMatchOffset self.regex haystack atPos ∧
-          (∀ off, o = some off → atPos.val ≤ off.val ∧ off.val ≤ haystack.length) ⦄
+          (o.isSome ↔ (env.firstMatch self.regex haystack.val atPos.val).isSome) ∧
+          match env.halfMatch self.regex haystack.val atPos.val, o with
+          | none, none => True
+          | some offN, some off =>
+            off.val = offN ∧ atPos.val ≤ off.val ∧ off.val ≤ haystack.length
+          | _, _ => False ⦄
 
 recall RegexMatcher.non_matching_bytes_spec (self : RegexMatcher) :
     Grep_matcherMatcherRegexCapturesNoError.non_matching_bytes self
@@ -362,10 +406,11 @@ recall RegexMatcher.line_terminator_spec (self : RegexMatcher) :
       ⦃ (result : Option LineTerminator) =>
         result = self.config.line_terminator ⦄
 
-recall RegexMatcher.find_candidate_line_spec (self : RegexMatcher)
-    (haystack : Slice U8)
-    (h_inv : regexMatcherInvariant self)
-    (h_half : AutoHalfMatchClause) :
+recall RegexMatcher.find_candidate_line_spec (env : GrEnv)
+    (self : RegexMatcher) (haystack : Slice U8)
+    (h_hay : RepresentableHaystack haystack)
+    (h_inv : regexMatcherInvariant env self)
+    (h_half : AutoHalfMatchClause env) :
     Grep_matcherMatcherRegexCapturesNoError.find_candidate_line self haystack
       ⦃ (result : CoreResult (Option LineMatchKind) NoError) =>
         match result with
@@ -373,8 +418,9 @@ recall RegexMatcher.find_candidate_line_spec (self : RegexMatcher)
         | .Ok o =>
           match self.fast_line_regex with
           | some fre =>
+            o = (regexRawHalfMatchOffset fre haystack).map .Candidate ∧
             o = (regexHalfMatchOffset fre haystack 0#usize).map .Candidate ∧
-            (o = none → regexFindSpan self.regex haystack 0#usize = none) ∧
+            (o = none → env.firstMatch self.regex haystack.val 0 = none) ∧
             (∀ off, o = some (.Candidate off) → off.val ≤ haystack.length)
           | none =>
             o = (regexHalfMatchOffset self.regex haystack 0#usize).map .Confirmed ∧
