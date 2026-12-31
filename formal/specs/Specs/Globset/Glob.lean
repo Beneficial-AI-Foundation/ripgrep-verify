@@ -1,11 +1,11 @@
 import Proofs.Globset.Glob
 
 open Aeneas Aeneas.Std Result
-open globset std.path core.convert
+open globset globset.glob std.path core.convert
 open Specs.Defs.Globset
 
-namespace globset.glob
-open Glob.Insts
+namespace Specs.Globset.Glob
+open globset.glob.Glob.Insts
 
 recall GlobBuilder.new_spec (pat : Str) (sep : Bool)
     (h_char : CharOpsContract)
@@ -47,17 +47,14 @@ recall GlobBuilder.build_spec (self : GlobBuilder)
     (cs : List Char) (isSep : Char → Bool)
     (h_utf8 : ValidUtf8 self.pat cs)
     (h_sep : ∀ c : Char, is_separator c ⦃ (b : Bool) => b = isSep c ⦄)
-    (h_cap : ∀ toks : List PureTok,
-      parseGlobPure self.opts isSep cs = .ok toks →
-      StringFitsIsize (tokensToRegexPure self.opts toks))
-    (h_alloc : AllocOpsContract) (h_core : CoreOpsContract)
-    (h_char : CharOpsContract) (h_u32 : U32FromCharContract)
-    (h_rsyn : RegexSyntaxContract) :
+    (h_cap : globParserFitsCapacity self.opts isSep cs)
+    (h_deps : GlobParserContracts) :
     GlobBuilder.build self ⦃ (result : core.result.Result Glob globset.Error) =>
       match parseGlobPure self.opts isSep cs, result with
       | .ok toks, .Ok g =>
         stringBytes g.pat = self.pat.val ∧
         g.opts = self.opts ∧
+        tokensMatchPure g.tokens toks ∧
         g.re = tokensToRegexPure self.opts toks ∧
         regexAnchored g.re self.opts.case_insensitive
       | .error k, .Err e =>
@@ -68,18 +65,15 @@ recall GlobBuilder.build_spec (self : GlobBuilder)
 recall Glob.new_spec (pat : Str) (cs : List Char) (isSep : Char → Bool)
     (h_utf8 : ValidUtf8 pat cs)
     (h_sep : ∀ c : Char, is_separator c ⦃ (b : Bool) => b = isSep c ⦄)
-    (h_cap : ∀ toks : List PureTok,
-      parseGlobPure (defaultGlobOptions (isSep '\\')) isSep cs = .ok toks →
-      StringFitsIsize (tokensToRegexPure (defaultGlobOptions (isSep '\\')) toks))
-    (h_alloc : AllocOpsContract) (h_core : CoreOpsContract)
-    (h_char : CharOpsContract) (h_u32 : U32FromCharContract)
-    (h_rsyn : RegexSyntaxContract) :
+    (h_cap : globParserFitsCapacity (defaultGlobOptions (isSep '\\')) isSep cs)
+    (h_deps : GlobParserContracts) :
     Glob.new pat ⦃ (result : core.result.Result Glob globset.Error) =>
       let opts := defaultGlobOptions (isSep '\\')
       match parseGlobPure opts isSep cs, result with
       | .ok toks, .Ok g =>
         stringBytes g.pat = pat.val ∧
         g.opts = opts ∧
+        tokensMatchPure g.tokens toks ∧
         g.re = tokensToRegexPure opts toks ∧
         regexAnchored g.re false
       | .error k, .Err e =>
@@ -90,12 +84,8 @@ recall Glob.new_spec (pat : Str) (cs : List Char) (isSep : Char → Bool)
 recall Glob.from_str_spec (pat : Str) (cs : List Char) (isSep : Char → Bool)
     (h_utf8 : ValidUtf8 pat cs)
     (h_sep : ∀ c : Char, is_separator c ⦃ (b : Bool) => b = isSep c ⦄)
-    (h_cap : ∀ toks : List PureTok,
-      parseGlobPure (defaultGlobOptions (isSep '\\')) isSep cs = .ok toks →
-      StringFitsIsize (tokensToRegexPure (defaultGlobOptions (isSep '\\')) toks))
-    (h_alloc : AllocOpsContract) (h_core : CoreOpsContract)
-    (h_char : CharOpsContract) (h_u32 : U32FromCharContract)
-    (h_rsyn : RegexSyntaxContract) :
+    (h_cap : globParserFitsCapacity (defaultGlobOptions (isSep '\\')) isSep cs)
+    (h_deps : GlobParserContracts) :
     CoreStrTraitsFromStrError.from_str pat
       ⦃ (result : core.result.Result Glob globset.Error) =>
         let opts := defaultGlobOptions (isSep '\\')
@@ -103,6 +93,7 @@ recall Glob.from_str_spec (pat : Str) (cs : List Char) (isSep : Char → Bool)
         | .ok toks, .Ok g =>
           stringBytes g.pat = pat.val ∧
           g.opts = opts ∧
+          tokensMatchPure g.tokens toks ∧
           g.re = tokensToRegexPure opts toks ∧
           regexAnchored g.re false
         | .error k, .Err e =>
@@ -122,58 +113,47 @@ recall Glob.as_ref_spec (self : Glob) :
     globAsRefSelf self ⦃ (result : Glob) => result = self ⦄
 
 recall Glob.compile_matcher_spec (self : Glob)
-    (toks : List PureTok) (reSem : MetaRegex → List U8 → Bool)
+    (toks : List PureTok) (eng : RegexEngineView)
     (h_fit : StringFitsUsize self.re)
     (h_re_src : self.re = tokensToRegexPure self.opts toks)
+    (h_valid : tokensByteRegexValid self.opts toks = true)
     (h_alloc : AllocOpsContract)
-    (h_ra_match : ∀ (re : MetaRegex) (p : ByteCow),
-      regexIsMatch re p ⦃ (b : Bool) => b = reSem re (cowBytes p) ⦄)
-    (h_ok : ∀ s : Str, s.val = stringBytes self.re →
-      new_regex s ⦃ (r : core.result.Result MetaRegex globset.Error) =>
-        match r with
-        | .Ok compiled => ∀ bs : List U8, reSem compiled bs = globMatchesBytes self.opts toks bs
-        | .Err _ => False ⦄) :
+    (h_ra : RegexAutomataContract eng)
+    (h_ok : ∃ compiled : MetaRegex, eng.buildSingle (stringBytes self.re) = .Ok compiled) :
     Glob.compile_matcher self ⦃ (result : GlobMatcher) =>
       result.pat = self ∧
-      ∀ bs : List U8, reSem result.re bs = globMatchesBytes self.opts toks bs ⦄
+      ∀ bs : List U8, eng.reSem result.re bs = globMatchesBytes self.opts toks bs ⦄
 
-recall Glob.compile_matcher_panic (self : Glob) (err : globset.Error)
+recall Glob.compile_matcher_panic (self : Glob) (eng : RegexEngineView)
     (h_fit : StringFitsUsize self.re)
     (h_alloc : AllocOpsContract)
-    (h_regex_err : ∀ s : Str, s.val = stringBytes self.re →
-      new_regex s ⦃ (r : core.result.Result MetaRegex globset.Error) =>
-        match r with
-        | .Ok _ => False
-        | .Err e => e = err ⦄) :
+    (h_ra : RegexAutomataContract eng)
+    (h_err : ∃ msg : String, eng.buildSingle (stringBytes self.re) = .Err msg) :
     Glob.compile_matcher self = fail .panic
 
 recall GlobMatcher.glob_spec (self : GlobMatcher) :
     GlobMatcher.glob self ⦃ (result : Glob) => result = self.pat ⦄
 
 recall GlobMatcher.is_match_candidate_spec (self : GlobMatcher)
-    (path : Candidate) (toks : List PureTok)
-    (reSem : MetaRegex → List U8 → Bool)
-    (h_ra_match : ∀ (p : ByteCow),
-      regexIsMatch self.re p ⦃ (b : Bool) => b = reSem self.re (cowBytes p) ⦄)
+    (path : Candidate) (toks : List PureTok) (eng : RegexEngineView)
+    (h_ra : RegexAutomataContract eng)
     (h_sem : ∀ bs : List U8,
-      reSem self.re bs = globMatchesBytes self.pat.opts toks bs) :
+      eng.reSem self.re bs = globMatchesBytes self.pat.opts toks bs) :
     GlobMatcher.is_match_candidate self path ⦃ (result : Bool) =>
       result = globMatchesBytes self.pat.opts toks (cowBytes path.path) ⦄
 
 recall GlobMatcher.is_match_spec {P : Type _}
     (inst : AsRef P Path) (self : GlobMatcher) (path : P) (p : Path)
-    (raw : ByteCow) (toks : List PureTok)
-    (reSem : MetaRegex → List U8 → Bool)
+    (pathBytes : Path → List U8) (toks : List PureTok) (eng : RegexEngineView)
     (h_as_ref : asRefReturns inst path p)
     (h_std : StdOpsContract)
-    (h_lossy : path_to_bytes_lossy p ⦃ (c : ByteCow) => c = raw ⦄)
+    (h_lossy : PathToBytesLossyContract pathBytes)
     (h_alloc : AllocOpsContract)
     (h_bstr : BstrEmptyContract)
-    (h_ra_match : ∀ (c : ByteCow),
-      regexIsMatch self.re c ⦃ (b : Bool) => b = reSem self.re (cowBytes c) ⦄)
+    (h_ra : RegexAutomataContract eng)
     (h_sem : ∀ bs : List U8,
-      reSem self.re bs = globMatchesBytes self.pat.opts toks bs) :
+      eng.reSem self.re bs = globMatchesBytes self.pat.opts toks bs) :
     GlobMatcher.is_match inst self path ⦃ (result : Bool) =>
-      result = globMatchesBytes self.pat.opts toks (cowBytes raw) ⦄
+      result = globMatchesBytes self.pat.opts toks (pathBytes p) ⦄
 
-end globset.glob
+end Specs.Globset.Glob

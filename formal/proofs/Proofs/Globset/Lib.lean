@@ -5,10 +5,12 @@ import Proofs.Globset.Glob
 
 open Aeneas Aeneas.Std Result
 open globset alloc.vec core.convert core.iter.traits.collect std.path
+open core.iter.adapters.peekable core.iter.traits.iterator
 open Specs.Defs.Globset
 
 namespace globset
 open GlobSet.Insts
+open Peekable.Insts
 
 /-- **Spec theorem for `globset::Error::glob`**
 
@@ -63,30 +65,32 @@ theorem Candidate.from_bytes_spec {P : Type _}
 
 /-- **Spec theorem for `globset::Candidate::new`**
 
-Converts `path` via `AsRef<Path>` and `path_to_bytes_lossy`, returning a
-well-formed `Candidate` whose `path`, `basename`, and `ext` match `raw`.
+Converts `path` via `AsRef<Path>` and `path_to_bytes_lossy` (grounded by the
+Unix path byte view `pathBytes`), returning a well-formed `Candidate` whose
+`path`, `basename`, and `ext` match `pathBytes p`.
 Claim: `conditional` on `h_as_ref`, `h_lossy`, `h_alloc` (`Cow::deref`), and
 `h_bstr`. -/
 @[step]
 theorem Candidate.new_spec {P : Type _}
-    (inst : AsRef P Path) (path : P) (p : Path) (raw : ByteCow)
+    (inst : AsRef P Path) (path : P) (p : Path) (pathBytes : Path → List U8)
     (h_as_ref : asRefReturns inst path p)
-    (h_lossy : path_to_bytes_lossy p ⦃ (c : ByteCow) => c = raw ⦄)
+    (h_lossy : PathToBytesLossyContract pathBytes)
     (h_alloc : AllocOpsContract)
     (h_bstr : BstrEmptyContract) :
     Candidate.new inst path ⦃ (result : Candidate) =>
-      preparedCandidate raw result ⦄ := by
+      preparedCandidateBytes (pathBytes p) result ⦄ := by
   sorry
 
 /-- **Spec theorem for `globset::escape`**
 
 Wraps every `?`, `*`, `[`, `]`, `{`, `}` in `[...]` and preserves all other
-Unicode scalar values (including `!`) verbatim. Requires only that the actual
-escaped output fits `isize::MAX`.
-Claim: `conditional` on `h_utf8` (valid UTF-8 character sequence `cs`),
-`h_cap` (`StringFitsIsize (String.ofList (escapeChars cs))`), `h_alloc`
-(`String::{with_capacity, push}`), `h_core` (`Str::{len, chars}` + `IteratorChars`),
-and `h_u32`. -/
+Unicode scalar values (including `!` and `\`) verbatim. Requires only that the
+actual escaped output fits `isize::MAX`.
+See `escape_roundtrip_exact` in `Specs.Defs.Globset` for the proved general
+escape-to-parser-to-matcher consequence (matching `bs` iff `bs = stringBytes cs`
+when `backslash_escape = false`, `isSep '\\' = false`, `case_insensitive = false`;
+upstream `escape` intentionally does not escape `\`).
+Claim: `conditional` on `h_utf8`, `h_cap`, `h_alloc`, `h_core`, and `h_u32`. -/
 @[step]
 theorem escape_spec (s : Str) (cs : List Char)
     (h_utf8 : ValidUtf8 s cs)
@@ -165,47 +169,50 @@ theorem GlobSet.is_match_candidate_empty_spec (self : GlobSet)
 
 /-- **Spec theorem for `globset::GlobSet::is_match_candidate`**
 
-For a compiled `GlobSet` (`globSetCompiledFrom matchPred self items`) and a
+For a compiled `GlobSet` (`globSetCompiledFrom self items specs`) and a
 well-formed `Candidate`, returns `true` iff at least one constituent glob in
-`items` matches `path` under upstream strategy dispatch `matchPred`.
-Note: upstream `ExtensionStrategy` matches against `cand.ext`, which is empty on
-`".."` / `"a/.."` even for `"*."`.
+`specs` matches `path` under the independent upstream strategy-dispatched
+relation `globStrategyMatchPure` (capturing `ExtensionStrategy` rejecting
+`".."` / `"a/.."` for `"*."` because `expectedExt (expectedBasename "..") = []`).
 Claim: `conditional` on `h_core` (`Slice::split_first`), `h_cand`, and `h_gs`. -/
 @[step]
 theorem GlobSet.is_match_candidate_spec (self : GlobSet) (path : Candidate)
-    (items : List glob.Glob) (matchPred : glob.Glob → Candidate → Bool)
+    (items : List glob.Glob) (specs : List (glob.GlobOptions × List PureTok))
     (h_core : CoreOpsContract)
     (h_cand : candidateWellFormed path)
-    (h_gs : globSetCompiledFrom matchPred self items) :
+    (h_gs : globSetCompiledFrom self items specs) :
     GlobSet.is_match_candidate self path ⦃ (result : Bool) =>
       result = true ↔
-        ∃ (i : Nat) (h : i < items.length), matchPred (items[i]'h) path = true ⦄ := by
+        ∃ (i : Nat) (h : i < specs.length), globStrategyMatchPure (specs[i]'h) path = true ⦄ := by
   sorry
 
 /-- **Spec theorem for `globset::GlobSet::is_match`**
 
-Converts `path` to a well-formed `Candidate` and returns `true` iff at least one
-constituent glob in `items` matches that candidate under `matchPred`.
+Converts `path` to a well-formed Unix `Candidate` (using `pathBytes`) and
+returns `true` iff at least one constituent glob in `specs` matches that
+candidate under `globStrategyMatchPure`.
 Note on generic destructors: Aeneas extraction omits implicit Rust `Drop` on
 generic `P`, so source correspondence assumes non-panicking / effect-free `Drop`.
 Claim: `conditional` on `h_as_ref`, `h_std`, `h_lossy`, `h_alloc`, `h_bstr`,
 `h_core`, and `h_gs`. -/
 @[step]
 theorem GlobSet.is_match_spec {P : Type _}
-    (inst : AsRef P Path) (self : GlobSet) (path : P) (p : Path) (raw : ByteCow)
-    (items : List glob.Glob) (matchPred : glob.Glob → Candidate → Bool)
+    (inst : AsRef P Path) (self : GlobSet) (path : P) (p : Path)
+    (pathBytes : Path → List U8)
+    (items : List glob.Glob) (specs : List (glob.GlobOptions × List PureTok))
     (h_as_ref : asRefReturns inst path p)
     (h_std : StdOpsContract)
-    (h_lossy : path_to_bytes_lossy p ⦃ (c : ByteCow) => c = raw ⦄)
+    (h_lossy : PathToBytesLossyContract pathBytes)
     (h_alloc : AllocOpsContract)
     (h_bstr : BstrEmptyContract)
     (h_core : CoreOpsContract)
-    (h_gs : globSetCompiledFrom matchPred self items) :
+    (h_gs : globSetCompiledFrom self items specs) :
     GlobSet.is_match inst self path ⦃ (result : Bool) =>
       ∃ cand : Candidate,
-        preparedCandidate raw cand ∧
+        preparedCandidateBytes (pathBytes p) cand ∧
         (result = true ↔
-          ∃ (i : Nat) (h : i < items.length), matchPred (items[i]'h) cand = true) ⦄ := by
+          ∃ (i : Nat) (h : i < specs.length),
+            globStrategyMatchPure (specs[i]'h) cand = true) ⦄ := by
   sorry
 
 /-- **Spec theorem for `globset::GlobSet::matches_all_candidate` (empty strategies)**
@@ -223,48 +230,49 @@ theorem GlobSet.matches_all_candidate_empty_spec (self : GlobSet)
 
 /-- **Spec theorem for `globset::GlobSet::matches_all_candidate`**
 
-Returns `true` iff every compiled strategy in `self.strats` reports `matches_all`
-on `path` (vacuously `true` when `self.strats` is empty).
+Returns `true` iff every populated strategy bucket in `self` reports
+`matches_all` on `path`, agreeing with the independent pure relation
+`globSetMatchesAllPure specs path` (vacuously `true` when `specs = []`).
 Upstream implementation note: when a component suffix such as `**/foo/bar` is
 split into both `LiteralStrategy` (`foo/bar`) and `SuffixStrategy` (`/foo/bar`),
 upstream `matches_all_candidate` requires BOTH strategies to match, returning
 `false` on `foo/bar` and `baz/foo/bar` even though the single glob matches both.
 Similarly, `ExtensionStrategy` evaluates against `cand.ext` (empty on `..`).
-Claim: `conditional` on `h_core` (`Slice::split_first`) and `h_wf`
-(`strategiesBoolWellFormed self path`). -/
+Claim: `conditional` on `h_core` (`Slice::split_first`), `h_cand`, and `h_gs`. -/
 @[step]
 theorem GlobSet.matches_all_candidate_spec (self : GlobSet) (path : Candidate)
+    (items : List glob.Glob) (specs : List (glob.GlobOptions × List PureTok))
     (h_core : CoreOpsContract)
-    (h_wf : strategiesBoolWellFormed self path) :
+    (h_cand : candidateWellFormed path)
+    (h_gs : globSetCompiledFrom self items specs) :
     GlobSet.matches_all_candidate self path ⦃ (result : Bool) =>
-      result = true ↔
-        (∀ s ∈ self.strats.val, strategyMatchesAll s path) ⦄ := by
+      result = globSetMatchesAllPure specs path ⦄ := by
   sorry
 
 /-- **Spec theorem for `globset::GlobSet::matches_all`**
 
-Converts `path` to a well-formed `Candidate` and returns `true` iff every
-compiled strategy in `self.strats` reports `matches_all` on that candidate
-(preserving upstream multi-strategy component-suffix and extension-strategy
-semantics; assumes non-panicking / effect-free `Drop` on generic `P`).
+Converts `path` to a well-formed Unix `Candidate` (using `pathBytes`) and
+returns `globSetMatchesAllPure specs cand` (preserving upstream multi-strategy
+component-suffix and extension-strategy semantics; assumes non-panicking /
+effect-free `Drop` on generic `P`).
 Claim: `conditional` on `h_as_ref`, `h_std`, `h_lossy`, `h_alloc`, `h_bstr`,
-`h_core`, and `h_wf`. -/
+`h_core`, and `h_gs`. -/
 @[step]
 theorem GlobSet.matches_all_spec {P : Type _}
-    (inst : AsRef P Path) (self : GlobSet) (path : P) (p : Path) (raw : ByteCow)
+    (inst : AsRef P Path) (self : GlobSet) (path : P) (p : Path)
+    (pathBytes : Path → List U8)
+    (items : List glob.Glob) (specs : List (glob.GlobOptions × List PureTok))
     (h_as_ref : asRefReturns inst path p)
     (h_std : StdOpsContract)
-    (h_lossy : path_to_bytes_lossy p ⦃ (c : ByteCow) => c = raw ⦄)
+    (h_lossy : PathToBytesLossyContract pathBytes)
     (h_alloc : AllocOpsContract)
     (h_bstr : BstrEmptyContract)
     (h_core : CoreOpsContract)
-    (h_wf : ∀ cand : Candidate,
-      preparedCandidate raw cand → strategiesBoolWellFormed self cand) :
+    (h_gs : globSetCompiledFrom self items specs) :
     GlobSet.matches_all inst self path ⦃ (result : Bool) =>
       ∃ cand : Candidate,
-        preparedCandidate raw cand ∧
-        (result = true ↔
-          (∀ s ∈ self.strats.val, strategyMatchesAll s cand)) ⦄ := by
+        preparedCandidateBytes (pathBytes p) cand ∧
+        result = globSetMatchesAllPure specs cand ⦄ := by
   sorry
 
 /-- **Spec theorem for `globset::GlobSet::matches_candidate_into` (empty set)**
@@ -281,127 +289,131 @@ theorem GlobSet.matches_candidate_into_empty_spec (self : GlobSet)
 
 /-- **Spec theorem for `globset::GlobSet::matches_candidate_into`**
 
-Clears `into`, collects all 0-based matching indices across `self.strats`, and
-sorts + deduplicates them so the output satisfies `globSetIndicesPost` (strictly
-ascending, bounded `< items.length`, containing index `i` iff `items[i]` matches
-`path` under upstream strategy dispatch `matchPred`).
-Claim: `conditional` on `h_alloc`, `h_core`, `h_cand`, `h_gs`, and `h_room`
-(accumulated raw reports fit `isizeMaxNat`). -/
+Clears `into`, collects all 0-based matching indices across `self.strats` (using
+the exact `bucketsRawReportBound ≤ isizeMaxNat` capacity invariant already
+established by `globSetCompiledFrom` at construction time), and sorts +
+deduplicates them so the output satisfies `globSetIndicesPost`.
+Claim: `conditional` on `h_alloc`, `h_core`, `h_cand`, and `h_gs`. -/
 @[step]
 theorem GlobSet.matches_candidate_into_spec (self : GlobSet)
     (path : Candidate) (into : Vec Usize)
-    (items : List glob.Glob) (matchPred : glob.Glob → Candidate → Bool)
+    (items : List glob.Glob) (specs : List (glob.GlobOptions × List PureTok))
     (h_alloc : AllocOpsContract)
     (h_core : CoreOpsContract)
     (h_cand : candidateWellFormed path)
-    (h_gs : globSetCompiledFrom matchPred self items)
-    (h_room : vecLen self.strats * self.len.val ≤ isizeMaxNat) :
+    (h_gs : globSetCompiledFrom self items specs) :
     GlobSet.matches_candidate_into self path into
       ⦃ (result : Vec Usize) =>
-        globSetIndicesPost matchPred items path result.val ⦄ := by
+        globSetIndicesPost specs path result.val ⦄ := by
   sorry
 
 /-- **Spec theorem for `globset::GlobSet::matches_candidate`**
 
 Returns a strictly ascending, deduplicated `Vec<usize>` of all 0-based matching
-indices satisfying `globSetIndicesPost matchPred items path result.val`.
-Claim: `conditional` on `h_alloc`, `h_core`, `h_cand`, `h_gs`, and `h_room`. -/
+indices satisfying `globSetIndicesPost specs path result.val` (query capacity
+is supplied directly by `globSetCompiledFrom`).
+Claim: `conditional` on `h_alloc`, `h_core`, `h_cand`, and `h_gs`. -/
 @[step]
 theorem GlobSet.matches_candidate_spec (self : GlobSet) (path : Candidate)
-    (items : List glob.Glob) (matchPred : glob.Glob → Candidate → Bool)
+    (items : List glob.Glob) (specs : List (glob.GlobOptions × List PureTok))
     (h_alloc : AllocOpsContract)
     (h_core : CoreOpsContract)
     (h_cand : candidateWellFormed path)
-    (h_gs : globSetCompiledFrom matchPred self items)
-    (h_room : vecLen self.strats * self.len.val ≤ isizeMaxNat) :
+    (h_gs : globSetCompiledFrom self items specs) :
     GlobSet.matches_candidate self path ⦃ (result : Vec Usize) =>
-      globSetIndicesPost matchPred items path result.val ⦄ := by
+      globSetIndicesPost specs path result.val ⦄ := by
   sorry
 
 /-- **Spec theorem for `globset::GlobSet::matches_into`**
 
-Clears `into`, converts `path` to a well-formed `Candidate`, and populates `into`
-with strictly ascending, deduplicated matching indices satisfying
-`globSetIndicesPost` (assumes non-panicking / effect-free `Drop` on generic `P`).
+Clears `into`, converts `path` to a well-formed Unix `Candidate` (using
+`pathBytes`), and populates `into` with strictly ascending, deduplicated
+matching indices satisfying `globSetIndicesPost` (assumes non-panicking /
+effect-free `Drop` on generic `P`).
 Claim: `conditional` on `h_as_ref`, `h_std`, `h_lossy`, `h_alloc`, `h_bstr`,
-`h_core`, `h_gs`, and `h_room`. -/
+`h_core`, and `h_gs`. -/
 @[step]
 theorem GlobSet.matches_into_spec {P : Type _}
     (inst : AsRef P Path) (self : GlobSet) (path : P) (into : Vec Usize)
-    (p : Path) (raw : ByteCow)
-    (items : List glob.Glob) (matchPred : glob.Glob → Candidate → Bool)
+    (p : Path) (pathBytes : Path → List U8)
+    (items : List glob.Glob) (specs : List (glob.GlobOptions × List PureTok))
     (h_as_ref : asRefReturns inst path p)
     (h_std : StdOpsContract)
-    (h_lossy : path_to_bytes_lossy p ⦃ (c : ByteCow) => c = raw ⦄)
+    (h_lossy : PathToBytesLossyContract pathBytes)
     (h_alloc : AllocOpsContract)
     (h_bstr : BstrEmptyContract)
     (h_core : CoreOpsContract)
-    (h_gs : globSetCompiledFrom matchPred self items)
-    (h_room : vecLen self.strats * self.len.val ≤ isizeMaxNat) :
+    (h_gs : globSetCompiledFrom self items specs) :
     GlobSet.matches_into inst self path into
       ⦃ (result : Vec Usize) =>
         ∃ cand : Candidate,
-          preparedCandidate raw cand ∧
-          globSetIndicesPost matchPred items cand result.val ⦄ := by
+          preparedCandidateBytes (pathBytes p) cand ∧
+          globSetIndicesPost specs cand result.val ⦄ := by
   sorry
 
 /-- **Spec theorem for `globset::GlobSet::matches`**
 
-Converts `path` to a well-formed `Candidate` and returns a strictly ascending,
-deduplicated `Vec<usize>` of all matching 0-based indices satisfying
-`globSetIndicesPost` (assumes non-panicking / effect-free `Drop` on generic `P`).
+Converts `path` to a well-formed Unix `Candidate` (using `pathBytes`) and
+returns a strictly ascending, deduplicated `Vec<usize>` of all matching 0-based
+indices satisfying `globSetIndicesPost` (assumes non-panicking / effect-free
+`Drop` on generic `P`).
 Claim: `conditional` on `h_as_ref`, `h_std`, `h_lossy`, `h_alloc`, `h_bstr`,
-`h_core`, `h_gs`, and `h_room`. -/
+`h_core`, and `h_gs`. -/
 @[step]
 theorem GlobSet.matches_spec {P : Type _}
-    (inst : AsRef P Path) (self : GlobSet) (path : P) (p : Path) (raw : ByteCow)
-    (items : List glob.Glob) (matchPred : glob.Glob → Candidate → Bool)
+    (inst : AsRef P Path) (self : GlobSet) (path : P) (p : Path)
+    (pathBytes : Path → List U8)
+    (items : List glob.Glob) (specs : List (glob.GlobOptions × List PureTok))
     (h_as_ref : asRefReturns inst path p)
     (h_std : StdOpsContract)
-    (h_lossy : path_to_bytes_lossy p ⦃ (c : ByteCow) => c = raw ⦄)
+    (h_lossy : PathToBytesLossyContract pathBytes)
     (h_alloc : AllocOpsContract)
     (h_bstr : BstrEmptyContract)
     (h_core : CoreOpsContract)
-    (h_gs : globSetCompiledFrom matchPred self items)
-    (h_room : vecLen self.strats * self.len.val ≤ isizeMaxNat) :
+    (h_gs : globSetCompiledFrom self items specs) :
     GlobSet.matches inst self path ⦃ (result : Vec Usize) =>
       ∃ cand : Candidate,
-        preparedCandidate raw cand ∧
-        globSetIndicesPost matchPred items cand result.val ⦄ := by
+        preparedCandidateBytes (pathBytes p) cand ∧
+        globSetIndicesPost specs cand result.val ⦄ := by
   sorry
 
 /-- **Spec theorem for `globset::GlobSet::new`**
 
-Builds a `GlobSet` from any finite ordered `IntoIterator` of `AsRef<Glob>` items:
-- When `items = []`, ALWAYS returns `Ok gs` equal to `GlobSet::empty()` (never `Err`).
-- When `items ≠ []` and Aho-Corasick builds succeed (`h_ac_ok`), either returns
-  `Ok gs` establishing the full query invariant `globSetCompiledFrom matchPred gs items`,
-  or returns `Err e` with `ErrorKind::Regex _` and exact error provenance
-  (`e.glob.isSome` for single-pattern `RequiredExtensionStrategy`, `e.glob = none`
-  for multi-pattern `RegexSetStrategy`).
-Note on generic destructors: Aeneas preserves explicit `core.mem.drop` of the
-iterator on the non-empty path but omits implicit `Drop` on yielded `G` items
-and the early-returned empty iterator; source correspondence assumes
+Builds a `GlobSet` from any finite ordered `IntoIterator` of `AsRef<Glob>`
+items aligned with `specs`:
+- When `items = []`, ALWAYS returns `Ok gs` equal to `GlobSet::empty()` (never
+  `Err`, with no AC or regex obligations).
+- When `items ≠ []` and the reached Aho-Corasick builds succeed
+  (`acBuildsSucceedFor (buildGlobSetBuckets specs)` — trivially `True` for
+  literal/extension-only sets), satisfies `globSetRegexOutcome eng items specs`:
+  returns `Ok gs` establishing `globSetCompiledFrom gs items specs` (including
+  the exact query capacity invariant) iff all reached regex builds succeed
+  (guaranteed `Ok` for literal-only sets via `globSetRegexOutcome_noRegex_ok`),
+  and otherwise returns `Err e` with exact provenance (`e.glob = some re` for
+  `RequiredExtension`, `e.glob = none` for `BasenameRegex` / `Regex`).
+Note on generic destructors: `h_drop` scopes explicit `core.mem.drop` to the
+exhausted `Peekable` iterator; Aeneas omits implicit Rust `Drop` on yielded `G`
+items and early-returned empty iterators, so source correspondence assumes
 non-panicking / effect-free `Drop`.
-Claim: `conditional` on `h_iter`, `h_fit`, `h_peek`, `h_alloc`, `h_core`,
-`h_std`, `h_re`, `h_ac`, `h_ac_ok`, `h_log1`, `h_log2`. -/
+Claim: `conditional` on `h_iter`, `h_peek_adm`, `h_drop`, `h_valid`, `h_ac_ok`,
+and `h_deps` (`GlobSetBuildContracts eng`). -/
 @[step]
 theorem GlobSet.new_spec {I G Iter : Type}
     (iterInst : IntoIterator I G Iter) (asRefInst : AsRef G glob.Glob)
     (globs : I) (items : List glob.Glob)
-    (h_iter : intoIterGlobsSpec iterInst asRefInst globs items)
-    (h_fit : ∀ g ∈ items, StringFitsUsize g.pat ∧ StringFitsUsize g.re)
-    (h_peek : PeekExtContract)
-    (h_alloc : AllocOpsContract)
-    (h_core : CoreOpsContract)
-    (h_std : StdOpsContract)
-    (h_re : RegexAutomataContract)
-    (h_ac : AhoCorasickContract)
-    (h_ac_ok : ∀ pats : Vec String, pats.val ≠ [] →
-      acNew pats ⦃ (r : core.result.Result AcMatcher AcBuildError) =>
-        match r with | .Ok _ => True | .Err _ => False ⦄)
-    (h_log1 : DebugGlobRegexContract)
-    (h_log2 : DebugGlobSetBuiltContract) :
+    (specs : List (glob.GlobOptions × List PureTok))
+    (eng : RegexEngineView)
+    (h_iter : intoIterGlobsSpec iterInst asRefInst globs items specs)
+    (h_peek_adm : ∀ (init : Iter) (raw : List G),
+      iterInst.into_iter globs = ok init →
+      iterYields iterInst.iteratorInst init raw →
+      iterPeekableAdmissible iterInst.iteratorInst init raw)
+    (h_drop : ∀ p : Peekable Iter G,
+      iterYields { next := CoreIterTraitsIteratorIterator.next iterInst.iteratorInst } p [] →
+      dropAdmissible p)
+    (h_valid : ∀ p ∈ specs, tokensByteRegexValid p.1 p.2 = true)
+    (h_ac_ok : acBuildsSucceedFor (buildGlobSetBuckets specs))
+    (h_deps : GlobSetBuildContracts eng) :
     GlobSet.new iterInst asRefInst globs
       ⦃ (result : core.result.Result GlobSet globset.Error) =>
         if items.isEmpty then
@@ -409,32 +421,33 @@ theorem GlobSet.new_spec {I G Iter : Type}
           | .Ok gs => gs.len = 0#usize ∧ gs.pats.val = [] ∧ gs.strats.val = []
           | .Err _ => False
         else
-          match result with
-          | .Ok gs => ∃ matchPred, globSetCompiledFrom matchPred gs items
-          | .Err e => ∃ msg : String, e.kind = .Regex msg ⦄ := by
+          globSetRegexOutcome eng items specs result ⦄ := by
   sorry
 
 /-- **Panic path for `globset::GlobSet::new`**
 
-When `items` is non-empty and the first populated Aho-Corasick build in
-execution order (`suffixes` before `prefixes`) returns `Err`, `GlobSet::new`
-panics via `.unwrap()`.
-Claim: `conditional` on `h_iter`, `h_fit`, `h_peek`, `h_alloc`, `h_core`,
-`h_std`, `h_log1`, `h_log2`, and `h_ac_fail` (`acBuildFailsInOrder`). -/
+When `items` is non-empty and the first populated Aho-Corasick build derived
+from `buildGlobSetBuckets specs` in exact upstream order (`suffixes` before
+`prefixes`) returns `Err` (`acBuildsFailFor`, proven disjoint from
+`acBuildsSucceedFor` by `acBuilds_disjoint`), `GlobSet::new` panics via `.unwrap()`.
+Claim: `conditional` on `h_iter`, `h_nonempty`, `h_peek_adm`, `h_drop`,
+`h_ac_fail`, and `h_deps`. -/
 theorem GlobSet.new_aho_corasick_panic {I G Iter : Type}
     (iterInst : IntoIterator I G Iter) (asRefInst : AsRef G glob.Glob)
     (globs : I) (items : List glob.Glob)
-    (suffixLits prefixLits : List String)
-    (h_iter : intoIterGlobsSpec iterInst asRefInst globs items)
+    (specs : List (glob.GlobOptions × List PureTok))
+    (eng : RegexEngineView)
+    (h_iter : intoIterGlobsSpec iterInst asRefInst globs items specs)
     (h_nonempty : items ≠ [])
-    (h_fit : ∀ g ∈ items, StringFitsUsize g.pat ∧ StringFitsUsize g.re)
-    (h_peek : PeekExtContract)
-    (h_alloc : AllocOpsContract)
-    (h_core : CoreOpsContract)
-    (h_std : StdOpsContract)
-    (h_log1 : DebugGlobRegexContract)
-    (h_log2 : DebugGlobSetBuiltContract)
-    (h_ac_fail : acBuildFailsInOrder suffixLits prefixLits) :
+    (h_peek_adm : ∀ (init : Iter) (raw : List G),
+      iterInst.into_iter globs = ok init →
+      iterYields iterInst.iteratorInst init raw →
+      iterPeekableAdmissible iterInst.iteratorInst init raw)
+    (h_drop : ∀ p : Peekable Iter G,
+      iterYields { next := CoreIterTraitsIteratorIterator.next iterInst.iteratorInst } p [] →
+      dropAdmissible p)
+    (h_ac_fail : acBuildsFailFor (buildGlobSetBuckets specs))
+    (h_deps : GlobSetBuildContracts eng) :
     GlobSet.new iterInst asRefInst globs = fail .panic := by
   sorry
 
@@ -451,8 +464,9 @@ theorem GlobSetBuilder.new_spec :
 /-- **Spec theorem for `globset::GlobSetBuilder::add`**
 
 Appends `pat` in insertion order to the builder's pattern list when capacity
-permits (`self.pats.length < Usize.max`), returning the identity backward
-continuation.
+permits (`self.pats.length < Usize.max` in Aeneas's element-count model; note
+that Rust additionally aborts if `new_cap * size_of::<Glob>() > isize::MAX`),
+returning the identity backward continuation.
 Claim: `conditional` on `h_cap` (`self.pats.length < Usize.max`). -/
 @[step]
 theorem GlobSetBuilder.add_spec (self : GlobSetBuilder) (pat : glob.Glob)
@@ -464,9 +478,10 @@ theorem GlobSetBuilder.add_spec (self : GlobSetBuilder) (pat : glob.Glob)
 
 /-- **Overflow path for `globset::GlobSetBuilder::add`**
 
-In Aeneas's bounded `Vec` model, pushing onto a full vector
-(`self.pats.length = Usize.max`) fails with `.maximumSizeExceeded` (corresponding
-to Rust's capacity-overflow abort / panic).
+In Aeneas's bounded `Vec` element-count model, pushing onto a full vector
+(`self.pats.length = Usize.max`) fails with `.maximumSizeExceeded` (modeling
+Rust's capacity-overflow abort; in Rust with non-ZST `Glob`, byte-size overflow
+at `isize::MAX / size_of::<Glob>()` occurs earlier).
 Claim: `conditional` on `h_full` (`self.pats.length = Usize.max`). -/
 theorem GlobSetBuilder.add_overflow (self : GlobSetBuilder) (pat : glob.Glob)
     (h_full : self.pats.length = Usize.max) :
@@ -475,28 +490,30 @@ theorem GlobSetBuilder.add_overflow (self : GlobSetBuilder) (pat : glob.Glob)
 
 /-- **Spec theorem for `globset::GlobSetBuilder::build`**
 
-Compiles all patterns added to `self` in exact insertion order:
+Compiles all patterns added to `self` in exact insertion order (delegating via
+`Slice::iter` and `Shared0T.Insts.CoreConvertAsRef`, covered by
+`SharedAsRefContract` inside `GlobSetBuildContracts`):
 - When `self.pats.val = []`, ALWAYS returns `Ok` empty `GlobSet` (never `Err`).
-- When non-empty and AC builds succeed, either returns `Ok gs` establishing
-  `globSetCompiledFrom matchPred gs self.pats.val` or `Err e` with
-  `ErrorKind::Regex _`.
-Claim: `conditional` on `h_len`, `h_fit`, `h_peek`, `h_alloc`, `h_core`,
-`h_std`, `h_re`, `h_ac`, `h_ac_ok`, `h_log1`, `h_log2`. -/
+- When non-empty and reached AC builds succeed (`acBuildsSucceedFor`), satisfies
+  `globSetRegexOutcome eng self.pats.val specs result`.
+Claim: `conditional` on `h_len`, `h_wf`, `h_valid`, `h_peek_adm`, `h_drop`,
+`h_ac_ok`, and `h_deps`. -/
 @[step]
 theorem GlobSetBuilder.build_spec (self : GlobSetBuilder)
-    (h_len : vecLen self.pats ≤ isizeMaxNat)
-    (h_fit : ∀ g ∈ self.pats.val, StringFitsUsize g.pat ∧ StringFitsUsize g.re)
-    (h_peek : PeekExtContract)
-    (h_alloc : AllocOpsContract)
-    (h_core : CoreOpsContract)
-    (h_std : StdOpsContract)
-    (h_re : RegexAutomataContract)
-    (h_ac : AhoCorasickContract)
-    (h_ac_ok : ∀ pats : Vec String, pats.val ≠ [] →
-      acNew pats ⦃ (r : core.result.Result AcMatcher AcBuildError) =>
-        match r with | .Ok _ => True | .Err _ => False ⦄)
-    (h_log1 : DebugGlobRegexContract)
-    (h_log2 : DebugGlobSetBuiltContract) :
+    (specs : List (glob.GlobOptions × List PureTok))
+    (eng : RegexEngineView)
+    (h_len : 2 * vecLen self.pats ≤ isizeMaxNat)
+    (h_wf : List.Forall₂ globWellFormed self.pats.val specs)
+    (h_valid : ∀ p ∈ specs, tokensByteRegexValid p.1 p.2 = true)
+    (h_peek_adm : ∀ it : SliceIter glob.Glob,
+      iterYields (IteratorSliceIter glob.Glob) it self.pats.val →
+      iterPeekableAdmissible (IteratorSliceIter glob.Glob) it self.pats.val)
+    (h_drop : ∀ p : Peekable (SliceIter glob.Glob) glob.Glob,
+      iterYields
+        { next := CoreIterTraitsIteratorIterator.next (IteratorSliceIter glob.Glob) } p [] →
+      dropAdmissible p)
+    (h_ac_ok : acBuildsSucceedFor (buildGlobSetBuckets specs))
+    (h_deps : GlobSetBuildContracts eng) :
     GlobSetBuilder.build self
       ⦃ (result : core.result.Result GlobSet globset.Error) =>
         if vecIsEmpty self.pats then
@@ -504,30 +521,32 @@ theorem GlobSetBuilder.build_spec (self : GlobSetBuilder)
           | .Ok gs => gs.len = 0#usize ∧ gs.pats.val = [] ∧ gs.strats.val = []
           | .Err _ => False
         else
-          match result with
-          | .Ok gs => ∃ matchPred, globSetCompiledFrom matchPred gs self.pats.val
-          | .Err e => ∃ msg : String, e.kind = .Regex msg ⦄ := by
+          globSetRegexOutcome eng self.pats.val specs result ⦄ := by
   sorry
 
 /-- **Panic path for `globset::GlobSetBuilder::build`**
 
-When `self.pats` is non-empty and the first populated Aho-Corasick build in
-execution order (`suffixes` before `prefixes`) fails, `GlobSetBuilder::build`
-panics via `.unwrap()`.
-Claim: `conditional` on `h_nonempty`, `h_len`, `h_fit`, `h_peek`, `h_alloc`,
-`h_core`, `h_std`, `h_log1`, `h_log2`, and `h_ac_fail`. -/
+When `self.pats` is non-empty and the first populated Aho-Corasick build derived
+from `buildGlobSetBuckets specs` (`suffixes` before `prefixes`) fails
+(`acBuildsFailFor`, disjoint from `acBuildsSucceedFor` via `acBuilds_disjoint`),
+`GlobSetBuilder::build` panics via `.unwrap()`.
+Claim: `conditional` on `h_nonempty`, `h_len`, `h_wf`, `h_peek_adm`, `h_drop`,
+`h_ac_fail`, and `h_deps` (including `SharedAsRefContract`). -/
 theorem GlobSetBuilder.build_aho_corasick_panic (self : GlobSetBuilder)
-    (suffixLits prefixLits : List String)
+    (specs : List (glob.GlobOptions × List PureTok))
+    (eng : RegexEngineView)
     (h_nonempty : self.pats.val ≠ [])
-    (h_len : vecLen self.pats ≤ isizeMaxNat)
-    (h_fit : ∀ g ∈ self.pats.val, StringFitsUsize g.pat ∧ StringFitsUsize g.re)
-    (h_peek : PeekExtContract)
-    (h_alloc : AllocOpsContract)
-    (h_core : CoreOpsContract)
-    (h_std : StdOpsContract)
-    (h_log1 : DebugGlobRegexContract)
-    (h_log2 : DebugGlobSetBuiltContract)
-    (h_ac_fail : acBuildFailsInOrder suffixLits prefixLits) :
+    (h_len : 2 * vecLen self.pats ≤ isizeMaxNat)
+    (h_wf : List.Forall₂ globWellFormed self.pats.val specs)
+    (h_peek_adm : ∀ it : SliceIter glob.Glob,
+      iterYields (IteratorSliceIter glob.Glob) it self.pats.val →
+      iterPeekableAdmissible (IteratorSliceIter glob.Glob) it self.pats.val)
+    (h_drop : ∀ p : Peekable (SliceIter glob.Glob) glob.Glob,
+      iterYields
+        { next := CoreIterTraitsIteratorIterator.next (IteratorSliceIter glob.Glob) } p [] →
+      dropAdmissible p)
+    (h_ac_fail : acBuildsFailFor (buildGlobSetBuckets specs))
+    (h_deps : GlobSetBuildContracts eng) :
     GlobSetBuilder.build self = fail .panic := by
   sorry
 

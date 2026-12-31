@@ -94,28 +94,27 @@ theorem GlobBuilder.allow_unclosed_class_spec (self : GlobBuilder) (yes : Bool) 
 /-- **Spec theorem for `globset::GlobBuilder::build`**
 
 Deterministically parses valid UTF-8 `self.pat` according to `self.opts` and
-`isSep`, matching the independent pure parser `parseGlobPure`:
-- on `.ok toks`, returns `Ok g` preserving `self.pat` and `self.opts`, with
+`isSep` under `globParserFitsCapacity` (bounding intermediate parser vectors on
+both success and syntax-error paths as well as the emitted regex):
+- on `.ok toks`, returns `Ok g` preserving `self.pat`, `self.opts`, the stored
+  token tree `tokensMatchPure g.tokens toks`, and
   `g.re = tokensToRegexPure self.opts toks` (anchored `(?-u)^...$`);
 - on `.error k`, returns `Err e` recording `self.pat` verbatim and exact `e.kind = k`.
-Claim: `conditional` on `h_utf8`, `h_cap`, `h_sep`, `h_alloc`, `h_core`,
-`h_char`, `h_u32`, `h_rsyn`. -/
+Claim: `conditional` on `h_utf8`, `h_sep`, `h_cap`, and `h_deps`
+(`GlobParserContracts`). -/
 @[step]
 theorem GlobBuilder.build_spec (self : GlobBuilder)
     (cs : List Char) (isSep : Char → Bool)
     (h_utf8 : ValidUtf8 self.pat cs)
     (h_sep : ∀ c : Char, is_separator c ⦃ (b : Bool) => b = isSep c ⦄)
-    (h_cap : ∀ toks : List PureTok,
-      parseGlobPure self.opts isSep cs = .ok toks →
-      StringFitsIsize (tokensToRegexPure self.opts toks))
-    (h_alloc : AllocOpsContract) (h_core : CoreOpsContract)
-    (h_char : CharOpsContract) (h_u32 : U32FromCharContract)
-    (h_rsyn : RegexSyntaxContract) :
+    (h_cap : globParserFitsCapacity self.opts isSep cs)
+    (h_deps : GlobParserContracts) :
     GlobBuilder.build self ⦃ (result : core.result.Result Glob globset.Error) =>
       match parseGlobPure self.opts isSep cs, result with
       | .ok toks, .Ok g =>
         stringBytes g.pat = self.pat.val ∧
         g.opts = self.opts ∧
+        tokensMatchPure g.tokens toks ∧
         g.re = tokensToRegexPure self.opts toks ∧
         regexAnchored g.re self.opts.case_insensitive
       | .error k, .Err e =>
@@ -127,26 +126,23 @@ theorem GlobBuilder.build_spec (self : GlobBuilder)
 /-- **Spec theorem for `globset::Glob::new`**
 
 Compiles valid UTF-8 `pat` using platform default options
-`defaultGlobOptions (isSep '\\')`, agreeing exactly with `parseGlobPure` and
-`tokensToRegexPure`.
-Claim: `conditional` on `h_utf8`, `h_sep`, `h_cap`, `h_alloc`, `h_core`,
-`h_char`, `h_u32`, `h_rsyn`. -/
+`defaultGlobOptions (isSep '\\')`, agreeing exactly with `parseGlobPure`,
+`tokensMatchPure`, and `tokensToRegexPure`.
+Claim: `conditional` on `h_utf8`, `h_sep`, `h_cap`, and `h_deps`
+(`GlobParserContracts`). -/
 @[step]
 theorem Glob.new_spec (pat : Str) (cs : List Char) (isSep : Char → Bool)
     (h_utf8 : ValidUtf8 pat cs)
     (h_sep : ∀ c : Char, is_separator c ⦃ (b : Bool) => b = isSep c ⦄)
-    (h_cap : ∀ toks : List PureTok,
-      parseGlobPure (defaultGlobOptions (isSep '\\')) isSep cs = .ok toks →
-      StringFitsIsize (tokensToRegexPure (defaultGlobOptions (isSep '\\')) toks))
-    (h_alloc : AllocOpsContract) (h_core : CoreOpsContract)
-    (h_char : CharOpsContract) (h_u32 : U32FromCharContract)
-    (h_rsyn : RegexSyntaxContract) :
+    (h_cap : globParserFitsCapacity (defaultGlobOptions (isSep '\\')) isSep cs)
+    (h_deps : GlobParserContracts) :
     Glob.new pat ⦃ (result : core.result.Result Glob globset.Error) =>
       let opts := defaultGlobOptions (isSep '\\')
       match parseGlobPure opts isSep cs, result with
       | .ok toks, .Ok g =>
         stringBytes g.pat = pat.val ∧
         g.opts = opts ∧
+        tokensMatchPure g.tokens toks ∧
         g.re = tokensToRegexPure opts toks ∧
         regexAnchored g.re false
       | .error k, .Err e =>
@@ -157,20 +153,17 @@ theorem Glob.new_spec (pat : Str) (cs : List Char) (isSep : Char → Bool)
 
 /-- **Spec theorem for `<globset::Glob as core::str::FromStr>::from_str`**
 
-Parses valid UTF-8 `pat` via `FromStr` with the exact same default options and
-`parseGlobPure` / `tokensToRegexPure` semantics as `Glob::new`.
-Claim: `conditional` on `h_utf8`, `h_sep`, `h_cap`, `h_alloc`, `h_core`,
-`h_char`, `h_u32`, `h_rsyn`. -/
+Parses valid UTF-8 `pat` via `FromStr` with the exact same default options,
+token tree correspondence, and `parseGlobPure` / `tokensToRegexPure` semantics
+as `Glob::new`.
+Claim: `conditional` on `h_utf8`, `h_sep`, `h_cap`, and `h_deps`
+(`GlobParserContracts`). -/
 @[step]
 theorem Glob.from_str_spec (pat : Str) (cs : List Char) (isSep : Char → Bool)
     (h_utf8 : ValidUtf8 pat cs)
     (h_sep : ∀ c : Char, is_separator c ⦃ (b : Bool) => b = isSep c ⦄)
-    (h_cap : ∀ toks : List PureTok,
-      parseGlobPure (defaultGlobOptions (isSep '\\')) isSep cs = .ok toks →
-      StringFitsIsize (tokensToRegexPure (defaultGlobOptions (isSep '\\')) toks))
-    (h_alloc : AllocOpsContract) (h_core : CoreOpsContract)
-    (h_char : CharOpsContract) (h_u32 : U32FromCharContract)
-    (h_rsyn : RegexSyntaxContract) :
+    (h_cap : globParserFitsCapacity (defaultGlobOptions (isSep '\\')) isSep cs)
+    (h_deps : GlobParserContracts) :
     CoreStrTraitsFromStrError.from_str pat
       ⦃ (result : core.result.Result Glob globset.Error) =>
         let opts := defaultGlobOptions (isSep '\\')
@@ -178,6 +171,7 @@ theorem Glob.from_str_spec (pat : Str) (cs : List Char) (isSep : Char → Bool)
         | .ok toks, .Ok g =>
           stringBytes g.pat = pat.val ∧
           g.opts = opts ∧
+          tokensMatchPure g.tokens toks ∧
           g.re = tokensToRegexPure opts toks ∧
           regexAnchored g.re false
         | .error k, .Err e =>
@@ -223,42 +217,43 @@ theorem Glob.as_ref_spec (self : Glob) :
 
 /-- **Spec theorem for `globset::Glob::compile_matcher`**
 
-Compiles `self.re = tokensToRegexPure self.opts toks` via `new_regex` (10 MiB
-NFA size limit) and clones `self` into a `GlobMatcher` whose `.pat = self` and
-whose compiled `.re` recognizes the exact byte language `globMatchesBytes self.opts toks`.
-Claim: `conditional` on `h_fit`, `h_re_src`, `h_alloc` (covers `String.deref`
-and `String.clone`), `h_ra` (`RegexAutomataContract`), and `h_ok` (within NFA limit). -/
+Compiles `self.re = tokensToRegexPure self.opts toks` through the local
+`new_regex` wrapper (configuring `regex_automata` syntax `utf8(false)`,
+`dot_matches_new_line(true)`, `utf8_empty(false)`, 10 MiB NFA size limit and
+hybrid cache) and clones `self` into a `GlobMatcher` whose `.pat = self` and
+whose compiled `.re` recognizes the exact byte language
+`globMatchesBytes self.opts toks`.
+Note: the regex engine contract is placed directly at the external
+`regex_automata` builder/config/search boundary (`RegexAutomataContract eng`),
+not at the transparent local `new_regex` wrapper.
+Claim: `conditional` on `h_fit`, `h_re_src`, `h_valid`, `h_alloc`, `h_ra`,
+and `h_ok` (build succeeds within NFA limit). -/
 @[step]
 theorem Glob.compile_matcher_spec (self : Glob)
-    (toks : List PureTok) (reSem : MetaRegex → List U8 → Bool)
+    (toks : List PureTok) (eng : RegexEngineView)
     (h_fit : StringFitsUsize self.re)
     (h_re_src : self.re = tokensToRegexPure self.opts toks)
+    (h_valid : tokensByteRegexValid self.opts toks = true)
     (h_alloc : AllocOpsContract)
-    (h_ra_match : ∀ (re : MetaRegex) (p : ByteCow),
-      regexIsMatch re p ⦃ (b : Bool) => b = reSem re (cowBytes p) ⦄)
-    (h_ok : ∀ s : Str, s.val = stringBytes self.re →
-      new_regex s ⦃ (r : core.result.Result MetaRegex globset.Error) =>
-        match r with
-        | .Ok compiled => ∀ bs : List U8, reSem compiled bs = globMatchesBytes self.opts toks bs
-        | .Err _ => False ⦄) :
+    (h_ra : RegexAutomataContract eng)
+    (h_ok : ∃ compiled : MetaRegex, eng.buildSingle (stringBytes self.re) = .Ok compiled) :
     Glob.compile_matcher self ⦃ (result : GlobMatcher) =>
       result.pat = self ∧
-      ∀ bs : List U8, reSem result.re bs = globMatchesBytes self.opts toks bs ⦄ := by
+      ∀ bs : List U8, eng.reSem result.re bs = globMatchesBytes self.opts toks bs ⦄ := by
   sorry
 
 /-- **Panic path for `globset::Glob::compile_matcher`**
 
-When `new_regex` fails (for example, exceeding the 10 MiB NFA size limit on
-deeply expanded alternates), `compile_matcher` panics via `.expect(...)`.
-Claim: `conditional` on `h_fit`, `h_alloc`, and `h_regex_err`. -/
-theorem Glob.compile_matcher_panic (self : Glob) (err : globset.Error)
+When `regex_automata::meta::regex::Builder::build` returns `Err` (for example,
+exceeding the 10 MiB NFA size limit or an invalid non-ASCII byte-class range),
+`new_regex` translates it into `globset::Error` and `compile_matcher` panics
+via `.expect(...)`.
+Claim: `conditional` on `h_fit`, `h_alloc`, `h_ra`, and `h_err`. -/
+theorem Glob.compile_matcher_panic (self : Glob) (eng : RegexEngineView)
     (h_fit : StringFitsUsize self.re)
     (h_alloc : AllocOpsContract)
-    (h_regex_err : ∀ s : Str, s.val = stringBytes self.re →
-      new_regex s ⦃ (r : core.result.Result MetaRegex globset.Error) =>
-        match r with
-        | .Ok _ => False
-        | .Err e => e = err ⦄) :
+    (h_ra : RegexAutomataContract eng)
+    (h_err : ∃ msg : String, eng.buildSingle (stringBytes self.re) = .Err msg) :
     Glob.compile_matcher self = fail .panic := by
   sorry
 
@@ -278,46 +273,42 @@ returning the exact byte-language decision `globMatchesBytes self.pat.opts toks`
 on `cowBytes path.path`.
 Claim: `conditional`, `opaque-passthrough` (opaque callee:
 `regex_automata.meta.regex.Regex.is_match`; assumed contract:
-`RegexAutomataContract` / `ext-globset-regex_automata` instantiated via
-`h_ra_match` and `h_sem`; translated glue proved: passes `self.re` and
-`path.path` unchanged). -/
+`RegexAutomataContract eng` / `ext-globset-regex_automata` plus `h_sem`;
+translated glue proved: passes `self.re` and `path.path` unchanged). -/
 @[step]
 theorem GlobMatcher.is_match_candidate_spec (self : GlobMatcher)
-    (path : Candidate) (toks : List PureTok)
-    (reSem : MetaRegex → List U8 → Bool)
-    (h_ra_match : ∀ (p : ByteCow),
-      regexIsMatch self.re p ⦃ (b : Bool) => b = reSem self.re (cowBytes p) ⦄)
+    (path : Candidate) (toks : List PureTok) (eng : RegexEngineView)
+    (h_ra : RegexAutomataContract eng)
     (h_sem : ∀ bs : List U8,
-      reSem self.re bs = globMatchesBytes self.pat.opts toks bs) :
+      eng.reSem self.re bs = globMatchesBytes self.pat.opts toks bs) :
     GlobMatcher.is_match_candidate self path ⦃ (result : Bool) =>
       result = globMatchesBytes self.pat.opts toks (cowBytes path.path) ⦄ := by
   sorry
 
 /-- **Spec theorem for `globset::GlobMatcher::is_match`**
 
-Converts `path` to a well-formed `Candidate` via `Candidate::new` and returns
-`globMatchesBytes self.pat.opts toks (cowBytes raw)`.
+Converts `path` to a well-formed Unix `Candidate` via `Candidate::new` (using
+the source-grounded Unix path byte view `pathBytes`) and returns
+`globMatchesBytes self.pat.opts toks (pathBytes p)`.
 Note on generic destructors: Aeneas extraction omits implicit Rust `Drop` on
 generic `P`, so source correspondence assumes non-panicking / effect-free `Drop`
 for `P`.
-Claim: `conditional` on `h_as_ref`, `h_std` (identity `Path::as_ref`),
-`h_lossy`, `h_alloc` (`Cow::deref`), `h_bstr`, `h_ra_match`, `h_sem`. -/
+Claim: `conditional` on `h_as_ref`, `h_std`, `h_lossy`, `h_alloc`, `h_bstr`,
+`h_ra`, and `h_sem`. -/
 @[step]
 theorem GlobMatcher.is_match_spec {P : Type _}
     (inst : AsRef P Path) (self : GlobMatcher) (path : P) (p : Path)
-    (raw : ByteCow) (toks : List PureTok)
-    (reSem : MetaRegex → List U8 → Bool)
+    (pathBytes : Path → List U8) (toks : List PureTok) (eng : RegexEngineView)
     (h_as_ref : asRefReturns inst path p)
     (h_std : StdOpsContract)
-    (h_lossy : path_to_bytes_lossy p ⦃ (c : ByteCow) => c = raw ⦄)
+    (h_lossy : PathToBytesLossyContract pathBytes)
     (h_alloc : AllocOpsContract)
     (h_bstr : BstrEmptyContract)
-    (h_ra_match : ∀ (c : ByteCow),
-      regexIsMatch self.re c ⦃ (b : Bool) => b = reSem self.re (cowBytes c) ⦄)
+    (h_ra : RegexAutomataContract eng)
     (h_sem : ∀ bs : List U8,
-      reSem self.re bs = globMatchesBytes self.pat.opts toks bs) :
+      eng.reSem self.re bs = globMatchesBytes self.pat.opts toks bs) :
     GlobMatcher.is_match inst self path ⦃ (result : Bool) =>
-      result = globMatchesBytes self.pat.opts toks (cowBytes raw) ⦄ := by
+      result = globMatchesBytes self.pat.opts toks (pathBytes p) ⦄ := by
   sorry
 
 end globset.glob
