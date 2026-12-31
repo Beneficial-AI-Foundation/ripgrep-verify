@@ -356,4 +356,953 @@ recall lowargs.SortMode.supported_spec (env : RgEnv) (self : SortMode)
           env.anyhowTag a = .sortUnsupported (sortErrPrefix self.kind) ioErr
         | _, _ => False ⦄
 
+-- === Axiom guards (verified by Lean kernel via #guard_msgs) ===
+
+/--
+info: 'rg.flags.config.parse_line_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ anyhow.Error,
+ bstr.bstring.BString,
+ bstr.utf8.Utf8Error,
+ bytes_to_os_str,
+ err_line,
+ trim_bytes,
+ grep_cli.human.ParseSizeError,
+ grep_printer.stats.Stats,
+ ignore.walk.DirEntry,
+ std.fs.File,
+ std.fs.FileType,
+ std.fs.Metadata,
+ std.path.Path,
+ std.path.PathBuf,
+ std.time.SystemTime,
+ Str.Insts.CoreConvertAsRefOsStr.as_ref,
+ core.io.error.Error,
+ core.num.error.ParseIntError,
+ std.ffi.os_str.OsStr,
+ std.ffi.os_str.OsString,
+ std.ffi.os_str.OsStr.is_empty,
+ std.ffi.os_str.OsStr.new,
+ std.ffi.os_str.OsStr.to_os_string,
+ std.ffi.os_str.OsStr.to_str,
+ std.ffi.os_str.OsString.into_string,
+ std.ffi.os_str.OsString.Insts.CoreCmpPartialEqOsStr.eq,
+ std.ffi.os_str.OsString.Insts.CoreOpsDerefDerefOsStr.deref]
+-/
+#guard_msgs in
+#print axioms config.parse_line_spec
+
+/--
+info: 'rg.flags.config.parse_reader_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ anyhow.Error,
+ bstr.bstring.BString,
+ bstr.utf8.Utf8Error,
+ read_config_lines,
+ grep_cli.human.ParseSizeError,
+ grep_printer.stats.Stats,
+ ignore.walk.DirEntry,
+ std.fs.File,
+ std.fs.FileType,
+ std.fs.Metadata,
+ std.path.Path,
+ std.path.PathBuf,
+ std.time.SystemTime,
+ core.io.error.Error,
+ core.num.error.ParseIntError,
+ std.ffi.os_str.OsStr,
+ std.ffi.os_str.OsString,
+ alloc.io.buffered.bufreader.BufReader,
+ anyhow.Error.Insts.CoreConvertFrom.from,
+ alloc.io.buffered.bufreader.BufReader.new,
+ core.io.error.Error.Insts.CoreFmtDebug.fmt,
+ core.io.error.Error.Insts.CoreFmtDisplay.fmt]
+-/
+#guard_msgs in
+#print axioms config.parse_reader_spec
+
+/--
+info: 'rg.flags.config.parse_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ anyhow.Error,
+ bstr.bstring.BString,
+ bstr.utf8.Utf8Error,
+ err_open_file,
+ read_config_lines,
+ grep_cli.human.ParseSizeError,
+ grep_printer.stats.Stats,
+ ignore.walk.DirEntry,
+ std.env.current_exe,
+ std.env.var_os,
+ std.fs.File,
+ std.fs.FileType,
+ std.fs.Metadata,
+ std.path.Path,
+ std.path.PathBuf,
+ std.time.SystemTime,
+ Shared0T.Insts.CoreConvertAsRef.as_ref,
+ Str.Insts.CoreConvertAsRefOsStr.as_ref,
+ core.io.error.Error,
+ core.num.error.ParseIntError,
+ std.ffi.os_str.OsStr,
+ std.ffi.os_str.OsString,
+ std.fs.File.open,
+ std.fs.Metadata.accessed,
+ std.fs.Metadata.created,
+ std.fs.Metadata.modified,
+ std.io.stdio.Stderr,
+ std.io.stdio.stderr,
+ std.path.Path.metadata,
+ alloc.io.buffered.bufreader.BufReader,
+ anyhow.Error.Insts.CoreConvertFrom.from,
+ alloc.io.buffered.bufreader.BufReader.new,
+ std.path.Path.Insts.CoreConvertAsRefPath.as_ref,
+ core.io.error.Error.Insts.CoreFmtDebug.fmt,
+ core.io.error.Error.Insts.CoreFmtDisplay.fmt,
+ std.io.stdio.Stderr.Insts.StdIoStdioIsTerminal.is_terminal]
+-/
+#guard_msgs in
+#print axioms config.parse_spec
+
+/--
+info: 'rg.flags.config.args_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ anyhow.Error,
+ bstr.bstring.BString,
+ bstr.utf8.Utf8Error,
+ emit_parse_err,
+ emit_read_err,
+ err_open_file,
+ log_loaded_args,
+ log_no_config_env,
+ read_config_lines,
+ grep_cli.human.ParseSizeError,
+ grep_printer.stats.Stats,
+ ignore.walk.DirEntry,
+ std.env.current_exe,
+ std.env.var_os,
+ std.fs.File,
+ std.fs.FileType,
+ std.fs.Metadata,
+ std.path.Path,
+ std.path.PathBuf,
+ std.path.StripPrefixError,
+ std.time.SystemTime,
+ Shared0T.Insts.CoreConvertAsRef.as_ref,
+ Str.Insts.CoreConvertAsRefOsStr.as_ref,
+ Str.Insts.CoreConvertAsRefPath.as_ref,
+ core.io.error.Error,
+ core.num.error.ParseIntError,
+ std.ffi.os_str.OsStr,
+ std.ffi.os_str.OsString,
+ std.fs.File.open,
+ std.fs.Metadata.accessed,
+ std.fs.Metadata.created,
+ std.fs.Metadata.modified,
+ std.io.stdio.Stderr,
+ std.io.stdio.stderr,
+ std.path.Path.metadata,
+ std.path.Path.new,
+ std.path.Path.starts_with,
+ std.path.Path.strip_prefix,
+ alloc.io.buffered.bufreader.BufReader,
+ anyhow.Error.Insts.CoreConvertFrom.from,
+ std.ffi.os_str.OsStr.is_empty,
+ std.ffi.os_str.OsStr.new,
+ std.ffi.os_str.OsStr.to_os_string,
+ std.ffi.os_str.OsStr.to_str,
+ std.ffi.os_str.OsString.into_string,
+ alloc.io.buffered.bufreader.BufReader.new,
+ std.path.Path.Insts.AllocBorrowToOwnedPathBuf.to_owned,
+ std.path.Path.Insts.CoreConvertAsRefPath.as_ref,
+ std.path.PathBuf.Insts.CoreCmpPartialEqPath.eq,
+ std.path.PathBuf.Insts.CoreConvertAsRefPath.as_ref,
+ std.path.PathBuf.Insts.CoreConvertFromOsString.from,
+ std.path.PathBuf.Insts.CoreOpsDerefDerefPath.deref,
+ core.io.error.Error.Insts.CoreFmtDebug.fmt,
+ core.io.error.Error.Insts.CoreFmtDisplay.fmt,
+ std.ffi.os_str.OsString.Insts.CoreCmpPartialEqOsStr.eq,
+ std.ffi.os_str.OsString.Insts.CoreOpsDerefDerefOsStr.deref,
+ std.io.stdio.Stderr.Insts.StdIoStdioIsTerminal.is_terminal]
+-/
+#guard_msgs in
+#print axioms config.args_spec
+
+/--
+info: 'rg.flags.defs.convert.str_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ anyhow.Error,
+ bstr.bstring.BString,
+ bstr.utf8.Utf8Error,
+ grep_cli.human.ParseSizeError,
+ grep_printer.stats.Stats,
+ ignore.walk.DirEntry,
+ std.fs.File,
+ std.fs.FileType,
+ std.fs.Metadata,
+ std.path.Path,
+ std.path.PathBuf,
+ std.time.SystemTime,
+ Str.Insts.CoreConvertAsRefOsStr.as_ref,
+ core.io.error.Error,
+ core.num.error.ParseIntError,
+ err_msg,
+ std.ffi.os_str.OsStr,
+ std.ffi.os_str.OsString,
+ std.ffi.os_str.OsStr.is_empty,
+ std.ffi.os_str.OsStr.new,
+ std.ffi.os_str.OsStr.to_os_string,
+ std.ffi.os_str.OsStr.to_str,
+ std.ffi.os_str.OsString.into_string,
+ std.ffi.os_str.OsString.Insts.CoreCmpPartialEqOsStr.eq,
+ std.ffi.os_str.OsString.Insts.CoreOpsDerefDerefOsStr.deref]
+-/
+#guard_msgs in
+#print axioms convert.str_spec
+
+/--
+info: 'rg.flags.defs.convert.string_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ anyhow.Error,
+ bstr.bstring.BString,
+ bstr.utf8.Utf8Error,
+ grep_cli.human.ParseSizeError,
+ grep_printer.stats.Stats,
+ ignore.walk.DirEntry,
+ std.fs.File,
+ std.fs.FileType,
+ std.fs.Metadata,
+ std.path.Path,
+ std.path.PathBuf,
+ std.time.SystemTime,
+ Str.Insts.CoreConvertAsRefOsStr.as_ref,
+ core.io.error.Error,
+ core.num.error.ParseIntError,
+ err_msg,
+ std.ffi.os_str.OsStr,
+ std.ffi.os_str.OsString,
+ std.ffi.os_str.OsStr.is_empty,
+ std.ffi.os_str.OsStr.new,
+ std.ffi.os_str.OsStr.to_os_string,
+ std.ffi.os_str.OsStr.to_str,
+ std.ffi.os_str.OsString.into_string,
+ std.ffi.os_str.OsString.Insts.CoreCmpPartialEqOsStr.eq,
+ std.ffi.os_str.OsString.Insts.CoreOpsDerefDerefOsStr.deref]
+-/
+#guard_msgs in
+#print axioms convert.string_spec
+
+/--
+info: 'rg.flags.defs.convert.usize_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ anyhow.Error,
+ bstr.bstring.BString,
+ bstr.utf8.Utf8Error,
+ grep_cli.human.ParseSizeError,
+ grep_printer.stats.Stats,
+ ignore.walk.DirEntry,
+ std.fs.File,
+ std.fs.FileType,
+ std.fs.Metadata,
+ std.path.Path,
+ std.path.PathBuf,
+ std.time.SystemTime,
+ Shared0T.Insts.CoreFmtDisplay.fmt,
+ Str.Insts.CoreConvertAsRefOsStr.as_ref,
+ Str.Insts.CoreFmtDisplay.fmt,
+ Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from,
+ Usize.Insts.CoreStrTraitsFromStrParseIntError.from_str,
+ core.io.error.Error,
+ core.num.error.ParseIntError,
+ core.str.Str.parse,
+ err_msg,
+ std.ffi.os_str.OsStr,
+ std.ffi.os_str.OsString,
+ std.ffi.os_str.OsStr.is_empty,
+ std.ffi.os_str.OsStr.new,
+ std.ffi.os_str.OsStr.to_os_string,
+ std.ffi.os_str.OsStr.to_str,
+ std.ffi.os_str.OsString.into_string,
+ anyhow.context.ext.StdError.Blanket.ext_context,
+ core.result.Result.Insts.AnyhowContext.context,
+ grep_cli.human.ParseSizeError.Insts.CoreFmtDebug.fmt,
+ grep_cli.human.ParseSizeError.Insts.CoreFmtDisplay.fmt,
+ core.num.error.ParseIntError.Insts.CoreFmtDebug.fmt,
+ core.num.error.ParseIntError.Insts.CoreFmtDisplay.fmt,
+ std.ffi.os_str.OsString.Insts.CoreCmpPartialEqOsStr.eq,
+ std.ffi.os_str.OsString.Insts.CoreOpsDerefDerefOsStr.deref]
+-/
+#guard_msgs in
+#print axioms convert.usize_spec
+
+/--
+info: 'rg.flags.defs.convert.u64_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ anyhow.Error,
+ bstr.bstring.BString,
+ bstr.utf8.Utf8Error,
+ grep_cli.human.ParseSizeError,
+ grep_printer.stats.Stats,
+ ignore.walk.DirEntry,
+ std.fs.File,
+ std.fs.FileType,
+ std.fs.Metadata,
+ std.path.Path,
+ std.path.PathBuf,
+ std.time.SystemTime,
+ Shared0T.Insts.CoreFmtDisplay.fmt,
+ Str.Insts.CoreConvertAsRefOsStr.as_ref,
+ Str.Insts.CoreFmtDisplay.fmt,
+ U64.Insts.CoreStrTraitsFromStrParseIntError.from_str,
+ core.io.error.Error,
+ core.num.error.ParseIntError,
+ core.str.Str.parse,
+ err_msg,
+ std.ffi.os_str.OsStr,
+ std.ffi.os_str.OsString,
+ std.ffi.os_str.OsStr.is_empty,
+ std.ffi.os_str.OsStr.new,
+ std.ffi.os_str.OsStr.to_os_string,
+ std.ffi.os_str.OsStr.to_str,
+ std.ffi.os_str.OsString.into_string,
+ anyhow.context.ext.StdError.Blanket.ext_context,
+ core.result.Result.Insts.AnyhowContext.context,
+ grep_cli.human.ParseSizeError.Insts.CoreFmtDebug.fmt,
+ grep_cli.human.ParseSizeError.Insts.CoreFmtDisplay.fmt,
+ core.num.error.ParseIntError.Insts.CoreFmtDebug.fmt,
+ core.num.error.ParseIntError.Insts.CoreFmtDisplay.fmt,
+ std.ffi.os_str.OsString.Insts.CoreCmpPartialEqOsStr.eq,
+ std.ffi.os_str.OsString.Insts.CoreOpsDerefDerefOsStr.deref]
+-/
+#guard_msgs in
+#print axioms convert.u64_spec
+
+/--
+info: 'rg.flags.defs.convert.human_readable_u64_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ anyhow.Error,
+ bstr.bstring.BString,
+ bstr.utf8.Utf8Error,
+ grep_cli.human.ParseSizeError,
+ grep_cli.human.parse_human_readable_size,
+ grep_printer.stats.Stats,
+ ignore.walk.DirEntry,
+ std.fs.File,
+ std.fs.FileType,
+ std.fs.Metadata,
+ std.path.Path,
+ std.path.PathBuf,
+ std.time.SystemTime,
+ Shared0T.Insts.CoreFmtDisplay.fmt,
+ Str.Insts.CoreConvertAsRefOsStr.as_ref,
+ Str.Insts.CoreFmtDisplay.fmt,
+ core.io.error.Error,
+ core.num.error.ParseIntError,
+ err_msg,
+ std.ffi.os_str.OsStr,
+ std.ffi.os_str.OsString,
+ std.ffi.os_str.OsStr.is_empty,
+ std.ffi.os_str.OsStr.new,
+ std.ffi.os_str.OsStr.to_os_string,
+ std.ffi.os_str.OsStr.to_str,
+ std.ffi.os_str.OsString.into_string,
+ anyhow.context.ext.StdError.Blanket.ext_context,
+ core.result.Result.Insts.AnyhowContext.context,
+ grep_cli.human.ParseSizeError.Insts.CoreFmtDebug.fmt,
+ grep_cli.human.ParseSizeError.Insts.CoreFmtDisplay.fmt,
+ core.num.error.ParseIntError.Insts.CoreFmtDebug.fmt,
+ core.num.error.ParseIntError.Insts.CoreFmtDisplay.fmt,
+ std.ffi.os_str.OsString.Insts.CoreCmpPartialEqOsStr.eq,
+ std.ffi.os_str.OsString.Insts.CoreOpsDerefDerefOsStr.deref]
+-/
+#guard_msgs in
+#print axioms convert.human_readable_u64_spec
+
+/--
+info: 'rg.flags.defs.convert.human_readable_usize_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ anyhow.Error,
+ bstr.bstring.BString,
+ bstr.utf8.Utf8Error,
+ grep_cli.human.ParseSizeError,
+ grep_cli.human.parse_human_readable_size,
+ grep_printer.stats.Stats,
+ ignore.walk.DirEntry,
+ std.fs.File,
+ std.fs.FileType,
+ std.fs.Metadata,
+ std.path.Path,
+ std.path.PathBuf,
+ std.time.SystemTime,
+ Shared0T.Insts.CoreFmtDisplay.fmt,
+ Str.Insts.CoreConvertAsRefOsStr.as_ref,
+ Str.Insts.CoreFmtDisplay.fmt,
+ Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from,
+ Usize.Insts.CoreStrTraitsFromStrParseIntError.from_str,
+ core.io.error.Error,
+ core.num.error.ParseIntError,
+ err_msg,
+ std.ffi.os_str.OsStr,
+ std.ffi.os_str.OsString,
+ std.ffi.os_str.OsStr.is_empty,
+ std.ffi.os_str.OsStr.new,
+ std.ffi.os_str.OsStr.to_os_string,
+ std.ffi.os_str.OsStr.to_str,
+ std.ffi.os_str.OsString.into_string,
+ anyhow.context.ext.StdError.Blanket.ext_context,
+ core.result.Result.Insts.AnyhowContext.context,
+ grep_cli.human.ParseSizeError.Insts.CoreFmtDebug.fmt,
+ grep_cli.human.ParseSizeError.Insts.CoreFmtDisplay.fmt,
+ core.num.error.ParseIntError.Insts.CoreFmtDebug.fmt,
+ core.num.error.ParseIntError.Insts.CoreFmtDisplay.fmt,
+ std.ffi.os_str.OsString.Insts.CoreCmpPartialEqOsStr.eq,
+ std.ffi.os_str.OsString.Insts.CoreOpsDerefDerefOsStr.deref]
+-/
+#guard_msgs in
+#print axioms convert.human_readable_usize_spec
+
+/--
+info: 'rg.flags.hiargs.stats_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ anyhow.Error,
+ bstr.bstring.BString,
+ bstr.utf8.Utf8Error,
+ grep_cli.human.ParseSizeError,
+ grep_printer.color.UserColorSpec,
+ grep_printer.hyperlink.HyperlinkFormat,
+ grep_printer.stats.Stats,
+ ignore.walk.DirEntry,
+ std.fs.File,
+ std.fs.FileType,
+ std.fs.Metadata,
+ std.path.Path,
+ std.path.PathBuf,
+ std.time.SystemTime,
+ core.io.error.Error,
+ core.num.error.ParseIntError,
+ grep_printer.stats.Stats.new,
+ grep_searcher.searcher.encoding_opaque.Encoding,
+ std.ffi.os_str.OsStr,
+ std.ffi.os_str.OsString]
+-/
+#guard_msgs in
+#print axioms hiargs.stats_spec
+
+/--
+info: 'rg.flags.hiargs.format_suggest_pcre2_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ alloc.string.String.new,
+ alloc.string.String.push,
+ alloc.string.String.push_str,
+ alloc.string.String.Insts.CoreConvertFromShared0Str.from,
+ alloc.string.String.Insts.CoreOpsDerefDerefStr.deref]
+-/
+#guard_msgs in
+#print axioms hiargs.format_suggest_pcre2_spec
+
+/--
+info: 'rg.flags.hiargs.suggest_pcre2_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms hiargs.suggest_pcre2_spec
+
+/--
+info: 'rg.flags.hiargs.suggest_other_engine_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ alloc.string.String.new,
+ alloc.string.String.push,
+ alloc.string.String.push_str,
+ alloc.string.String.Insts.CoreConvertFromShared0Str.from,
+ alloc.string.String.Insts.CoreOpsDerefDerefStr.deref]
+-/
+#guard_msgs in
+#print axioms hiargs.suggest_other_engine_spec
+
+/--
+info: 'rg.flags.hiargs.format_suggest_multiline_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ alloc.string.String.new,
+ alloc.string.String.push,
+ alloc.string.String.push_str,
+ alloc.string.String.Insts.CoreConvertFromShared0Str.from,
+ alloc.string.String.Insts.CoreOpsDerefDerefStr.deref]
+-/
+#guard_msgs in
+#print axioms hiargs.format_suggest_multiline_spec
+
+/--
+info: 'rg.flags.hiargs.suggest_multiline_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ str_contains,
+ alloc.string.String.new,
+ alloc.string.String.push,
+ alloc.string.String.push_str,
+ alloc.string.String.Insts.CoreConvertFromShared0Str.from,
+ alloc.string.String.Insts.CoreOpsDerefDerefStr.deref]
+-/
+#guard_msgs in
+#print axioms hiargs.suggest_multiline_spec
+
+/--
+info: 'rg.flags.hiargs.format_suggest_text_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ alloc.string.String.new,
+ alloc.string.String.push,
+ alloc.string.String.push_str,
+ alloc.string.String.Insts.CoreConvertFromShared0Str.from,
+ alloc.string.String.Insts.CoreOpsDerefDerefStr.deref]
+-/
+#guard_msgs in
+#print axioms hiargs.format_suggest_text_spec
+
+/--
+info: 'rg.flags.hiargs.suggest_text_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ contains_banned_nul_msg,
+ alloc.string.String.new,
+ alloc.string.String.push,
+ alloc.string.String.push_str,
+ alloc.string.String.Insts.CoreConvertFromShared0Str.from,
+ alloc.string.String.Insts.CoreOpsDerefDerefStr.deref]
+-/
+#guard_msgs in
+#print axioms hiargs.suggest_text_spec
+
+/--
+info: 'rg.flags.lowargs.Mode.update_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms lowargs.Mode.update_spec
+
+/--
+info: 'rg.flags.lowargs.ColorChoice.to_termcolor_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms lowargs.ColorChoice.to_termcolor_spec
+
+/--
+info: 'rg.flags.lowargs.ContextMode.set_before_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms lowargs.ContextMode.set_before_spec
+
+/--
+info: 'rg.flags.lowargs.ContextMode.set_after_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms lowargs.ContextMode.set_after_spec
+
+/--
+info: 'rg.flags.lowargs.ContextMode.set_both_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms lowargs.ContextMode.set_both_spec
+
+/--
+info: 'rg.flags.lowargs.ContextModeLimited.get_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms lowargs.ContextModeLimited.get_spec
+
+/--
+info: 'rg.flags.lowargs.ContextSeparator.default_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ anyhow.Error,
+ bstr.bstring.BString,
+ bstr.utf8.Utf8Error,
+ grep_cli.human.ParseSizeError,
+ grep_printer.stats.Stats,
+ ignore.walk.DirEntry,
+ std.fs.File,
+ std.fs.FileType,
+ std.fs.Metadata,
+ std.path.Path,
+ std.path.PathBuf,
+ std.time.SystemTime,
+ core.io.error.Error,
+ core.num.error.ParseIntError,
+ std.ffi.os_str.OsStr,
+ std.ffi.os_str.OsString,
+ bstr.bstring.BString.Insts.CoreConvertFromSharedAStr.from,
+ bstr.bstring.BString.Insts.CoreConvertFromVecU8.from]
+-/
+#guard_msgs in
+#print axioms lowargs.ContextSeparator.default_spec
+
+/--
+info: 'rg.flags.lowargs.ContextSeparator.new_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ anyhow.Error,
+ bstr.bstring.BString,
+ bstr.utf8.Utf8Error,
+ bail_utf8_sep,
+ unescape_bytes,
+ grep_cli.human.ParseSizeError,
+ grep_printer.stats.Stats,
+ ignore.walk.DirEntry,
+ std.fs.File,
+ std.fs.FileType,
+ std.fs.Metadata,
+ std.path.Path,
+ std.path.PathBuf,
+ std.time.SystemTime,
+ Str.Insts.CoreConvertAsRefOsStr.as_ref,
+ core.io.error.Error,
+ core.num.error.ParseIntError,
+ std.ffi.os_str.OsStr,
+ std.ffi.os_str.OsString,
+ std.ffi.os_str.OsStr.is_empty,
+ std.ffi.os_str.OsStr.new,
+ std.ffi.os_str.OsStr.to_os_string,
+ std.ffi.os_str.OsStr.to_str,
+ std.ffi.os_str.OsString.into_string,
+ bstr.bstring.BString.Insts.CoreConvertFromSharedAStr.from,
+ bstr.bstring.BString.Insts.CoreConvertFromVecU8.from,
+ std.ffi.os_str.OsString.Insts.CoreCmpPartialEqOsStr.eq,
+ std.ffi.os_str.OsString.Insts.CoreOpsDerefDerefOsStr.deref]
+-/
+#guard_msgs in
+#print axioms lowargs.ContextSeparator.new_spec
+
+/--
+info: 'rg.flags.lowargs.ContextSeparator.disabled_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bstr.bstring.BString]
+-/
+#guard_msgs in
+#print axioms lowargs.ContextSeparator.disabled_spec
+
+/--
+info: 'rg.flags.lowargs.ContextSeparator.into_bytes_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ anyhow.Error,
+ bstr.bstring.BString,
+ bstr.utf8.Utf8Error,
+ grep_cli.human.ParseSizeError,
+ grep_printer.stats.Stats,
+ ignore.walk.DirEntry,
+ std.fs.File,
+ std.fs.FileType,
+ std.fs.Metadata,
+ std.path.Path,
+ std.path.PathBuf,
+ std.time.SystemTime,
+ core.io.error.Error,
+ core.num.error.ParseIntError,
+ std.ffi.os_str.OsStr,
+ std.ffi.os_str.OsString,
+ alloc.vec.VecU8.Insts.CoreConvertFromBString.from]
+-/
+#guard_msgs in
+#print axioms lowargs.ContextSeparator.into_bytes_spec
+
+/--
+info: 'rg.flags.lowargs.FieldContextSeparator.default_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ anyhow.Error,
+ bstr.bstring.BString,
+ bstr.utf8.Utf8Error,
+ grep_cli.human.ParseSizeError,
+ grep_printer.stats.Stats,
+ ignore.walk.DirEntry,
+ std.fs.File,
+ std.fs.FileType,
+ std.fs.Metadata,
+ std.path.Path,
+ std.path.PathBuf,
+ std.time.SystemTime,
+ core.io.error.Error,
+ core.num.error.ParseIntError,
+ std.ffi.os_str.OsStr,
+ std.ffi.os_str.OsString,
+ bstr.bstring.BString.Insts.CoreConvertFromSharedAStr.from,
+ bstr.bstring.BString.Insts.CoreConvertFromVecU8.from]
+-/
+#guard_msgs in
+#print axioms lowargs.FieldContextSeparator.default_spec
+
+/--
+info: 'rg.flags.lowargs.FieldContextSeparator.new_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ anyhow.Error,
+ bstr.bstring.BString,
+ bstr.utf8.Utf8Error,
+ bail_utf8_sep,
+ unescape_bytes,
+ grep_cli.human.ParseSizeError,
+ grep_printer.stats.Stats,
+ ignore.walk.DirEntry,
+ std.fs.File,
+ std.fs.FileType,
+ std.fs.Metadata,
+ std.path.Path,
+ std.path.PathBuf,
+ std.time.SystemTime,
+ Str.Insts.CoreConvertAsRefOsStr.as_ref,
+ core.io.error.Error,
+ core.num.error.ParseIntError,
+ std.ffi.os_str.OsStr,
+ std.ffi.os_str.OsString,
+ std.ffi.os_str.OsStr.is_empty,
+ std.ffi.os_str.OsStr.new,
+ std.ffi.os_str.OsStr.to_os_string,
+ std.ffi.os_str.OsStr.to_str,
+ std.ffi.os_str.OsString.into_string,
+ bstr.bstring.BString.Insts.CoreConvertFromSharedAStr.from,
+ bstr.bstring.BString.Insts.CoreConvertFromVecU8.from,
+ std.ffi.os_str.OsString.Insts.CoreCmpPartialEqOsStr.eq,
+ std.ffi.os_str.OsString.Insts.CoreOpsDerefDerefOsStr.deref]
+-/
+#guard_msgs in
+#print axioms lowargs.FieldContextSeparator.new_spec
+
+/--
+info: 'rg.flags.lowargs.FieldContextSeparator.into_bytes_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ anyhow.Error,
+ bstr.bstring.BString,
+ bstr.utf8.Utf8Error,
+ grep_cli.human.ParseSizeError,
+ grep_printer.stats.Stats,
+ ignore.walk.DirEntry,
+ std.fs.File,
+ std.fs.FileType,
+ std.fs.Metadata,
+ std.path.Path,
+ std.path.PathBuf,
+ std.time.SystemTime,
+ core.io.error.Error,
+ core.num.error.ParseIntError,
+ std.ffi.os_str.OsStr,
+ std.ffi.os_str.OsString,
+ alloc.vec.VecU8.Insts.CoreConvertFromBString.from]
+-/
+#guard_msgs in
+#print axioms lowargs.FieldContextSeparator.into_bytes_spec
+
+/--
+info: 'rg.flags.lowargs.FieldMatchSeparator.default_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ anyhow.Error,
+ bstr.bstring.BString,
+ bstr.utf8.Utf8Error,
+ grep_cli.human.ParseSizeError,
+ grep_printer.stats.Stats,
+ ignore.walk.DirEntry,
+ std.fs.File,
+ std.fs.FileType,
+ std.fs.Metadata,
+ std.path.Path,
+ std.path.PathBuf,
+ std.time.SystemTime,
+ core.io.error.Error,
+ core.num.error.ParseIntError,
+ std.ffi.os_str.OsStr,
+ std.ffi.os_str.OsString,
+ bstr.bstring.BString.Insts.CoreConvertFromSharedAStr.from,
+ bstr.bstring.BString.Insts.CoreConvertFromVecU8.from]
+-/
+#guard_msgs in
+#print axioms lowargs.FieldMatchSeparator.default_spec
+
+/--
+info: 'rg.flags.lowargs.FieldMatchSeparator.new_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ anyhow.Error,
+ bstr.bstring.BString,
+ bstr.utf8.Utf8Error,
+ bail_utf8_sep,
+ unescape_bytes,
+ grep_cli.human.ParseSizeError,
+ grep_printer.stats.Stats,
+ ignore.walk.DirEntry,
+ std.fs.File,
+ std.fs.FileType,
+ std.fs.Metadata,
+ std.path.Path,
+ std.path.PathBuf,
+ std.time.SystemTime,
+ Str.Insts.CoreConvertAsRefOsStr.as_ref,
+ core.io.error.Error,
+ core.num.error.ParseIntError,
+ std.ffi.os_str.OsStr,
+ std.ffi.os_str.OsString,
+ std.ffi.os_str.OsStr.is_empty,
+ std.ffi.os_str.OsStr.new,
+ std.ffi.os_str.OsStr.to_os_string,
+ std.ffi.os_str.OsStr.to_str,
+ std.ffi.os_str.OsString.into_string,
+ bstr.bstring.BString.Insts.CoreConvertFromSharedAStr.from,
+ bstr.bstring.BString.Insts.CoreConvertFromVecU8.from,
+ std.ffi.os_str.OsString.Insts.CoreCmpPartialEqOsStr.eq,
+ std.ffi.os_str.OsString.Insts.CoreOpsDerefDerefOsStr.deref]
+-/
+#guard_msgs in
+#print axioms lowargs.FieldMatchSeparator.new_spec
+
+/--
+info: 'rg.flags.lowargs.FieldMatchSeparator.into_bytes_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ anyhow.Error,
+ bstr.bstring.BString,
+ bstr.utf8.Utf8Error,
+ grep_cli.human.ParseSizeError,
+ grep_printer.stats.Stats,
+ ignore.walk.DirEntry,
+ std.fs.File,
+ std.fs.FileType,
+ std.fs.Metadata,
+ std.path.Path,
+ std.path.PathBuf,
+ std.time.SystemTime,
+ core.io.error.Error,
+ core.num.error.ParseIntError,
+ std.ffi.os_str.OsStr,
+ std.ffi.os_str.OsString,
+ alloc.vec.VecU8.Insts.CoreConvertFromBString.from]
+-/
+#guard_msgs in
+#print axioms lowargs.FieldMatchSeparator.into_bytes_spec
+
+/--
+info: 'rg.flags.lowargs.InputSource.is_stdin_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ anyhow.Error,
+ bstr.bstring.BString,
+ bstr.utf8.Utf8Error,
+ grep_cli.human.ParseSizeError,
+ grep_printer.stats.Stats,
+ ignore.walk.DirEntry,
+ std.fs.File,
+ std.fs.FileType,
+ std.fs.Metadata,
+ std.path.Path,
+ std.path.PathBuf,
+ std.path.StripPrefixError,
+ std.time.SystemTime,
+ Shared0T.Insts.CoreConvertAsRef.as_ref,
+ Str.Insts.CoreConvertAsRefOsStr.as_ref,
+ Str.Insts.CoreConvertAsRefPath.as_ref,
+ core.io.error.Error,
+ core.num.error.ParseIntError,
+ std.ffi.os_str.OsStr,
+ std.ffi.os_str.OsString,
+ std.path.Path.new,
+ std.path.Path.starts_with,
+ std.path.Path.strip_prefix,
+ std.ffi.os_str.OsStr.is_empty,
+ std.ffi.os_str.OsStr.new,
+ std.ffi.os_str.OsStr.to_os_string,
+ std.ffi.os_str.OsStr.to_str,
+ std.ffi.os_str.OsString.into_string,
+ std.path.Path.Insts.AllocBorrowToOwnedPathBuf.to_owned,
+ std.path.PathBuf.Insts.CoreCmpPartialEqPath.eq,
+ std.path.PathBuf.Insts.CoreConvertAsRefPath.as_ref,
+ std.path.PathBuf.Insts.CoreConvertFromOsString.from,
+ std.path.PathBuf.Insts.CoreOpsDerefDerefPath.deref,
+ std.ffi.os_str.OsString.Insts.CoreCmpPartialEqOsStr.eq,
+ std.ffi.os_str.OsString.Insts.CoreOpsDerefDerefOsStr.deref]
+-/
+#guard_msgs in
+#print axioms lowargs.InputSource.is_stdin_spec
+
+/--
+info: 'rg.flags.lowargs.InputSource.flag_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ std.path.PathBuf,
+ std.ffi.os_str.OsString]
+-/
+#guard_msgs in
+#print axioms lowargs.InputSource.flag_spec
+
+/--
+info: 'rg.flags.lowargs.InputSource.is_optional_flag_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ std.path.PathBuf,
+ std.ffi.os_str.OsString]
+-/
+#guard_msgs in
+#print axioms lowargs.InputSource.is_optional_flag_spec
+
+/--
+info: 'rg.flags.lowargs.SortMode.supported_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ anyhow.Error,
+ bstr.bstring.BString,
+ bstr.utf8.Utf8Error,
+ bail_sort_err,
+ grep_cli.human.ParseSizeError,
+ grep_printer.stats.Stats,
+ ignore.walk.DirEntry,
+ std.env.current_exe,
+ std.env.var_os,
+ std.fs.File,
+ std.fs.FileType,
+ std.fs.Metadata,
+ std.path.Path,
+ std.path.PathBuf,
+ std.path.StripPrefixError,
+ std.time.SystemTime,
+ Shared0T.Insts.CoreConvertAsRef.as_ref,
+ Str.Insts.CoreConvertAsRefOsStr.as_ref,
+ Str.Insts.CoreConvertAsRefPath.as_ref,
+ core.io.error.Error,
+ core.num.error.ParseIntError,
+ core.result.Result.and_then,
+ std.ffi.os_str.OsStr,
+ std.ffi.os_str.OsString,
+ std.fs.File.open,
+ std.fs.Metadata.accessed,
+ std.fs.Metadata.created,
+ std.fs.Metadata.modified,
+ std.io.stdio.Stderr,
+ std.io.stdio.stderr,
+ std.path.Path.metadata,
+ std.path.Path.new,
+ std.path.Path.starts_with,
+ std.path.Path.strip_prefix,
+ std.path.Path.Insts.AllocBorrowToOwnedPathBuf.to_owned,
+ std.path.Path.Insts.CoreConvertAsRefPath.as_ref,
+ std.path.PathBuf.Insts.CoreCmpPartialEqPath.eq,
+ std.path.PathBuf.Insts.CoreConvertAsRefPath.as_ref,
+ std.path.PathBuf.Insts.CoreConvertFromOsString.from,
+ std.path.PathBuf.Insts.CoreOpsDerefDerefPath.deref,
+ std.io.stdio.Stderr.Insts.StdIoStdioIsTerminal.is_terminal]
+-/
+#guard_msgs in
+#print axioms lowargs.SortMode.supported_spec
+
+-- === End axiom guards ===
+
 end Specs.RgCorePure.Flags
