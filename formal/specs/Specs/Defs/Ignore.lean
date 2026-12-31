@@ -837,7 +837,7 @@ def parseGitignoreLinePure (line : String) : GiLineParseResult :=
   parseGitignoreChars line.toList
 
 /-- Full outcome of `GitignoreBuilder::add_line` under a glob compiler oracle
-`compiles : CompiledGlobSpec → Bool` and builder options `(ci, auc)`. -/
+`compiles: CompiledGlobSpec → Bool` and builder options `(ci, auc)`. -/
 inductive GiAddLineOutcome where
   | skip
   | added (rule : ParsedGiRule) (spec : CompiledGlobSpec)
@@ -942,7 +942,7 @@ def splitCharsOn (sep : Char) (cs : List Char) : List (List Char) :=
   go [] cs
 
 /-- Direct `TypesBuilder::add` name validation matching Rust
-`!(name == "all" || !name.chars().all(is_alphanumeric))`: notably allows `""`
+`!(name == "all" || !name.chars.all(is_alphanumeric))`: notably allows `""`
 (empty iterator satisfies `.all`) while rejecting `"all"`. -/
 def directAddNameValid (isAlnum : Char → Bool) (nm : String) : Bool :=
   nm != "all" && nm.toList.all isAlnum
@@ -1402,7 +1402,7 @@ def typesMatcherInvariant (env : IgnoreEnv) (ty : Types) : Prop :=
 - Directories always return `Match::None`.
 - Short-circuits on compiled `GlobSet` emptiness (`(env.globSetSpecs ty.set).isEmpty`).
 - Uses `pathutilFileNameBytes`; if `none` (empty path, `.`, `..`), falls through
-  to `if ty.has_selected then .Ignore .UnmatchedIgnore else .None`!
+  to `if ty.has_selected then.Ignore.UnmatchedIgnore else.None`!
 - Otherwise looks up the last matching compiled pattern in `ty.set`. -/
 def typesMatchDecision (env : IgnoreEnv) (ty : Types)
     (pathBytes : List U8) (isDir : Bool) : Match TyGlob :=
@@ -1478,18 +1478,18 @@ def isHiddenPathBytes (p : List U8) : Bool :=
 - Preserves `inc.root`, `inc.options`, and `incrementalInvariant`.
 - Monotonic cache: never drops existing entries in `inc.dirs`.
 - `RootIgnore.Stdin` returns exact `IncrementalMatch.none isDir` (`should_descend = isDir`,
-  `is_within_depth = true`, `mat = .None`) with `err = none`.
+  `is_within_depth = true`, `mat =.None`) with `err = none`.
 - Depth limits apply only to non-absolute paths (`!bytesHasRoot pathBytes`)
   using `CurDir`-excluded `relPathDepth pathBytes`:
   * non-directory below `min_depth` or any entry above `max_depth` yields
-    `mat = .Ignore ()`, `is_within_depth = false`, `should_descend = false`;
+    `mat =.Ignore`, `is_within_depth = false`, `should_descend = false`;
   * directory below `min_depth` has `is_within_depth = false`;
   * directory at `depth = max_depth` has `should_descend = false`.
 - Invalid paths (empty / `..` / absolute) bail out before stat/filesize checks
-  with `mat = .None`, `should_descend = isDir` (adjusted by depth if applicable).
-- Cached `.Ignored` ancestor forces `mat = .Ignore ()`, `should_descend = false`.
+  with `mat =.None`, `should_descend = isDir` (adjusted by depth if applicable).
+- Cached `.Ignored` ancestor forces `mat =.Ignore`, `should_descend = false`.
 - Valid non-ignored non-directory exceeding `max_filesize` (when metadata succeeds)
-  yields `mat = .Ignore ()`. -/
+  yields `mat =.Ignore`. -/
 def incrementalMatchRel (env : IgnoreEnv) (inc : IncrementalIgnore)
     (pathBytes : List U8) (isDir : Bool)
     (m : IncrementalMatch) (err : Option IgnoreError)
@@ -1623,7 +1623,7 @@ def entryFromWalk (env : IgnoreEnv) (w : Walk) (de : WalkDirEntry) : Prop :=
 - Progress: whenever not exhausted, `walkRemainingWork env w' < walkRemainingWork env w`.
 - Every yielded `Ok de` originates from the walker's real pending events/roots,
   respects `max_depth`, and for non-root `Walkdir` entries passes `filter_entry`
-  on the PRE-IGNORE-LOAD entry `{ de with err := none }` (before attaching any
+  on the PRE-IGNORE-LOAD entry `{ de with err:= none }` (before attaching any
   ignore-load error).
 - Every yielded `Err _` arises from an unexhausted state (never fabricated on
   an exhausted walker). -/
@@ -3144,23 +3144,23 @@ theorem ignore_ops_joint_witness :
 
 /-- Comprehensive 0-`sorry` regression vectors verifying every adversarial
 counterexample from Rounds 1-2:
-- `AR-0001`: root `/home/andrew/foo` + `/home/andrew/foo` strips to `""` while
+- root `/home/andrew/foo` + `/home/andrew/foo` strips to `""` while
   root `/repo` + `.//outside` strips `./` leaving rooted `/outside`;
-- `AR-0008`: repeated self-inclusion `a:include:a,a` doubles globs twice
+- repeated self-inclusion `a:include:a,a` doubles globs twice
   (`1 -> 2 -> 4`);
-- `AR-0010`: `Stdin` returns `none` even for `"-"`, while CWD `/repo` + root
+- `Stdin` returns `none` even for `"-"`, while CWD `/repo` + root
   `/repo` normalizes relative `a` to `a`;
-- `AR-0022`: trailing `\/` marks `isOnlyDir = true` and drops `\` (`foo\/` ->
+- trailing `\/` marks `isOnlyDir = true` and drops `\` (`foo\/` ->
   `**/foo`), trailing `/**` appends `/*`, escaped space `a\ ` is preserved;
-- `AR-0032`: exact UTF-8 encoding of non-ASCII `"café"` (no mod-256 truncation);
-- `AR-0035`/`AR-0078`: repeated leading BOM `"\uFEFF\uFEFF*.rs"` strips ALL
+- exact UTF-8 encoding of non-ASCII `"café"` (no mod-256 truncation);
+- repeated leading BOM `"\uFEFF\uFEFF*.rs"` strips ALL
   BOMs on line 1, while BOM on line 2 is kept;
-- `AR-0036`: `combo:foobar:html,rust` is rejected as `.invalid`, and direct
+- `combo:foobar:html,rust` is rejected as `.invalid`, and direct
   `add` allows empty name `""` while rejecting `"all"`;
-- `AR-0037`: `pathutilFileNameBytes` returns `none` on `""`, `"."`, `".."` and
+- `pathutilFileNameBytes` returns `none` on `""`, `"."`, `".."` and
   `some []` on `"a/"`;
-- `AR-0049`: `stdParentBytes` returns `some []` for `"foo"` and `none` for `"/"`;
-- `AR-0051`: `relPathDepth` excludes `CurDir` (`"."` has depth `0`, `"./a/./b"`
+- `stdParentBytes` returns `some []` for `"foo"` and `none` for `"/"`;
+- `relPathDepth` excludes `CurDir` (`"."` has depth `0`, `"./a/./b"`
   has depth `2`). -/
 theorem ignore_regression_vectors :
     giStripBytes (stringUtf8Bytes "/home/andrew/foo") (stringUtf8Bytes "/home/andrew/foo") = [] ∧

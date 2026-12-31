@@ -492,7 +492,7 @@ where
       if w > 0 then go fuel (cur.take (cur.length - w)) else cur
 
 /-- Exact bidirectional Unicode `White_Space` trimming matching pinned
-`bstr 1.14.0` `ByteSlice::trim` (`trim_start().trim_end()`). -/
+`bstr 1.14.0` `ByteSlice::trim` (`trim_start.trim_end`). -/
 def trimUnicodeWsBytes (bs : List U8) : List U8 :=
   trimEndUnicodeWs (trimStartUnicodeWs bs)
 
@@ -649,28 +649,28 @@ def bannedNulNeedle : String := "pattern contains \"\\0\""
 /-! ## Verified Pure Codec Regression Vectors (0 sorry) -/
 
 /-- Comprehensive kernel-verified regression vectors for all shared pure codecs:
-1. RFC 3629 malformed-UTF-8 rejection (`AR-0044`);
-2. Rust unsigned `FromStr` with optional leading `'+'` (`AR-0042`);
-3. `parseHumanSizeOpt` projection (`AR-0054`);
-4. `bstr 1.14.0` `unescapeBytesSpec` (`AR-0010`);
+1. RFC 3629 malformed-UTF-8 rejection;
+2. Rust unsigned `FromStr` with optional leading `'+'`;
+3. `parseHumanSizeOpt` projection;
+4. `bstr 1.14.0` `unescapeBytesSpec`;
 5. `grep_printer` UTF-8-unit `hasControlUnit` & `replaceControlsBytes` incl.
    tab, LF, CR, ESC, encoded C1 `U+009B`, standalone C1 `0x80`/`0x9B`,
-   invalid `0xFF`, clean multibyte `"a é"`, and existing `U+FFFD` (`AR-0008`);
+   invalid `0xFF`, clean multibyte `"a é"`, and existing `U+FFFD`;
 6. `bstr 1.14.0` Unicode `White_Space` `trimUnicodeWsBytes` incl. Unicode-only
    blank lines, Unicode-prefixed comments, trailing Unicode whitespace, and
-   invalid byte preservation (`AR-0004`);
-7. `bannedNulNeedle` positive, negative, and near-match vectors (`AR-0012`);
+   invalid byte preservation;
+7. `bannedNulNeedle` positive, negative, and near-match vectors;
 8. `pathComponents`, `pathEqByComps`, `pathHasDotSlashPrefix`, and
    `pathStripDotSlashComps` across dash, trailing-slash normalization, `./`,
-   and `<stdin>` (`AR-0006`, `AR-0013`). -/
+   and `<stdin>`. -/
 theorem pure_codecs_regression_vectors :
-    -- (1) Malformed UTF-8 rejection (AR-0044)
+    -- (1) Malformed UTF-8 rejection
     decodeUtf8Chars [0xC0#u8, 0x80#u8] = none ∧
     decodeUtf8Chars [0x80#u8] = none ∧
     decodeUtf8Chars [0xED#u8, 0xA0#u8, 0x80#u8] = none ∧
     decodeUtf8Chars [0xF4#u8, 0x90#u8, 0x80#u8, 0x80#u8] = none ∧
     decodeUtf8Chars [0xC3#u8] = none ∧
-    -- (2) Rust unsigned FromStr leading '+' & rejection (AR-0042)
+    -- (2) Rust unsigned FromStr leading '+' & rejection
     parseRustUintBytes (stringUtf8Bytes "+10") = some 10 ∧
     parseRustUintBytes (stringUtf8Bytes "+0") = some 0 ∧
     parseRustUintBytes (stringUtf8Bytes "42") = some 42 ∧
@@ -679,21 +679,21 @@ theorem pure_codecs_regression_vectors :
     parseRustUintBytes (stringUtf8Bytes "-1") = none ∧
     parseRustUintBytes (stringUtf8Bytes "12x") = none ∧
     parseRustUintBytes (stringUtf8Bytes "18446744073709551616") = some 18446744073709551616 ∧
-    -- (3) Human-readable size projection (no leading '+') (AR-0054)
+    -- (3) Human-readable size projection (no leading '+')
     parseHumanSizeOpt (stringUtf8Bytes "1K") = some 1024 ∧
     parseHumanSizeOpt (stringUtf8Bytes "2M") = some 2097152 ∧
     parseHumanSizeOpt (stringUtf8Bytes "1G") = some 1073741824 ∧
     parseHumanSizeOpt (stringUtf8Bytes "+1K") = none ∧
     parseHumanSizeOpt (stringUtf8Bytes "18446744073709551616") = none ∧
     parseHumanSizeOpt (stringUtf8Bytes "123T") = none ∧
-    -- (4) bstr 1.14.0 unescape_bytes (AR-0010)
+    -- (4) bstr 1.14.0 unescape_bytes
     unescapeBytesSpec (stringUtf8Bytes "XYZ") = stringUtf8Bytes "XYZ" ∧
     unescapeBytesSpec (stringUtf8Bytes "\\t") = [9#u8] ∧
     unescapeBytesSpec (stringUtf8Bytes "\\0") = [0#u8] ∧
     unescapeBytesSpec (stringUtf8Bytes "\\xFF") = [255#u8] ∧
     unescapeBytesSpec (stringUtf8Bytes "\\x\\n") = stringUtf8Bytes "\\x\\n" ∧
     unescapeBytesSpec (stringUtf8Bytes "\\x4\\n") = stringUtf8Bytes "\\x4\\n" ∧
-    -- (5) UTF-8-unit control replacement (AR-0008, messages.rs::escape_error_paths)
+    -- (5) UTF-8-unit control replacement (messages.rs::escape_error_paths)
     hasControlUnit [9#u8] = true ∧
     replaceControlsBytes [9#u8] = utf8ReplacementBytes ∧
     hasControlUnit (stringUtf8Bytes "b\nc") = true ∧
@@ -714,7 +714,7 @@ theorem pure_codecs_regression_vectors :
     hasControlUnit (stringUtf8Bytes "a é") = false ∧
     replaceControlsBytes (stringUtf8Bytes "a é") = stringUtf8Bytes "a é" ∧
     hasControlUnit utf8ReplacementBytes = false ∧
-    -- (6) bstr 1.14.0 Unicode White_Space trim (AR-0004)
+    -- (6) bstr 1.14.0 Unicode White_Space trim
     trimUnicodeWsBytes (stringUtf8Bytes " --\n") = stringUtf8Bytes "--" ∧
     trimUnicodeWsBytes
       [0xE2#u8, 0x80#u8, 0x83#u8, 0xC2#u8, 0xA0#u8, 0xE3#u8, 0x80#u8, 0x80#u8, 10#u8] = [] ∧
@@ -723,13 +723,13 @@ theorem pure_codecs_regression_vectors :
     trimUnicodeWsBytes (stringUtf8Bytes "--foo=é" ++ [0xE2#u8, 0x80#u8, 0x83#u8, 13#u8, 10#u8]) =
       stringUtf8Bytes "--foo=é" ∧
     trimUnicodeWsBytes [32#u8, 0xFF#u8, 0xE2#u8, 0x80#u8, 0x83#u8] = [0xFF#u8] ∧
-    -- (7) Banned-NUL selector (AR-0012)
+    -- (7) Banned-NUL selector
     strContainsPure "regex parse error: pattern contains \"\\0\" byte" bannedNulNeedle = true ∧
     strContainsPure "ordinary regex syntax error" bannedNulNeedle = false ∧
     strContainsPure "pattern contains \\0" bannedNulNeedle = false ∧
     strContainsPure ("pattern contains \"" ++ String.ofList [Char.ofNat 0] ++ "\"")
       bannedNulNeedle = false ∧
-    -- (8) Path component equality, dash normalization & ./ stripping (AR-0006, AR-0013)
+    -- (8) Path component equality, dash normalization &./ stripping
     pathEqByComps (stringUtf8Bytes "-") (stringUtf8Bytes "-") = true ∧
     pathEqByComps (stringUtf8Bytes "-/") (stringUtf8Bytes "-") = true ∧
     pathEqByComps (stringUtf8Bytes "-/.") (stringUtf8Bytes "-") = true ∧

@@ -15,19 +15,19 @@ Covers `BinaryDetection` (6 methods), `SearcherBuilder` (constructor, default,
 `SliceByLine` execution with an independent ordered event-trace specification).
 
 ## Deferred Scope (Separated Explicitly)
-1. **Aeneas `RefCell` interior-mutability erasure (`AR-0024`/`AR-0007`):**
+1. **Aeneas `RefCell` interior-mutability erasure:**
    `Searcher::set_binary_detection` (drops `line_buffer` mutation),
    `Searcher::search_reader`, `Searcher::search_file`, `Searcher::search_path`,
    and the transcoding path of `Searcher::search_slice` (which delegates to
    `search_reader`) are deferred because pinned Aeneas does not thread `RefCell`
    buffer mutations back into `Searcher`.
-2. **Direct non-transcoding multiline `search_slice` (`AR-0012`):**
+2. **Direct non-transcoding multiline `search_slice`:**
    Separated explicitly from the `RefCell` deferral because it invokes
    `MultiLine::run` directly on `slice` without `RefCell`; deferred
    independently pending owner disposition on three documented upstream Rust
-   edge cases (`AR-0013` final multiline match discarding sink stop before
-   trailing context, `AR-0040` multiline bypassing `stop_on_nonmatch`, and
-   `AR-0011` direct-slice `max_bytes` bypass).
+   edge cases (final multiline match discarding sink stop before
+   trailing context, multiline bypassing `stop_on_nonmatch`, and
+   direct-slice `max_bytes` bypass).
 3. **Opaque encoding constructor (`opaque-047`):**
    `Encoding::new` resides inside `encoding_opaque`; `UnknownEncoding` is a
    public type in `searcher/encoding.rs` without an extracted constructor call.
@@ -454,9 +454,9 @@ mutation, preserving `self` and producing an independent ordered event trace
 
 Documented upstream Rust behaviors:
 - Direct non-transcoding slice dispatch passes `slice` verbatim without
-  applying `self.config.max_bytes` (`AR-0011`).
+  applying `self.config.max_bytes`.
 - `BinaryDetection::Convert` records binary byte offsets and notifies
-  `Sink::binary_data` on whole-slice searches (`AR-0039`).
+  `Sink::binary_data` on whole-slice searches.
 Claim: `conditional` on `h_lt`, `h_nmb`, `h_cfg`, `h_no_tc`, `h_no_ml`, `h_m`,
 `h_s`, and `h_deps`. -/
 @[step]

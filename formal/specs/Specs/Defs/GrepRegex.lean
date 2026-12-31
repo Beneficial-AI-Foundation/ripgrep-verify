@@ -16,17 +16,17 @@ come from `Specs.Defs.AeneasCommon` (Aeneas-only, avoiding Aeneas's
 root-namespace `instDiscriminantLineMatchKindIsize` collision between
 `Specs.Defs.ExternalContracts` / `GrepMatcher` and `GrepRegex`).
 
-## Formatting-Erasure Narrowing (`#157` Precedent)
+## Formatting-Erasure Narrowing
 In pinned Aeneas (`nightly-2026.11.09-5a392f4`), `core.fmt.Arguments` and
-`core.fmt.rt.Argument` are erased to `Unit`, so `format!("(?:{})", ...)` in
+`core.fmt.rt.Argument` are erased to `Unit`, so `format!("(?:{})",...)` in
 `ConfiguredHIR::new_loop1` erases the pattern text before `alloc.fmt.format`
-and `Parser::parse`, and `format!("compiled regex exceeds size limit of ...")`
+and `Parser::parse`, and `format!("compiled regex exceeds size limit of...")`
 erases the numeric limit in `Error::regex`. Consequently:
 - Direct fixed-string literal compilation (`isFixedStringsPath = some true`)
   is **un-erased** (`Str::as_bytes -> Hir::literal -> Hir::alternation`).
 - Parser-path compilation (`isFixedStringsPath = some false`) is **narrowed**
   to the erased Aeneas model; preserving the pattern string across
-  `format!("(?:{})", ...)` and formatting the size-limit message remain
+  `format!("(?:{})",...)` and formatting the size-limit message remain
   source-level obligations outside the erased Lean extraction.
 
 ## Observer Boundary Disclosure (`opaque-089`..`opaque-093`)
@@ -420,7 +420,7 @@ def lfLineTermConfig (lt : LineTerminator) : Config :=
 
 /-- Pure fold modeling `try_find_iter` over a finite sequence of matches:
 calls `step` on each match in order, stopping early on `Ok false` (returning
-`Ok ()`) or propagating the first `Err e` immediately, and returning `Ok ()`
+`Ok`) or propagating the first `Err e` immediately, and returning `Ok`
 on exhaustion without invoking `step` on empty lists. -/
 def foldFindMatches {F E M : Type _}
     (step : F → M → CoreResult Bool E × F) :
@@ -1788,13 +1788,13 @@ theorem mkGrConcreteOps_valid : GrOpsValid mkGrConcreteOps := by
 
 /-- Concrete pure decision model simulating `is_fixed_strings` and the
 pre-`ban::check` prefix for regression testing of:
-- `AR-0002` terminator-only branch-switch (`fixed_strings=true`,
+- terminator-only branch-switch (`fixed_strings=true`,
   `line_terminator=Some('a')`, `nest_limit=0`, `ban=Some(128)`, `pat="a"`):
   original config forces parser path -> `(?:a)` exceeds `nest_limit = 0` ->
   returns `Err Regex` BEFORE reaching `ban::check`;
-- `AR-0005` empty pattern slice with `case_insensitive`/`case_smart` vs default;
-- `AR-0006` direct literal path bypassing `ban` and absent non-ASCII terminator;
-- `AR-0013` literal shortcut on `"a b"` under `ignore_whitespace = true`. -/
+- empty pattern slice with `case_insensitive`/`case_smart` vs default;
+- direct literal path bypassing `ban` and absent non-ASCII terminator;
+- literal shortcut on `"a b"` under `ignore_whitespace = true`. -/
 inductive SimPrefixOutcome where
   | directLiteral (pats : List String)
   | parseErr (msg : String)
@@ -1835,12 +1835,12 @@ open core.result in
 1. Sparse group `(a){0}(?P<x>b)` (`capturesLen=2`, `allGroupLen=3`, `"x"↦2`,
    compatible search mutation, `emptyNoOffsets` excluded from `fullCaps`);
 2. `isizeMaxNat` upper span boundary (`spanCheck (isizeMaxNat + 1) isizeMaxNat = ok none`);
-3. `AR-0002` terminator-only branch-switch, malformed-pattern earlier error,
+3. terminator-only branch-switch, malformed-pattern earlier error,
    direct-path bypass, and genuinely reached non-ASCII ban assertion;
-4. `AR-0004` all 4 `ErrorKind` variants with genuine single-character `NotAllowed "\n"`;
-5. `AR-0005` empty pattern slice with `case_insensitive`/`case_smart` vs default;
-6. `AR-0006` direct literal bypass of ban and absent non-ASCII terminator;
-7. `AR-0013` literal shortcut on `"a b"` regardless of `ignore_whitespace`;
+4. all 4 `ErrorKind` variants with genuine single-character `NotAllowed "\n"`;
+5. empty pattern slice with `case_insensitive`/`case_smart` vs default;
+6. direct literal bypass of ban and absent non-ASCII terminator;
+7. literal shortcut on `"a b"` regardless of `ignore_whitespace`;
 8. `foldFindMatches` (empty, early stop, error propagation). -/
 theorem grep_regex_regressions (lt10 lt128 : LineTerminator)
     (hc10 : lineTermIsCrlf lt10 = some false) (hb10 : lineTermByte lt10 = some 10#u8)
@@ -1852,7 +1852,7 @@ theorem grep_regex_regressions (lt10 lt128 : LineTerminator)
     (¬ mkGrConcreteOps.fullCaps .sparseB .emptyNoOffsets) ∧
     -- 2. Upper span boundary at `isizeMaxNat`
     (mkGrConcreteOps.spanCheck (isizeMaxNat + 1) isizeMaxNat = ok none) ∧
-    -- 3. `AR-0002` terminator-only branch-switch, malformed error, direct bypass, reached ban
+    -- 3. terminator-only branch-switch, malformed error, direct bypass, reached ban
     (simCompilePrefix false false true false (some 97#u8) (some 128#u8) 0 ["a"] =
       .parseErr "nest limit exceeded") ∧
     (simCompilePrefix false false false false none (some 128#u8) 250 ["("] =
@@ -1861,7 +1861,7 @@ theorem grep_regex_regressions (lt10 lt128 : LineTerminator)
       .directLiteral ["a"]) ∧
     (simCompilePrefix true false false false none (some 128#u8) 250 ["a"] =
       .reachesBan true) ∧
-    -- 4. `AR-0004` genuine single-character `NotAllowed "\n"` + all 4 `ErrorKind` variants
+    -- 4. genuine single-character `NotAllowed "\n"` + all 4 `ErrorKind` variants
     regexBuildErrorValid defaultRegexConfig false { kind := .Regex "syntax" } ∧
     regexBuildErrorValid { defaultRegexConfig with line_terminator := some lt10 } false
       { kind := .NotAllowed (String.singleton (Char.ofNat 10)) } ∧
@@ -1869,14 +1869,14 @@ theorem grep_regex_regressions (lt10 lt128 : LineTerminator)
       { kind := .InvalidLineTerminator 128#u8 } ∧
     regexBuildErrorValid { defaultRegexConfig with ban := some 0#u8 } false
       { kind := .Banned 0#u8 } ∧
-    -- 5. `AR-0005` empty pattern set under case-insensitive/smart-case vs default
+    -- 5. empty pattern set under case-insensitive/smart-case vs default
     (simCompilePrefix false false false false none none 250 [] = .directLiteral []) ∧
     (simCompilePrefix true false false false none none 250 [] = .reachesBan false) ∧
     (simCompilePrefix false true false false none none 250 [] = .reachesBan false) ∧
-    -- 6. `AR-0006` direct literal bypass of ban and absent non-ASCII terminator
+    -- 6. direct literal bypass of ban and absent non-ASCII terminator
     (simCompilePrefix false false true false (some 128#u8) (some 97#u8) 250 ["a"] =
       .directLiteral ["a"]) ∧
-    -- 7. `AR-0013` literal shortcut on `"a b"` with `ignore_whitespace = true`
+    -- 7. literal shortcut on `"a b"` with `ignore_whitespace = true`
     (simCompilePrefix false false false true none none 250 ["a b"] =
       .directLiteral ["a b"]) ∧
     -- 8. `foldFindMatches` (empty, early stop, error propagation)

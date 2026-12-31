@@ -11,7 +11,7 @@ open LineIter.Insts
 /-- **Spec theorem for `grep_searcher::LineStep::new`**
 
 Constructs a `LineStep` cursor over byte range `[start, end)` with line
-terminator `line_term`. Note (upstream doc-vs-code quirk, `AR-0037`): upstream
+terminator `line_term`. Note (upstream doc-vs-code quirk): upstream
 `lines.rs` documents a panic for `start > end`, whereas the implementation
 stores both values unchanged and validates bounds lazily in `LineStep::next`
 (allowing `advance_to` to repair the cursor first).
@@ -50,7 +50,7 @@ theorem LineStep.next_spec (self : LineStep) (bytes : Slice U8)
 /-- **Out-of-bounds panic path for `grep_searcher::LineStep::next` (`end > len`)**
 
 When `bytes.length < self.end.val`, the prefix slice `bytes[..self.end]`
-fails with `fail .panic`.
+fails with `fail.panic`.
 Claim: `conditional` on `h_oob`. -/
 theorem LineStep.next_end_oob_panic (self : LineStep) (bytes : Slice U8)
     (h_oob : bytes.length < self.end.val) :
@@ -61,7 +61,7 @@ theorem LineStep.next_end_oob_panic (self : LineStep) (bytes : Slice U8)
 
 When `self.end.val ≤ bytes.length` and `self.end.val < self.pos.val`, the
 prefix slice succeeds and the suffix slice `bytes1[self.pos..]` returns
-`fail .undef` in the pinned Aeneas `SliceIndexRangeFromUsizeSlice` model
+`fail.undef` in the pinned Aeneas `SliceIndexRangeFromUsizeSlice` model
 (modeling gap vs Rust's panic on out-of-bounds `RangeFrom` slice indexing).
 Claim: `conditional` on `h_end` and `h_oob`. -/
 theorem LineStep.next_pos_oob_undef (self : LineStep) (bytes : Slice U8)

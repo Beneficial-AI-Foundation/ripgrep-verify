@@ -17,7 +17,7 @@ BOTH `BrokenPipe` `std::process::exit(0)` and other write-error
 `emit_parse_err` invoke `message!`, which does NOT set global `ERRORED` (only
 `haystack`'s `err_message!` marks `ERRORED`).
 
-## Deferred Trait Entry Points (`AR-0053`)
+## Deferred Trait Entry Points
 The `Default` trait implementations for composite/derived types (`Mode::default`,
 `ContextMode::default`, `LowArgs::default`, etc.) and `Display` formatting
 (`InputSource::fmt`, which depends on erased `core::fmt::Formatter`) are
@@ -96,7 +96,7 @@ theorem config.parse_line_spec (env : RgEnv) (line_number : I32) (line : Slice U
 
 /-- **Spec theorem for `rg::flags::config::parse_reader`**
 
-Wraps a reader `rdr : R` (quantified over `R : Type`, matching the universe of
+Wraps a reader `rdr: R` (quantified over `R: Type`, matching the universe of
 `BufReaderNewModel` and `ReadConfigLinesModel`) whose finite trace `tr rdr`
 satisfies `ConfigReaderAdmissible env.platform` in a `BufReader` and invokes
 `read_config_lines`, returning `Ok (a, e)` matching ordered `foldConfigLines`
@@ -121,7 +121,7 @@ theorem config.parse_reader_spec (env : RgEnv) {R : Type} (readInst : IoRead R)
 
 /-- **Spec theorem for `rg::flags::config::parse`**
 
-Resolves `path : P` via `asRefInst`, opens the file on `pBytes`, and delegates
+Resolves `path: P` via `asRefInst`, opens the file on `pBytes`, and delegates
 to `parse_reader` when open succeeds (under `fileReaderAdmissible env pBytes`),
 or returns `Err aerr` with provenance `.openFile pBytes ioErr` when open fails.
 Claim: `conditional` on `h_asref`, `h_file`, `h_open_err` (`ErrOpenFileModel`),
@@ -183,7 +183,7 @@ theorem config.args_spec (env : RgEnv) (btr : BufRdr FsFile → ConfigReaderTrac
 
 /-- **Spec theorem for `rg::flags::defs::convert::str`**
 
-Converts `v : OsStr` to `Str` via `OsStr::to_str`, returning `Ok s` with
+Converts `v: OsStr` to `Str` via `OsStr::to_str`, returning `Ok s` with
 `s.val = env.osStrBytes v` iff `utf8FirstError (env.osStrBytes v) = none`, and
 `Err a` with provenance `.msg "value is not valid UTF-8"` otherwise.
 Claim: `conditional`, `opaque-passthrough` (opaque callees: `OsStr::to_str` and
@@ -205,7 +205,7 @@ theorem defs.convert.str_spec (env : RgEnv) (v : OsStrTy)
 
 /-- **Spec theorem for `rg::flags::defs::convert::string`**
 
-Converts `v : OsString` to `String` via `OsString::into_string`, returning
+Converts `v: OsString` to `String` via `OsString::into_string`, returning
 `Ok s` matching `decodeUtf8Chars (env.osStringBytes v)` iff valid RFC 3629
 UTF-8, and `Err a` with provenance `.msg "value is not valid UTF-8"` otherwise.
 Claim: `conditional`, `opaque-passthrough` (opaque callees:
@@ -490,7 +490,7 @@ theorem lowargs.ColorChoice.to_termcolor_spec (self : ColorChoice) :
 
 /-- **Spec theorem for `ContextMode::set_before`**
 
-Updates `before := some lines` via `contextModeUpdate` (transitioning
+Updates `before:= some lines` via `contextModeUpdate` (transitioning
 `Passthru` into `Limited` with empty remaining fields).
 Claim: `exact`. -/
 @[step]
@@ -501,7 +501,7 @@ theorem lowargs.ContextMode.set_before_spec (self : ContextMode) (lines : Usize)
 
 /-- **Spec theorem for `ContextMode::set_after`**
 
-Updates `after := some lines` via `contextModeUpdate`.
+Updates `after:= some lines` via `contextModeUpdate`.
 Claim: `exact`. -/
 @[step]
 theorem lowargs.ContextMode.set_after_spec (self : ContextMode) (lines : Usize) :
@@ -511,7 +511,7 @@ theorem lowargs.ContextMode.set_after_spec (self : ContextMode) (lines : Usize) 
 
 /-- **Spec theorem for `ContextMode::set_both`**
 
-Updates `both := some lines` via `contextModeUpdate`.
+Updates `both:= some lines` via `contextModeUpdate`.
 Claim: `exact`. -/
 @[step]
 theorem lowargs.ContextMode.set_both_spec (self : ContextMode) (lines : Usize) :
@@ -728,8 +728,8 @@ theorem lowargs.InputSource.is_optional_flag_spec (self : InputSource) :
 
 /-- **Spec theorem for `SortMode::supported`**
 
-Independent of `self.reverse`: returns `Ok ()` iff `sortProbeOutcome env
-self.kind = .Ok ()` (always true for `Path`, and true for `LastModified` /
+Independent of `self.reverse`: returns `Ok` iff `sortProbeOutcome env
+self.kind =.Ok` (always true for `Path`, and true for `LastModified` /
 `LastAccessed` / `Created` iff `current_exe`, `Path::metadata`, and the
 selected timestamp query all succeed); on failure returns `Err a` preserving
 both the exact timestamp-kind diagnostic prefix (`sortErrPrefix self.kind`) and

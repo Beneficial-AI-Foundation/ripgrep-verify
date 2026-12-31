@@ -172,7 +172,7 @@ theorem RegexMatcherBuilder.nest_limit_spec
 /-- **Spec theorem for `RegexMatcherBuilder::line_terminator`**
 
 Clears `line_terminator` to `none` with no external assumption when
-`line_term = none`; sets `line_terminator := some lt` via
+`line_term = none`; sets `line_terminator:= some lt` via
 `LineTerminator::byte b` (with `is_crlf = false` and `as_byte = b`) when
 `line_term = some b`.
 Claim: `conditional` on `h_lt` (vacuous when `line_term = none`; needs only
@@ -283,13 +283,13 @@ establishes `compiledMatcherSpec env` (binding `m.regex`, `m.fast_line_regex`,
 fields, and `regexMatcherInvariant env m`); on `Err e`, establishes
 stage-ordered `compiledBuildErrorSpec`.
 
-Formatting-erasure narrowing (`#157` precedent):
+Formatting-erasure narrowing:
 - Direct fixed-string literal compilation (`isFixedStringsPath = some true`)
   preserves exact literal byte sequences un-erased into `Hir::literal` /
   `Hir::alternation`.
 - Parser-path compilation (`isFixedStringsPath = some false`) is narrowed to
   pinned Aeneas's erased `core.fmt.Arguments = Unit` model; preserving the
-  pattern string across `format!("(?:{})", ...)` and formatting the size-limit
+  pattern string across `format!("(?:{})",...)` and formatting the size-limit
   value in `Error::regex` remain source-level obligations outside Lean.
 
 Documented upstream Rust behaviors & observer boundary:
@@ -325,7 +325,7 @@ theorem RegexMatcherBuilder.build_many_spec (env : GrEnv) {P : Type _}
 When `ban_byte(Some(b))` has `isAsciiByte b = false` AND the original
 configuration reaches `ban::check` (`reachesBanCheck`, keeping
 `self.config.line_terminator` intact so earlier parse/translate failures do not
-satisfy `h_reach`), `ban::check` panics via `assert!(byte.is_ascii())`.
+satisfy `h_reach`), `ban::check` panics via `assert!(byte.is_ascii)`.
 Requires only the minimal prefix dependency bundle `GrepRegexPrefixDeps env`.
 Claim: `conditional`, `narrowed` (on `h_ban`, `h_non_ascii`, `h_reach`,
 `h_as_ref`, `h_cap`, `h_prefix`, and parser-path formatting erasure). -/
@@ -347,7 +347,7 @@ Compiles a single valid UTF-8 `pattern` by wrapping it into
 `singletonStrSlice pattern` and calling `build_many` with `singletonStrAsRef`,
 establishing the same unified `compiledMatcherSpec env` /
 `compiledBuildErrorSpec` postcondition as `build_many_spec`.
-Formatting-erasure narrowing (`#157` precedent) applies on the parser path.
+Formatting-erasure narrowing applies on the parser path.
 Claim: `conditional`, `narrowed` (on `h_utf8`, `h_cap`, `h_ban`, `h_deps`, and
 parser-path formatting erasure). -/
 @[step]
@@ -371,7 +371,7 @@ theorem RegexMatcherBuilder.build_spec (env : GrEnv)
 
 Delegates directly to `RegexMatcherBuilder::build_many` under `self.config`
 (preserving incoming `self.config.fixed_strings` verbatim without setting it to
-`true`). Formatting-erasure narrowing (`#157` precedent) applies on the parser
+`true`). Formatting-erasure narrowing applies on the parser
 path.
 Claim: `conditional`, `narrowed` (on `h_as_ref`, `h_cap`, `h_ban`, `h_deps`,
 and parser-path formatting erasure). -/
@@ -397,7 +397,7 @@ Compiles `pattern` with `defaultRegexConfig` (`ban = none`,
 `line_terminator = none`): establishes the unified `compiledMatcherSpec env`
 (plus `m.config.line_terminator = none`) on `Ok m`, and
 `compiledBuildErrorSpec` with `ErrorKind.Regex _` only on `Err e`.
-Formatting-erasure narrowing (`#157` precedent) applies on the parser path.
+Formatting-erasure narrowing applies on the parser path.
 Claim: `conditional`, `narrowed` (on `h_utf8`, `h_cap`, `h_deps`, and
 parser-path formatting erasure). -/
 @[step]
@@ -427,7 +427,7 @@ Compiles `pattern` with `lfLineTermConfig lt` where
 `ban = none`): establishes the unified `compiledMatcherSpec env` on `Ok m`, and
 `compiledBuildErrorSpec` restricting `Err e` to `ErrorKind.Regex _` or
 single-character `ErrorKind.NotAllowed "\n"`. Formatting-erasure narrowing
-(`#157` precedent) applies on the parser path.
+ applies on the parser path.
 Claim: `conditional`, `narrowed` (on `h_utf8`, `h_cap`, `h_deps`, and
 parser-path formatting erasure). -/
 @[step]
@@ -612,7 +612,7 @@ Iterates the exact shared non-overlapping ordered match sequence
 `ValidNonOverlappingMatches`, including empty-match progress), converting every
 engine match in exact order via `Match::new` (observable `matchEndpoints env`)
 and folding the deterministic callback transition `step` via `foldFindMatches`:
-returns `Ok (Ok ())` on exhaustion or first `Ok false`, and propagates the
+returns `Ok (Ok)` on exhaustion or first `Ok false`, and propagates the
 exact `Ok (Err err)` on first callback error.
 Claim: `conditional` on `h_hay`, `h_iter`, `h_m`, and `h_cb`. -/
 @[step]

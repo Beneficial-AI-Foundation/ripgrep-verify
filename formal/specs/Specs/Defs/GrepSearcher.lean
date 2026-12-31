@@ -18,14 +18,14 @@ Reuses `Specs.Defs.AeneasCommon` (UTF-8 encoding, `isizeMaxNat`, generic
 `MemchrCountModel`, `memchrFull_witness`).
 
 ## Deferred Scope (Separated Explicitly)
-1. **Aeneas `RefCell` interior-mutability erasure (`AR-0024`/`AR-0007`):**
+1. **Aeneas `RefCell` interior-mutability erasure:**
    Under pinned Aeneas, `RefCell` mutations (`decode_buffer`, `line_buffer`,
    `multi_line_buffer`) are not threaded back into `Searcher`. Accordingly,
    `Searcher::set_binary_detection`, `Searcher::search_reader`,
    `Searcher::search_file`, `Searcher::search_path`, and the transcoding path
    of `Searcher::search_slice` (which delegates to `search_reader`) are
    deferred until stateful `RefCell` threading is available.
-2. **Direct non-transcoding multiline `search_slice` (`AR-0012`):**
+2. **Direct non-transcoding multiline `search_slice`:**
    Separated explicitly from the `RefCell` deferral because it calls
    `MultiLine::run` directly on `slice` without `RefCell`; deferred
    independently pending owner disposition on documented upstream Rust edge
@@ -546,10 +546,10 @@ inductive SearchEvent where
 
 /-- Pure structural validity of an ordered event trace `evs` emitted by a
 direct non-transcoding `SliceByLine` search of `slice` under `srch` yielding
-result `res : CoreResult Unit SE`:
+result `res: CoreResult Unit SE`:
 - starts with `begin`;
 - every `matched` / `context` event satisfies `validSinkMatchFor` / `validSinkContextFor`;
-- `finish` occurs iff `res = .Ok ()`, appears at most once and strictly as the
+- `finish` occurs iff `res =.Ok`, appears at most once and strictly as the
   final event, with `sf.byte_count ≤ slice.length`;
 - match event count respects `srch.config.max_matches` when set;
 - on `Err e`, no `finish` event is emitted and `e` arises either from a sink
@@ -665,7 +665,7 @@ def matcherWellBehaved (env : GsEnv) {M C E : Type _}
         | .Err _ => True ⦄)
 
 /-- Reusable semantic error-conversion contract for `SinkError::error_message`
-parameterized by an abstract observation `errView : E → Option String`. -/
+parameterized by an abstract observation `errView: E → Option String`. -/
 def sinkErrorMessageModel {E : Type _} (inst : SinkError E)
     (errView : E → Option String) : Prop :=
   ∀ {T : Type} (disp : core.fmt.Display T) (msg : T) (s : String),
@@ -1318,27 +1318,27 @@ theorem mkGsConcreteOps_valid :
       simp [hn]
 
 /-- 0-`sorry` regression suite verifying:
-1. `AR-0054`: reverse search on `[97, 10, 98]` at pos `2` locates `[2, 3)`
+1. reverse search on `[97, 10, 98]` at pos `2` locates `[2, 3)`
    (strict forward progress past rejected candidate) and `countByte 10 [10, 97, 10] = 2`;
-2. `AR-0002`: one-byte LF `[10]` with `Candidate 0` locates non-empty `[0, 1)`;
-3. `AR-0026`: unlimited `max_matches = none` (`map_or` -> `false`) and
+2. one-byte LF `[10]` with `Candidate 0` locates non-empty `[0, 1)`;
+3. unlimited `max_matches = none` (`map_or` -> `false`) and
    short-CRLF line `[10]` vs `[13, 10]` (`false`);
-4. `AR-0009`: UTF-8 validation & lossy decoding vectors: ASCII `[97, 98]`,
+4. UTF-8 validation & lossy decoding vectors: ASCII `[97, 98]`,
    invalid `[255]`, truncated `[0xE2, 0x98]`, and mixed `[97, 255, 98]`;
-5. `AR-0056`: UTF-8 BOM `[0xEF, 0xBB, 0xBF, 97]` detected (excluded when
+5. UTF-8 BOM `[0xEF, 0xBB, 0xBF, 97]` detected (excluded when
    `bom_sniffing = true`, admitted when `bom_sniffing = false`);
 6. `nextLineRange`, `effectiveBuiltConfig` passthru normalization, and
    `checkConfigOutcome` `SearchUnavailable`. -/
 theorem grep_searcher_regressions (lt : LineTerminator) :
-    -- 1. `AR-0054` reverse search progress + exact count
+    -- 1. reverse search progress + exact count
     (locateLinePure 10#u8 [97#u8, 10#u8, 98#u8] 2 2 = (2, 3)) ∧
     (countByte 10#u8 [10#u8, 97#u8, 10#u8] = 2) ∧
-    -- 2. `AR-0002` one-byte LF `[10]` candidate at 0 locates non-empty `[0, 1)`
+    -- 2. one-byte LF `[10]` candidate at 0 locates non-empty `[0, 1)`
     (locateLinePure 10#u8 [10#u8] 0 0 = (0, 1)) ∧
-    -- 3. `AR-0026` unlimited `max_matches = none` and short-CRLF comparison
+    -- 3. unlimited `max_matches = none` and short-CRLF comparison
     (mkGsConcreteOps.optMapOr (none : Option U64) false (fun _ => ok true) = ok false) ∧
     (decide (some [10#u8] = some [13#u8, 10#u8]) = false) ∧
-    -- 4. `AR-0009` UTF-8 validation & lossy decoding vectors
+    -- 4. UTF-8 validation & lossy decoding vectors
     (isValidUtf8BytesBool [97#u8, 98#u8] = true) ∧
     (decodeUtf8LossyBytes [97#u8, 98#u8] = [97#u8, 98#u8]) ∧
     (isValidUtf8BytesBool [255#u8] = false) ∧
@@ -1347,7 +1347,7 @@ theorem grep_searcher_regressions (lt : LineTerminator) :
     (decodeUtf8LossyBytes [0xE2#u8, 0x98#u8] = ufffdBytes) ∧
     (isValidUtf8BytesBool [97#u8, 255#u8, 98#u8] = false) ∧
     (decodeUtf8LossyBytes [97#u8, 255#u8, 98#u8] = 97#u8 :: ufffdBytes ++ [98#u8]) ∧
-    -- 5. `AR-0056` UTF-8 BOM detection & no-transcoding guard
+    -- 5. UTF-8 BOM detection & no-transcoding guard
     (detectBomPrefix [0xEF#u8, 0xBB#u8, 0xBF#u8, 97#u8] = some (.Utf8, 3)) ∧
     (¬ noTranscodingRequired (defaultSearcherConfig lt) [0xEF#u8, 0xBB#u8, 0xBF#u8, 97#u8]) ∧
     noTranscodingRequired { defaultSearcherConfig lt with bom_sniffing := false }

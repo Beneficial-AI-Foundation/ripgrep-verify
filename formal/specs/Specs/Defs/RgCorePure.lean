@@ -49,16 +49,16 @@ This module reuses:
 Pure return-value contracts for stderr emission hooks (`emit_read_err`,
 `emit_parse_err`, `emit_haystack_err`, `emit_haystack_ignore`) are scoped
 strictly to **emission disabled OR successful stderr writes** (both
-`write!(stderr, "rg: ")` and `writeln!(stderr, ...)` succeed). Both process-exit
+`write!(stderr, "rg: ")` and `writeln!(stderr,...)` succeed). Both process-exit
 branches of `eprintln_locked!` — `BrokenPipe` (`std::process::exit(0)`) AND any
 other stderr write error (`std::process::exit(2)`) — are explicitly excluded.
 Side-effect distinctions (outside the pure Lean return model):
-- `message!` (`emit_read_err`, `emit_parse_err`): gated on `messages()`; does
+- `message!` (`emit_read_err`, `emit_parse_err`): gated on `messages`; does
   NOT set `ERRORED`.
 - `ignore_message!` (`emit_haystack_ignore`): gated on
-  `messages() && ignore_messages()`; does NOT set `ERRORED`.
+  `messages && ignore_messages`; does NOT set `ERRORED`.
 - `err_message!` (`emit_haystack_err`): unconditionally sets `ERRORED` via
-  `set_errored()`, then invokes `message!`.
+  `set_errored`, then invokes `message!`.
 Global `AtomicBool` static accessors (`messages`, `set_messages`,
 `ignore_messages`, `set_ignore_messages`, `errored`, `set_errored`) remain
 explicitly deferred due to Aeneas global-mutable-state erasure.
@@ -315,7 +315,7 @@ abbrev fieldMatchSepDefault := CoreDefaultDefault.default
 end FieldMatchDefaultAliases
 
 -- ============================================================================
--- Capacity & Amortized Allocation Guards (AR-0023, AR-0001)
+-- Capacity & Amortized Allocation Guards
 -- ============================================================================
 
 /-- Native Rust `RawVec::grow_amortized` capacity-overflow-free guard for an
@@ -367,7 +367,7 @@ def textBanner : String :=
   "\n\nConsider enabling text mode with the --text flag (or -a for short). " ++
   "Otherwise,\nbinary detection is enabled and matching a NUL byte is impossible."
 
-/-- Factored bounded suggestion-formatter postcondition (`AR-0063`). -/
+/-- Factored bounded suggestion-formatter postcondition. -/
 def formatSuggestPost (banner : String) (str result : String) : Prop :=
   result = str ++ banner
 
@@ -430,7 +430,7 @@ def sepUtf8ErrMsg : String :=
 
 /-- Structured error provenance observation preserving source-specific context
 and underlying causes across conversion, file, line, sort, and reader branches
-(`AR-0014`, `AR-0047`). -/
+. -/
 inductive RgErrorTag where
   | msg (text : String) : RgErrorTag
   | withContext (ctx : String) (cause : String) : RgErrorTag
@@ -441,7 +441,7 @@ inductive RgErrorTag where
   | other : RgErrorTag
   deriving DecidableEq, Repr
 
-/-- Zero-initialized observation of `grep_printer::stats::Stats` (`AR-0025`). -/
+/-- Zero-initialized observation of `grep_printer::stats::Stats`. -/
 structure StatsView where
   elapsedNanos : Nat
   searches : Nat
@@ -452,11 +452,11 @@ structure StatsView where
   matchCount : Nat
   deriving DecidableEq, Repr
 
-/-- All-zero fresh `Stats::new()` value. -/
+/-- All-zero fresh `Stats::new` value. -/
 def StatsView.zero : StatsView :=
   ⟨0, 0, 0, 0, 0, 0, 0⟩
 
-/-- Mutually exclusive filesystem entry classification (`AR-0007`): a `FileType`
+/-- Mutually exclusive filesystem entry classification: a `FileType`
 cannot simultaneously classify an entry as both a regular file and a directory. -/
 inductive FileKind where
   | regularFile : FileKind
@@ -465,8 +465,7 @@ inductive FileKind where
   | other : FileKind
   deriving DecidableEq, Repr
 
-/-- Coherent `ignore::walk::DirEntry` + `FileType` view (`AR-0007`, `AR-0006`,
-`AR-0062`), enforcing mutually exclusive file/directory classification and the
+/-- Coherent `ignore::walk::DirEntry` + `FileType` view, enforcing mutually exclusive file/directory classification and the
 walker's fixed `<stdin>` invariants (`path = "<stdin>"`, `depth = 0`,
 `fileKind = none`). -/
 structure CoherentDirEntry where
@@ -542,7 +541,7 @@ theorem coherent_stdin_always_explicit (v : CoherentDirEntry)
   decide
 
 -- ============================================================================
--- Independent Finite Config-Reader Trace Model (AR-0003, AR-0004, AR-0009)
+-- Independent Finite Config-Reader Trace Model
 -- ============================================================================
 
 /-- Finite reader trace for `flags::config::read_config_lines`: an ordered list
@@ -596,7 +595,7 @@ def ConfigReaderAdmissible (plat : TargetPlatform) (tr : ConfigReaderTrace) : Pr
   NativeGrowFitsIsize (foldConfigLines plat tr.lines).2.length 16
 
 -- ============================================================================
--- Independent Path-Escaping & Error-Tree Traversal Models (AR-0001, AR-0008, AR-0043)
+-- Independent Path-Escaping & Error-Tree Traversal Models
 -- ============================================================================
 
 /-- Independent platform-indexed escaped byte sequence for a path:
@@ -615,14 +614,14 @@ def pathBytesHasCtrl (plat : TargetPlatform) (bs : List U8) : Bool :=
 
 /-- Capacity guard for escaping a path's bytes: vacuous when no control unit
 occurs (zero allocation), and requires `BytesGrowFitsIsize` on the replaced
-byte vector when control replacement allocates (`AR-0049`). -/
+byte vector when control replacement allocates. -/
 def pathBytesEscapeFits (plat : TargetPlatform) (bs : List U8) : Prop :=
   let raw := platformLossyBytes plat bs
   hasControlUnit raw = true → BytesGrowFitsIsize (replaceControlsBytes raw)
 
 mutual
 /-- Exact maximum number of live `Frame` elements simultaneously stored on
-patched iterative `escape_error`'s explicit heap stack (`AR-0001`, `AR-0048`):
+patched iterative `escape_error`'s explicit heap stack:
 leaves (`Io`, `Glob`, `UnrecognizedFileType`, `InvalidDefinition`, `Loop`, and
 empty `Partial []`) push `0` frames; unary wrappers and non-empty `Partial`
 push `1` frame while descending into each child sequentially. -/
@@ -663,32 +662,32 @@ directory/FileType views, stats view, terminal/env/filesystem views, and
 config-file traces across all `rg` opaque and external contracts. -/
 structure RgEnv where
   platform : TargetPlatform
-  -- OS-string & UTF-8 error views (AR-0009, AR-0013, AR-0020)
+  -- OS-string & UTF-8 error views
   osStrBytes : OsStrTy → List U8
   osStringBytes : OsStringTy → List U8
   utf8ErrValidUpTo : BstrUtf8Err → Nat
-  -- Path views (AR-0006, AR-0013, AR-0043)
+  -- Path views
   pathBytes : FsPath → List U8
   pathBufBytes : FsPathBuf → List U8
-  -- BString view (AR-0010, AR-0060)
+  -- BString view
   bstrBytes : OwnedBString → List U8
-  -- Error provenance views (AR-0014, AR-0047)
+  -- Error provenance views
   anyhowTag : AnyhowErr → RgErrorTag
   ioErrDesc : IoError → String
   parseIntErrDesc : ParseIntErr → String
   parseSizeErrDesc : ParseSizeErr → String
-  -- Stats view (AR-0025)
+  -- Stats view
   statsView : PrinterStats → StatsView
-  -- Coherent walker & FileType views (AR-0007, AR-0062)
+  -- Coherent walker & FileType views
   dirView : IgnoreDirEntry → CoherentDirEntry
   ftKind : FsFileType → FileKind
   pathIsDirVal : FsPath → Bool
-  -- Terminal, env, filesystem & config-file trace views (AR-0003, AR-0045, AR-0047)
+  -- Terminal, env, filesystem & config-file trace views
   stderrIsTerm : Bool
   configEnvVar : Option (List U8)
   fileOpenRes : List U8 → CoreResult FsFile String
   fileTrace : FsFile → ConfigReaderTrace
-  -- Sort timestamp probe views (AR-0047)
+  -- Sort timestamp probe views
   currentExeRes : CoreResult FsPathBuf String
   metadataByBytes : List U8 → CoreResult FsMetadata String
   mdModifiedRes : FsMetadata → CoreResult FsSystemTime String
@@ -697,7 +696,7 @@ structure RgEnv where
 
 /-- Factored `escape_path` / `stderr_path` postcondition using `env`'s
 independent `pathBytes`, `pathBufBytes`, and `escapePathExpectedBytes`
-(`AR-0008`, `AR-0043`). -/
+. -/
 def escapedPathPost (env : RgEnv) (path : FsPath)
     (res : BorrowCow FsPath FsPathBuf) : Prop :=
   if pathBytesHasCtrl env.platform (env.pathBytes path) then
@@ -708,7 +707,7 @@ def escapedPathPost (env : RgEnv) (path : FsPath)
 
 mutual
 /-- Independent structural relation for `escape_error` / `stderr_error`
-(`AR-0008`, `AR-0043`): preserves tree shape, child ordering, and all non-path
+: preserves tree shape, child ordering, and all non-path
 payloads, while transforming every embedded `PathBuf` `pb` to a `pb'` whose
 bytes equal `escapePathExpectedBytes env.platform (env.pathBufBytes pb)`. -/
 def escapeErrorTreeRel (env : RgEnv) : IgnoreErr → IgnoreErr → Prop
@@ -740,7 +739,7 @@ end
 mutual
 /-- Recursive capacity guard ensuring every path embedded in an `ignore::Error`
 tree whose lossy bytes contain a control unit has growth-safe escaped bytes
-(`AR-0023`, `AR-0049`). -/
+. -/
 def errTreePathsFit (env : RgEnv) : IgnoreErr → Prop
   | .Partial ⟨_, xs, _⟩ => errListPathsFit env xs
   | .WithLineNumber _ e => errTreePathsFit env e
@@ -759,14 +758,14 @@ end
 
 /-- Factored `InputSource::is_stdin` decision built on `env`'s independent
 `osStringBytes` (exact byte equality with `"-"`) and `pathBufBytes`
-(component-wise equality `pathEqByComps` with `"-"`) (`AR-0013`). -/
+(component-wise equality `pathEqByComps` with `"-"`). -/
 def inputSourceIsStdin (env : RgEnv) : InputSource → Bool
   | .PositionalArgument os => decide (env.osStringBytes os = stringUtf8Bytes "-")
   | .LineTerminated p => pathEqByComps (env.pathBufBytes p) (stringUtf8Bytes "-")
   | .NulTerminated p => pathEqByComps (env.pathBufBytes p) (stringUtf8Bytes "-")
 
-/-- Factored `SortMode::supported` probe outcome distinguishing `Ok ()` from
-the exact failing I/O error description (`AR-0047`). -/
+/-- Factored `SortMode::supported` probe outcome distinguishing `Ok` from
+the exact failing I/O error description. -/
 def sortProbeOutcome (env : RgEnv) : SortModeKind → CoreResult Unit String
   | .Path => .Ok ()
   | kind =>
@@ -786,7 +785,7 @@ def sortProbeOutcome (env : RgEnv) : SortModeKind → CoreResult Unit String
           match env.mdCreatedRes md with | .Ok _ => .Ok () | .Err err => .Err err
 
 /-- Factored postcondition for `config::read_config_lines` / `parse_reader`
-(`AR-0003`, `AR-0014`, `AR-0050`). -/
+. -/
 def configReadPost {OsO AnyE IoE : Type} (plat : TargetPlatform)
     (osStringBytes : OsO → List U8) (anyhowTag : AnyE → RgErrorTag)
     (ioErrDesc : IoE → String) (tr : ConfigReaderTrace)
@@ -830,7 +829,7 @@ def fileReaderAdmissible (env : RgEnv) (pBytes : List U8) : Prop :=
   ∀ f : FsFile, env.fileOpenRes pBytes = .Ok f →
     ConfigReaderAdmissible env.platform (env.fileTrace f)
 
-/-- Bounded-config-env hypothesis for `config::args` (`AR-0045`): applies ONLY
+/-- Bounded-config-env hypothesis for `config::args`: applies ONLY
 when `RIPGREP_CONFIG_PATH` is set AND non-empty (vacuous on unset and empty
 branches!). -/
 def configEnvFileAdmissible (env : RgEnv) : Prop :=
@@ -853,8 +852,7 @@ def configArgsExpectedBytes (env : RgEnv) : List (List U8) :=
         | none => (foldConfigLines env.platform tr.lines).1
         | some _ => []
 
-/-- Factored optional-UTF-8 numeric conversion postcondition (`AR-0014`,
-`AR-0042`, `AR-0054`, `AR-0061`) shared across `defs.convert.{usize, u64,
+/-- Factored optional-UTF-8 numeric conversion postcondition shared across `defs.convert.{usize, u64,
 human_readable_u64}`: distinguishes UTF-8 error (`"value is not valid UTF-8"`)
 from parse/overflow error with exact context string and underlying cause. -/
 def convertNumericPost {IntTy : Type} (env : RgEnv) (os : OsStrTy)
@@ -875,7 +873,7 @@ def convertNumericPost {IntTy : Type} (env : RgEnv) (os : OsStrTy)
 (`ContextSeparator::new` inner `BString`, `FieldContextSeparator::new`, and
 `FieldMatchSeparator::new`), binding `unescape_bytes` directly to
 `Specs.PureCodecs.unescapeBytesSpec` and preserving `sepUtf8ErrMsg` on non-UTF-8
-(`AR-0010`, `AR-0014`, `AR-0039`). -/
+. -/
 def sepFromOsStrPost (env : RgEnv) (os : OsStrTy)
     (res : CoreResult OwnedBString AnyhowErr) : Prop :=
   if utf8FirstError (env.osStrBytes os) = none then
@@ -893,17 +891,17 @@ def StrContainsModel (fn : Str → Str → Result Bool) : Prop :=
     ValidUtf8 a sa → ValidUtf8 b sb →
     fn a b ⦃ (res : Bool) => res = strContainsPure sa sb ⦄
 
-/-- Parameterized banned-NUL substring model (`AR-0012`). -/
+/-- Parameterized banned-NUL substring model. -/
 def ContainsBannedNulModel (fn : Str → Result Bool) : Prop :=
   ∀ (s : Str) (str : String),
     ValidUtf8 s str →
     fn s ⦃ (b : Bool) => b = strContainsPure str bannedNulNeedle ⦄
 
-/-- Parameterized Unicode `White_Space` trimming model (`AR-0004`). -/
+/-- Parameterized Unicode `White_Space` trimming model. -/
 def TrimBytesModel (fn : Slice U8 → Result (Slice U8)) : Prop :=
   ∀ bs : Slice U8, fn bs ⦃ (r : Slice U8) => r.val = trimUnicodeWsBytes bs.val ⦄
 
-/-- Parameterized `bstr 1.14.0` `unescape_bytes` model (`AR-0010`). -/
+/-- Parameterized `bstr 1.14.0` `unescape_bytes` model. -/
 def UnescapeBytesModel (fn : Str → Result (alloc.vec.Vec U8)) : Prop :=
   ∀ s : Str, fn s ⦃ (v : alloc.vec.Vec U8) => v.val = unescapeBytesSpec s.val ⦄
 
@@ -917,7 +915,7 @@ def VecPopModel (popFn : ∀ {T : Type}, alloc.vec.Vec T → Result (Option T ×
       | x :: revRest => o = some x ∧ v'.val = revRest.reverse ⦄
 
 /-- Parameterized bounded `String` operations model using `StringFitsUsize` and
-amortized-growth-safe `StringGrowFitsIsize` (`AR-0023`). -/
+amortized-growth-safe `StringGrowFitsIsize`. -/
 def StringOpsModel
     (sNew : Result String)
     (sDeref : String → Result Str)
@@ -936,7 +934,7 @@ def StringOpsModel
     sPushStr s t ⦃ (r : String) => r = s ++ str ⦄)
 
 /-- Parameterized `BString` constructor model shared by `RgBstrContract` and
-joint witnesses (`AR-0060`). -/
+joint witnesses. -/
 def BstrFromModel {B : Type} (bstrBytes : B → List U8)
     (fromVec : alloc.vec.Vec U8 → Result B)
     (fromStr : Str → Result B) : Prop :=
@@ -944,7 +942,7 @@ def BstrFromModel {B : Type} (bstrBytes : B → List U8)
   (∀ s : Str, fromStr s ⦃ (b : B) => bstrBytes b = s.val ⦄)
 
 /-- Parameterized `Vec<u8>::from(BString)` projection model shared by
-`RgAllocContract` and joint witnesses (`AR-0060`). -/
+`RgAllocContract` and joint witnesses. -/
 def BstrToVecModel {B : Type} (bstrBytes : B → List U8)
     (toVec : B → Result (alloc.vec.Vec U8)) : Prop :=
   ∀ b : B, (bstrBytes b).length ≤ Usize.max →
@@ -960,8 +958,7 @@ def UsizeTryFromModel {E : Type}
       match res with | .Err _ => True | .Ok _ => False ⦄
 
 /-- Parameterized unsigned integer/size parser model polymorphic over carrier
-`IntTy`, `maxVal`, projection `toNat`, and pure `parser` (`AR-0042`, `AR-0054`,
-`AR-0061`). -/
+`IntTy`, `maxVal`, projection `toNat`, and pure `parser`. -/
 def ParseIntModel {IntTy E : Type} (maxVal : Nat)
     (toNat : IntTy → Nat) (parser : List U8 → Option Nat)
     (fn : Str → Result (CoreResult IntTy E)) : Prop :=
@@ -974,13 +971,13 @@ def ParseIntModel {IntTy E : Type} (maxVal : Nat)
 
 /-- Parameterized `grep_cli::human::parse_human_readable_size` model,
 instantiating `ParseIntModel` with the single consumer projection
-`Specs.PureCodecs.parseHumanSizeOpt` (`AR-0054`). -/
+`Specs.PureCodecs.parseHumanSizeOpt`. -/
 def HumanSizeModel {E : Type} (fn : Str → Result (CoreResult U64 E)) : Prop :=
   ParseIntModel U64.max (fun u => u.val) parseHumanSizeOpt fn
 
 /-- Parameterized `grep_printer::util::replace_controls` model using exact
 UTF-8-unit `hasControlUnit` / `replaceControlsBytes` and amortized growth guard
-`BytesGrowFitsIsize` (`AR-0008`, `AR-0023`, `AR-0049`). -/
+`BytesGrowFitsIsize`. -/
 def ReplaceControlsModel
     (fn : Slice U8 → Result (BorrowCow (Slice U8) (alloc.vec.Vec U8))) : Prop :=
   ∀ bs : Slice U8,
@@ -991,12 +988,11 @@ def ReplaceControlsModel
       else
         res = .Borrowed bs ⦄
 
-/-- Parameterized `Stats::new()` all-zero model (`AR-0025`). -/
+/-- Parameterized `Stats::new` all-zero model. -/
 def StatsNewModel {St : Type} (statsView : St → StatsView) (fn : Result St) : Prop :=
   fn ⦃ (s : St) => statsView s = StatsView.zero ⦄
 
-/-- Parameterized platform-indexed OS-string operations model (`AR-0009`,
-`AR-0013`): enforces exact byte preservation across borrowed/owned conversions,
+/-- Parameterized platform-indexed OS-string operations model: enforces exact byte preservation across borrowed/owned conversions,
 RFC 3629 UTF-8 acceptance for `to_str`/`into_string`, and byte-exact equality
 including invalid encodings. -/
 def OsStrOpsModel {OsS OsO : Type}
@@ -1026,8 +1022,7 @@ def OsStrOpsModel {OsS OsO : Type}
   (∀ (a : OsO) (b : OsS), eqFn a b ⦃ (eq : Bool) =>
     eq = decide (osStringBytes a = osStrBytes b) ⦄)
 
-/-- Parameterized platform-dependent `bytes_to_os_str` model (`AR-0009`,
-`AR-0020`): preserves arbitrary raw bytes verbatim on Unix (`0xFF` accepted),
+/-- Parameterized platform-dependent `bytes_to_os_str` model: preserves arbitrary raw bytes verbatim on Unix (`0xFF` accepted),
 and validates RFC 3629 UTF-8 on non-Unix (recording exact `utf8FirstError`). -/
 def BytesToOsStrModel {OsS UErr : Type} (plat : TargetPlatform)
     (osStrBytes : OsS → List U8) (utf8ErrValidUpTo : UErr → Nat)
@@ -1041,8 +1036,7 @@ def BytesToOsStrModel {OsS UErr : Type} (plat : TargetPlatform)
       | some k, .Err uerr => utf8ErrValidUpTo uerr = k
       | _, _ => False ⦄
 
-/-- Parameterized component-wise `Path` / `PathBuf` model (`AR-0006`,
-`AR-0013`): relates `starts_with("./")`, `strip_prefix("./")`, and `PathBuf::eq`
+/-- Parameterized component-wise `Path` / `PathBuf` model: relates `starts_with("./")`, `strip_prefix("./")`, and `PathBuf::eq`
 to `Specs.PureCodecs.pathComponents`, giving exact remainder components AND
 guaranteeing `strip_prefix("./")` unwrap safety. -/
 def PathOpsModel {OsO Pth PthB StripE : Type}
@@ -1080,7 +1074,7 @@ def cowIntoOwnedPost {Pth PthB : Type}
   | .Borrowed p => pathBufBytes pb = pathBytes p
 
 /-- Parameterized platform-indexed lossy path byte conversion & `Cow` model
-(`AR-0043`). -/
+. -/
 def PathLossyOpsModel {Pth PthB : Type} (plat : TargetPlatform)
     (pathBytes : Pth → List U8) (pathBufBytes : PthB → List U8)
     (p2bFn : Pth → Result (BorrowCow (Slice U8) (alloc.vec.Vec U8)))
@@ -1101,7 +1095,7 @@ def PathLossyOpsModel {Pth PthB : Type} (plat : TargetPlatform)
     cowIntoOwnedPost pathBytes pathBufBytes c pb ⦄)
 
 /-- Parameterized coherent `ignore::walk::DirEntry` + `FileType` + `Path::is_dir`
-model (`AR-0007`, `AR-0006`, `AR-0062`). -/
+model. -/
 def DirEntryOpsModel {DirE Pth Ft IgnE : Type}
     (dirView : DirE → CoherentDirEntry)
     (pathBytes : Pth → List U8)
@@ -1133,14 +1127,14 @@ def DirEntryOpsModel {DirE Pth Ft IgnE : Type}
   (∀ ft : Ft, ftIsFileFn ft ⦃ (b : Bool) => b = (ftKind ft == .regularFile) ⦄) ∧
   (∀ p : Pth, pathIsDirFn p ⦃ (b : Bool) => b = pathIsDirVal p ⦄)
 
-/-- Parameterized `BufReader::new` model preserving the reader trace (`AR-0017`). -/
+/-- Parameterized `BufReader::new` model preserving the reader trace. -/
 def BufReaderNewModel {R BufR : Type}
     (tr : R → ConfigReaderTrace) (btr : BufR → ConfigReaderTrace)
     (newFn : R → Result BufR) : Prop :=
   ∀ r : R, newFn r ⦃ (br : BufR) => btr br = tr r ⦄
 
 /-- Parameterized direct-step-triple model for `flags::config::read_config_lines`
-over finite admissible traces (`AR-0003`, `AR-0017`, `AR-0050`). -/
+over finite admissible traces. -/
 def ReadConfigLinesModel {BufR OsO AnyE IoE : Type} (plat : TargetPlatform)
     (btr : BufR → ConfigReaderTrace)
     (osStringBytes : OsO → List U8)
@@ -1157,7 +1151,7 @@ def ReadConfigLinesModel {BufR OsO AnyE IoE : Type} (plat : TargetPlatform)
 
 /-- Parameterized error provenance models for `err_msg`, `bail_utf8_sep`,
 `bail_sort_err`, `err_open_file`, `err_line`, `anyhow::Error::from<io::Error>`,
-and `Result::context` (`AR-0014`, `AR-0027`, `AR-0047`). -/
+and `Result::context`. -/
 def ErrMsgModel {AnyE : Type} (anyhowTag : AnyE → RgErrorTag)
     (fn : Str → Result AnyE) : Prop :=
   ∀ (s : Str) (str : String), ValidUtf8 s str →
@@ -1199,7 +1193,7 @@ def ResContextStrModel {T E AnyE : Type}
       | _, _ => False ⦄
 
 /-- Parameterized `core` combinator models (`Option::map_or`,
-`Result::and_then`, direct-step-triple `Str::parse` per `AR-0050`, and
+`Result::and_then`, direct-step-triple `Str::parse`, and
 `Shared0T::as_ref`). -/
 def OptMapOrModel
     (fn : ∀ {T U F : Type}, FnOnceTy F T U → Option T → U → F → Result U) : Prop :=
@@ -1232,7 +1226,7 @@ def SharedAsRefModel
     inst.as_ref x ⦃ P ⦄ → fn inst x ⦃ P ⦄
 
 /-- Parameterized filesystem, environment, terminal, and sort-timestamp probe
-model (`AR-0045`, `AR-0047`). -/
+model. -/
 def FsEnvSortOpsModel {OsO Pth PthB Fl Md SysT Serr IoE : Type}
     (osStringBytes : OsO → List U8)
     (pathBytes : Pth → List U8)
@@ -1293,7 +1287,7 @@ def FsEnvSortOpsModel {OsO Pth PthB Fl Md SysT Serr IoE : Type}
 
 /-- Parameterized diagnostic logging and stderr-emission hooks model (scoped
 to disabled emission or successful stderr writes; excludes both `exit(0)` and
-`exit(2)` per `AR-0005`). -/
+`exit(2)`). -/
 def HookOpsModel {Pth OsO Hay AnyE IgnE : Type}
     (logNoCfg : Result Unit)
     (logLoaded : Pth → Slice OsO → Result Unit)
@@ -1348,7 +1342,7 @@ def RgFsEnvSortModel (env : RgEnv) : Prop :=
     rgMdModified rgMdAccessed rgMdCreated rgStderr rgStderrIsTerm
 
 /-- Live `Result::context` models for `ParseIntErr` and `ParseSizeErr` (grouped
-under `ext-rg-core` per `AR-0027`). -/
+under `ext-rg-core`). -/
 def RgCoreContextModel (env : RgEnv) : Prop :=
   ResContextStrModel env.parseIntErrDesc env.anyhowTag
     (fun (r : CoreResult Usize ParseIntErr) (ctx : Str) =>
@@ -1477,9 +1471,8 @@ def RgEmitHaystackIgnoreContract : Prop :=
   ∀ e : IgnoreErr, emit_haystack_ignore e ⦃ (_ : Unit) => True ⦄
 
 /-- Opaque contract for `rg::flags::config::read_config_lines` on finite
-admissible traces (`R : Type`), relating output directly to ordered
-`foldConfigLines` accumulation and terminal I/O error (`AR-0003`, `AR-0017`,
-`AR-0050`).
+admissible traces (`R: Type`), relating output directly to ordered
+`foldConfigLines` accumulation and terminal I/O error.
 Record: `opaque-155-rg-flags-config-read_config_lines`. -/
 def RgReadConfigLinesContract : Prop :=
   ∃ (env : RgEnv) (btr : ∀ {R : Type}, BufRdr R → ConfigReaderTrace),
@@ -1493,7 +1486,7 @@ def RgStrContainsContract : Prop :=
   StrContainsModel str_contains
 
 /-- Opaque contract for `rg::flags::hiargs::contains_banned_nul_msg` (exact
-source literal `bannedNulNeedle` over valid UTF-8, `AR-0012`).
+source literal `bannedNulNeedle` over valid UTF-8).
 Record: `opaque-157-rg-flags-hiargs-contains_banned_nul_msg`. -/
 def RgContainsBannedNulContract : Prop :=
   ContainsBannedNulModel contains_banned_nul_msg
@@ -1503,7 +1496,7 @@ def RgContainsBannedNulContract : Prop :=
 -- ============================================================================
 
 /-- External contract for `alloc` string, `Cow`, `Vec::pop`, `BufReader::new`,
-and `Vec<u8>::from(BString)` operations (`AR-0023`, `AR-0060`).
+and `Vec<u8>::from(BString)` operations.
 Record: `ext-rg-alloc`. -/
 def RgAllocContract : Prop :=
   ∃ (env : RgEnv) (tr : ∀ {R : Type}, R → ConfigReaderTrace)
@@ -1520,7 +1513,7 @@ def RgAllocContract : Prop :=
 
 /-- External contract for `core` option/result combinators, direct-step-triple
 `Str::parse`, and `core.result.Result.Insts.AnyhowContext.context` (grouped
-under `core.*` in `externals.json`, `AR-0027`, `AR-0050`).
+under `core.*` in `externals.json`).
 Record: `ext-rg-core`. -/
 def RgCoreContract : Prop :=
   ∃ env : RgEnv,
@@ -1530,28 +1523,27 @@ def RgCoreContract : Prop :=
     RgCoreContextModel env
 
 /-- External contract for `anyhow::Error::from<io::Error>` (strictly covering
-the 3 `anyhow.*` axioms in `externals.json`, `AR-0027`).
+the 3 `anyhow.*` axioms in `externals.json`).
 Record: `ext-rg-anyhow`. -/
 def RgAnyhowContract : Prop :=
   ∃ env : RgEnv,
     AnyhowFromIoModel env.ioErrDesc env.anyhowTag rgAnyhowFromIo
 
 /-- External contract for `bstr::BString` constructors preserving exact byte
-content (`AR-0060`).
+content.
 Record: `ext-rg-bstr`. -/
 def RgBstrContract : Prop :=
   ∃ env : RgEnv, BstrFromModel env.bstrBytes rgBStringFromVec rgBStringFromStr
 
 /-- External contract for `Usize` `TryFrom<u64>` narrowing and `FromStr`
-(supporting Rust's optional leading `'+'` via `parseRustUintBytes`, `AR-0042`,
-`AR-0061`).
+(supporting Rust's optional leading `'+'` via `parseRustUintBytes`).
 Record: `ext-rg-Usize`. -/
 def RgUsizeContract : Prop :=
   UsizeTryFromModel rgUsizeTryFromU64 ∧
   ParseIntModel Usize.max (fun u => u.val) parseRustUintBytes rgUsizeFromStr
 
 /-- External contract for `U64` `FromStr` (supporting Rust's optional leading
-`'+'` via `parseRustUintBytes`, `AR-0042`, `AR-0061`).
+`'+'` via `parseRustUintBytes`).
 Record: `ext-rg-U64`. -/
 def RgU64Contract : Prop :=
   ParseIntModel U64.max (fun u => u.val) parseRustUintBytes rgU64FromStr
@@ -1562,27 +1554,26 @@ def RgSharedAsRefContract : Prop :=
   SharedAsRefModel (@rgSharedAsRef)
 
 /-- External contract for `grep_cli::human::parse_human_readable_size` via
-`Specs.PureCodecs.parseHumanSizeOpt` (`AR-0054`).
+`Specs.PureCodecs.parseHumanSizeOpt`.
 Record: `ext-rg-grep_cli`. -/
 def RgGrepCliContract : Prop :=
   HumanSizeModel rgParseHumanSize
 
 /-- External contract for `grep_printer::{Stats::new, util::replace_controls}`
-(`AR-0008`, `AR-0025`).
+.
 Record: `ext-rg-grep_printer`. -/
 def RgGrepPrinterContract : Prop :=
   (∃ env : RgEnv, StatsNewModel env.statsView rgStatsNew) ∧
   ReplaceControlsModel rgReplaceControls
 
 /-- External contract for `ignore::walk::DirEntry` accessors coherent with
-`CoherentDirEntry` (`AR-0007`, `AR-0062`).
+`CoherentDirEntry`.
 Record: `ext-rg-ignore`. -/
 def RgIgnoreContract : Prop :=
   ∃ env : RgEnv, RgDirEntryModel env
 
 /-- External contract for `std` OS-string, component-wise path, file,
-FileType, metadata, env, and stderr operations (`AR-0006`, `AR-0007`,
-`AR-0009`, `AR-0013`, `AR-0047`).
+FileType, metadata, env, and stderr operations.
 Record: `ext-rg-std`. -/
 def RgStdContract : Prop :=
   ∃ env : RgEnv,
@@ -1592,7 +1583,7 @@ def RgStdContract : Prop :=
 -- Unified Coherent Environment Bundle & Record Projection Theorem
 -- ============================================================================
 
-/-- Coherent cross-record boundary model sharing ONE `env : RgEnv` and ONE
+/-- Coherent cross-record boundary model sharing ONE `env: RgEnv` and ONE
 reader trace family `(tr, btr)` across every live `rg` opaque and external
 contract. -/
 def RgCoherentEnvModel (env : RgEnv)
@@ -1671,7 +1662,7 @@ theorem rgCoherentEnv_implies_all_records (env : RgEnv)
 
 -- ============================================================================
 -- Complete Carrier-Polymorphic Joint Model & 0-Sorry Returning Witnesses
--- (AR-0021 BLOCKER: realizes EVERY live shared contract + EVERY local domain!)
+-- (realizes EVERY live shared contract + EVERY local domain!)
 -- ============================================================================
 
 /-- Complete carrier-polymorphic realization predicate covering EVERY live
@@ -2353,7 +2344,7 @@ private theorem exists_bytes_of_stripDotSlash (bs : List U8) (remComps : List Pa
 
 /-- Proof that `mkConcreteModel plat` satisfies EVERY live behavioral contract
 simultaneously (`0 sorry`), for BOTH `TargetPlatform.unix` and
-`TargetPlatform.nonUnix` (`AR-0021` BLOCKER). -/
+`TargetPlatform.nonUnix`. -/
 theorem mkConcreteModel_valid (plat : TargetPlatform) :
     RgConcreteModelValid (mkConcreteModel plat) := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
@@ -2611,13 +2602,13 @@ theorem mkConcreteModel_valid (plat : TargetPlatform) :
       fun _ => by simp⟩
 
 /-- Complete joint returning witness on **`TargetPlatform.unix`** realizing
-EVERY live shared behavioral contract simultaneously (`AR-0021`). -/
+EVERY live shared behavioral contract simultaneously. -/
 theorem rg_joint_returning_witness_unix :
     ∃ m : RgConcreteModel .unix, RgConcreteModelValid m :=
   ⟨mkConcreteModel .unix, mkConcreteModel_valid .unix⟩
 
 /-- Complete joint returning witness on **`TargetPlatform.nonUnix`** realizing
-EVERY live shared behavioral contract simultaneously (`AR-0021`, `AR-0009`). -/
+EVERY live shared behavioral contract simultaneously. -/
 theorem rg_joint_returning_witness_nonunix :
     ∃ m : RgConcreteModel .nonUnix, RgConcreteModelValid m :=
   ⟨mkConcreteModel .nonUnix, mkConcreteModel_valid .nonUnix⟩
@@ -2627,8 +2618,7 @@ theorem rg_joint_returning_witness_nonunix :
 -- ============================================================================
 
 /-- Concrete inhabited instances of EVERY distinct combined local hypothesis
-domain across the 41 conditional theorems (`AR-0021`, `AR-0003`, `AR-0007`,
-`AR-0023`), plus regression vectors for `foldConfigLines` (`basic`, Unix &
+domain across the 41 conditional theorems, plus regression vectors for `foldConfigLines` (`basic`, Unix &
 non-Unix `error`), `CoherentDirEntry` (directory, regular file, symlink-to-file,
 symlink-to-dir, stdin), `errTreeMaxStack`, `NativeGrowFitsIsize` doubling
 boundary, `contextModeGet`, `colorChoiceToTermcolor`, and `joinCommaModel`. -/
@@ -2657,7 +2647,7 @@ theorem rg_local_domains_and_vectors :
       StringGrowFitsIsize (str ++ textBanner)) ∧
     (∃ (xs : List String),
       (∀ s ∈ xs, StringFitsUsize s) ∧ StringGrowFitsIsize (joinCommaModel xs)) ∧
-    -- (4) Growth-boundary check (AR-0023): excludes 2^58*24 doubling overflow on 64-bit,
+    -- (4) Growth-boundary check: excludes 2^58*24 doubling overflow on 64-bit,
     -- while admitting ordinary append lengths
     NativeGrowFitsIsize 100 24 ∧
     (Usize.numBits = 64 → ¬ NativeGrowFitsIsize (2 ^ 58) 24) ∧
@@ -2669,7 +2659,7 @@ theorem rg_local_domains_and_vectors :
       entryIsDir dSymDir = true ∧ entryShouldSearch dSymDir = false ∧
       dStdin.isStdin = true ∧ dStdin.pathBytes = stringUtf8Bytes "<stdin>" ∧
       entryIsExplicit dStdin = true ∧ entryShouldSearch dStdin = true) ∧
-    -- (6) Exact live frame count (AR-0001, AR-0048) & pure rg models
+    -- (6) Exact live frame count & pure rg models
     errTreeMaxStack .InvalidDefinition = 0 ∧
     errTreeMaxStack (.WithDepth 0#usize .InvalidDefinition) = 1 ∧
     errTreeMaxStack (mkDeepDepthErr 4) = 4 ∧
