@@ -200,6 +200,49 @@ def interpolateBytes {F : Type}
               none
 termination_by rep.length
 
+/-- Exact number of bytes written to `dst` by `Captures::interpolate` up to
+(and excluding) the first out-of-bounds capture access (or total written bytes
+if all accessed captures are in bounds), accounting for every literal segment
+and every repeated capture expansion before failure. -/
+def interpolatePrefixLen {F : Type}
+    (resolve : F → List U8 → Option Nat × F)
+    (getCap : Nat → Option Match)
+    (haystack : List U8) (f : F) (rep : List U8) : Nat :=
+  match hfind : findByteIdx 36#u8 rep with
+  | none => rep.length
+  | some i =>
+    have hlt : i < rep.length := ((findByteIdx_some_iff 36#u8 rep i).mp hfind).1
+    let rest := rep.drop i
+    if rest[1]? == some 36#u8 then
+      have _ : (rest.drop 2).length < rep.length := drop_drop_lt rep i 2 hlt (by decide)
+      i + 1 + interpolatePrefixLen resolve getCap haystack f (rest.drop 2)
+    else
+      match hcap : findCapRefBytes rest with
+      | none =>
+        have _ : (rest.drop 1).length < rep.length := drop_drop_lt rep i 1 hlt (by decide)
+        i + 1 + interpolatePrefixLen resolve getCap haystack f (rest.drop 1)
+      | some (ref, endPos) =>
+        have hge : 2 ≤ endPos := findCapRefBytes_end_ge_two rest ref endPos hcap
+        have _ : (rest.drop endPos).length < rep.length :=
+          drop_drop_lt rep i endPos hlt (Nat.le_trans (by decide) hge)
+        let (idx?, f1) := match ref with
+          | .inl n => (some n, f)
+          | .inr capName => resolve f capName
+        match idx? with
+        | none =>
+          i + interpolatePrefixLen resolve getCap haystack f1 (rest.drop endPos)
+        | some k =>
+          match getCap k with
+          | none =>
+            i + interpolatePrefixLen resolve getCap haystack f1 (rest.drop endPos)
+          | some m =>
+            if matchInBoundsBool m haystack.length then
+              let expandedLen := (sliceRange haystack m.start.val m.end.val).length
+              i + expandedLen + interpolatePrefixLen resolve getCap haystack f1 (rest.drop endPos)
+            else
+              i
+termination_by rep.length
+
 /-! ## `Captures` and `Matcher` behavioral model predicates -/
 
 /-- Behavioral lookup model of a `Captures` value: every group lookup returns
@@ -224,17 +267,33 @@ def NameResolverModel {F : Type} (fnInst : FnMut F Str (Option Usize))
       f' = (resolveFn f capName.val).2 ∧
       InvF f' ⦄
 
-/-- State- and argument-guarded behavioral model of an `FnMut` callback:
-requires `call_mut` to return `(r, f') = cbFn f a` and preserve `InvF` only on
-reachable states satisfying `InvF` and admissible arguments satisfying `ArgP`. -/
+/-- Next cursor position computed by `try_find_iter_at` / `try_captures_iter_at`
+after match `m`: `m.end + 1` for an empty match, `m.end` for a non-empty match. -/
+def iterNextEnd (m : Match) : Nat :=
+  if m.start = m.end then m.end.val + 1 else m.end.val
+
+/-- Cursor-indexed joint reachability model of an `FnMut` iteration callback:
+relates callback state `f`, current search cursor `cursor`, and delivered match
+or capture value `a` (whose match starts at or after `cursor`), requiring
+preservation of `Inv (iterNextEnd m) f'` ONLY when the callback requests
+continuation (`continueOf r = true`). This admits real previous-end slicing
+callbacks (`prevEnd ≤ cursor ≤ m.start`) without demanding unreachable
+`(f, a)` pairs. -/
 def CallbackModel {F A R : Type} (fnInst : FnMut F A R)
-    (InvF : F → Prop) (ArgP : A → Prop)
+    (Inv : Nat → F → Prop) (ArgAt : Nat → A → Match → Prop)
+    (continueOf : R → Bool)
     (cbFn : F → A → R × F) : Prop :=
-  ∀ (f : F) (a : A),
-    InvF f →
-    ArgP a →
+  ∀ (cursor : Nat) (f : F) (a : A) (m : Match),
+    Inv cursor f →
+    ArgAt cursor a m →
     fnInst.call_mut f a ⦃ ((r, f') : R × F) =>
-      (r, f') = cbFn f a ∧ InvF f' ⦄
+      (r, f') = cbFn f a ∧ (continueOf r = true → Inv (iterNextEnd m) f') ⦄
+
+/-- Helper extracting whether a `core.result.Result Bool E2` callback requests
+iteration to continue. -/
+def resBoolContinue {E2 : Type} : core.result.Result Bool E2 → Bool
+  | .Ok b => b
+  | .Err _ => false
 
 /-- Behavioral model of `Matcher::find_at` on a fixed `self` and `haystack`:
 returns `findFn pos.val` on every offset `pos ≤ haystack.length`, and every
@@ -250,18 +309,18 @@ def FindAtModel {M C E : Type} (inst : Matcher M C E) (self : M)
 
 /-- Behavioral model of `Matcher::captures_at` together with group-0 extraction,
 guarded by a capture-buffer invariant `CapInv : C → Prop`.
-Whenever `CapInv caps` and `capFn pos caps = (.Ok true, caps')`, `CapInv caps'`
-holds and `inst.CapturesInst.get caps' 0#usize` returns `firstMatchFn caps'`;
-when `firstMatchFn caps' = some m`, `m` starts at or after `pos` and is in
-bounds for `haystack`. When `firstMatchFn caps' = none`, a reachable call to
-`try_captures_iter_at` reaches the missing-group-0 panic path. -/
+Preservation of `CapInv caps'` is required ONLY when `capFn pos caps` returns
+`.Ok true` (when iteration continues); terminal `.Ok false` and `.Err _`
+outputs need not preserve `CapInv`, matching Rust's unspecified buffer contents
+on non-matches. -/
 def CapturesAtModel {M C E : Type} (inst : Matcher M C E) (self : M)
     (haystack : Slice U8) (CapInv : C → Prop)
     (capFn : Nat → C → core.result.Result Bool E × C)
     (firstMatchFn : C → Option Match) : Prop :=
   (∀ (pos : Usize) (caps : C), pos.val ≤ haystack.val.length → CapInv caps →
     inst.captures_at self haystack pos caps ⦃ ((res, caps') : core.result.Result Bool E × C) =>
-      (res, caps') = capFn pos.val caps ∧ CapInv caps' ⦄) ∧
+      (res, caps') = capFn pos.val caps ∧
+      (match res with | .Ok true => CapInv caps' | _ => True) ⦄) ∧
   (∀ (pos : Nat) (caps caps' : C), pos ≤ haystack.val.length → CapInv caps →
     capFn pos caps = (.Ok true, caps') →
     inst.CapturesInst.get caps' 0#usize ⦃ (res : Option Match) =>
@@ -273,117 +332,198 @@ def CapturesAtModel {M C E : Type} (inst : Matcher M C E) (self : M)
 /-- Shared cross-method soundness relation for downstream `Matcher` consumers
 (such as `grep_searcher`) relative to a semantic pattern relation
 `MatchesAt (haystack : List U8) (pos : Nat) (m : Match) : Prop`.
-Expresses first-match soundness, capture group-0 agreement with `find_at`,
-shortest-match non-false-negative existence, line-candidate soundness, and
-`non_matching_bytes` soundness. -/
+Enforces:
+1. Earliest valid match selection and absence for `find_at`;
+2. Exact positive and negative `shortest_match_at` agreement (rejecting false
+   positives when `MatchesAt` is empty);
+3. Valid line offsets, confirmed-line truth, and candidate completeness for
+   `find_candidate_line`;
+4. Compatible `new_captures` and group-0 agreement of `captures_at` with
+   `find_at` whenever capture groups are supported (`capture_count > 0`);
+5. `non_matching_bytes` exclusion on every matched byte;
+6. `line_terminator` exclusion (no matched byte equals the line terminator byte
+   for single-byte terminators, or contains `\n` for `CRLF`). -/
 def MatcherSoundnessModel {M C E : Type} (inst : Matcher M C E) (self : M)
     (MatchesAt : List U8 → Nat → Match → Prop) : Prop :=
   (∀ (haystack : Slice U8) (pos : Usize), pos.val ≤ haystack.val.length →
     inst.find_at self haystack pos ⦃ (res : core.result.Result (Option Match) E) =>
       match res with
-      | .Ok (some m) => pos.val ≤ m.start.val ∧ MatchInBounds m haystack.val.length ∧
-          MatchesAt haystack.val pos.val m
+      | .Ok (some m) =>
+        pos.val ≤ m.start.val ∧ MatchInBounds m haystack.val.length ∧
+        MatchesAt haystack.val pos.val m ∧
+        (∀ m', MatchesAt haystack.val pos.val m' → m.start.val ≤ m'.start.val)
       | .Ok none => ∀ m, ¬ MatchesAt haystack.val pos.val m
       | .Err _ => True ⦄) ∧
   (∀ (haystack : Slice U8) (pos : Usize), pos.val ≤ haystack.val.length →
     inst.shortest_match_at self haystack pos ⦃ (res : core.result.Result (Option Usize) E) =>
       match res with
       | .Ok none => ∀ m, ¬ MatchesAt haystack.val pos.val m
-      | .Ok (some endPos) => pos.val ≤ endPos.val ∧ endPos.val ≤ haystack.val.length
+      | .Ok (some endPos) =>
+        pos.val ≤ endPos.val ∧ endPos.val ≤ haystack.val.length ∧
+        (∃ m, MatchesAt haystack.val pos.val m)
       | .Err _ => True ⦄) ∧
   (∀ (haystack : Slice U8),
     inst.find_candidate_line self haystack ⦃ (res : core.result.Result (Option LineMatchKind) E) =>
       match res with
       | .Ok none => ∀ m, ¬ MatchesAt haystack.val 0 m
-      | .Ok (some _) => True
+      | .Ok (some (.Confirmed off)) =>
+        off.val ≤ haystack.val.length ∧ (∃ m, MatchesAt haystack.val 0 m)
+      | .Ok (some (.Candidate off)) => off.val ≤ haystack.val.length
       | .Err _ => True ⦄) ∧
+  (inst.capture_count self ⦃ (cnt : Usize) =>
+    cnt.val > 0 →
+    inst.new_captures self ⦃ (nc : core.result.Result C E) =>
+      match nc with
+      | .Err _ => True
+      | .Ok caps =>
+        ∀ (haystack : Slice U8) (pos : Usize), pos.val ≤ haystack.val.length →
+          inst.captures_at self haystack pos caps ⦃ ((r, caps') : core.result.Result Bool E × C) =>
+            match r with
+            | .Ok true =>
+              inst.CapturesInst.get caps' 0#usize ⦃ (o : Option Match) =>
+                ∃ m, o = some m ∧ pos.val ≤ m.start.val ∧ MatchInBounds m haystack.val.length ∧
+                  MatchesAt haystack.val pos.val m ⦄
+            | .Ok false => ∀ m, ¬ MatchesAt haystack.val pos.val m
+            | .Err _ => True ⦄ ⦄ ⦄) ∧
   (inst.non_matching_bytes self ⦃ (res : Option ByteSet) =>
     match res with
     | none => True
     | some bs =>
       ∀ (hay : List U8) (pos : Nat) (m : Match),
         MatchesAt hay pos m →
-        ∀ b ∈ sliceRange hay m.start.val m.end.val, byteSetMem bs b = false ⦄)
+        ∀ b ∈ sliceRange hay m.start.val m.end.val, byteSetMem bs b = false ⦄) ∧
+  (inst.line_terminator self ⦃ (res : Option LineTerminator) =>
+    match res with
+    | none => True
+    | some lt =>
+      ∀ (hay : List U8) (pos : Nat) (m : Match),
+        MatchesAt hay pos m →
+        ∀ b ∈ sliceRange hay m.start.val m.end.val,
+          match lt with
+          | .Byte tb => b ≠ tb
+          | .CRLF => b ≠ 10#u8 ⦄)
 
 /-! ## Pure loop specifications for `try_find_iter_at` and `try_captures_iter_at` -/
 
-/-- Pure trace-and-status specification of `Matcher::try_find_iter_at`.
-Returns `(status, deliveredMatches, finalCallbackState)` so both the full
-callback-delivery sequence and the final status are defined explicitly.
-(Note: Aeneas's extracted `Matcher.try_find_iter_at.default` returns only the
-status component `Result (Result Unit E2) E`, erasing the final `matched : F`
-state; public specs match `.1` and document this extraction-signature limit.) -/
-def tryFindIterTrace {F E E2 : Type} (haystackLen : Nat)
+/-- Pure status specification of `Matcher::try_find_iter_at`.
+(Extraction signature note: Aeneas erases the final callback state `matched : F`
+from the return type of `Matcher.try_find_iter_at.default`, returning only
+`Result (Result Unit E2) E`; this function specifies that exact status.) -/
+def tryFindIterSpec {F E E2 : Type} (haystackLen : Nat)
     (findFn : Nat → core.result.Result (Option Match) E)
     (cbFn : F → Match → core.result.Result Bool E2 × F)
     (matched : F) (lastEnd : Nat) (lastMatch : Option Nat) :
-    core.result.Result (core.result.Result Unit E2) E × List Match × F :=
+    core.result.Result (core.result.Result Unit E2) E :=
   if lastEnd > haystackLen then
-    (.Ok (.Ok ()), [], matched)
+    .Ok (.Ok ())
   else
     match findFn lastEnd with
-    | .Err err => (.Err err, [], matched)
-    | .Ok none => (.Ok (.Ok ()), [], matched)
+    | .Err err => .Err err
+    | .Ok none => .Ok (.Ok ())
     | .Ok (some m) =>
       if m.start = m.end then
         let nextEnd := m.end.val + 1
         if lastEnd < nextEnd then
           if some m.end.val = lastMatch then
-            tryFindIterTrace haystackLen findFn cbFn matched nextEnd lastMatch
+            tryFindIterSpec haystackLen findFn cbFn matched nextEnd lastMatch
           else
             let (r, matched1) := cbFn matched m
             match r with
             | .Ok true =>
-              let (st, ms, f') :=
-                tryFindIterTrace haystackLen findFn cbFn matched1 nextEnd (some m.end.val)
-              (st, m :: ms, f')
-            | .Ok false => (.Ok (.Ok ()), [m], matched1)
-            | .Err err => (.Ok (.Err err), [m], matched1)
+              tryFindIterSpec haystackLen findFn cbFn matched1 nextEnd (some m.end.val)
+            | .Ok false => .Ok (.Ok ())
+            | .Err err => .Ok (.Err err)
         else
-          (.Ok (.Ok ()), [], matched)
+          .Ok (.Ok ())
       else
         let nextEnd := m.end.val
         if lastEnd < nextEnd then
           let (r, matched1) := cbFn matched m
           match r with
           | .Ok true =>
-            let (st, ms, f') :=
-              tryFindIterTrace haystackLen findFn cbFn matched1 nextEnd (some m.end.val)
-            (st, m :: ms, f')
-          | .Ok false => (.Ok (.Ok ()), [m], matched1)
-          | .Err err => (.Ok (.Err err), [m], matched1)
+            tryFindIterSpec haystackLen findFn cbFn matched1 nextEnd (some m.end.val)
+          | .Ok false => .Ok (.Ok ())
+          | .Err err => .Ok (.Err err)
         else
-          (.Ok (.Ok ()), [], matched)
+          .Ok (.Ok ())
 termination_by haystackLen + 1 - lastEnd
 
-/-- Status projection of `tryFindIterTrace`. -/
-def tryFindIterSpec {F E E2 : Type} (haystackLen : Nat)
+/-- Helper: when the callback never returns `.Err ()` (as in `find_iter_at`'s
+`Result<(), ()>` wrapper), `tryFindIterSpec` never produces `.Ok (.Err ())`. -/
+theorem tryFindIterSpec_alwaysOk_ne_err {F E : Type} (haystackLen : Nat)
     (findFn : Nat → core.result.Result (Option Match) E)
-    (cbFn : F → Match → core.result.Result Bool E2 × F)
+    (cbFn : F → Match → Bool × F)
     (matched : F) (lastEnd : Nat) (lastMatch : Option Nat) :
-    core.result.Result (core.result.Result Unit E2) E :=
-  (tryFindIterTrace haystackLen findFn cbFn matched lastEnd lastMatch).1
+    tryFindIterSpec (E2 := Unit) haystackLen findFn
+      (fun f m => let (b, f') := cbFn f m; (.Ok b, f'))
+      matched lastEnd lastMatch ≠ .Ok (.Err ()) := by
+  suffices ∀ n (f : F) (le : Nat) (lm : Option Nat),
+      haystackLen + 1 - le ≤ n →
+      tryFindIterSpec (E2 := Unit) haystackLen findFn
+        (fun st m => let (b, st') := cbFn st m; (.Ok b, st')) f le lm ≠ .Ok (.Err ()) from
+    this (haystackLen + 1 - lastEnd) matched lastEnd lastMatch (Nat.le_refl _)
+  intro n
+  induction n with
+  | zero =>
+    intro f le lm hle
+    unfold tryFindIterSpec
+    have hgt : le > haystackLen := by scalar_tac
+    simp [hgt]
+  | succ k ih =>
+    intro f le lm hle
+    unfold tryFindIterSpec
+    split
+    · simp
+    · cases hfind : findFn le with
+      | Err e => simp
+      | Ok o =>
+        cases o with
+        | none => simp
+        | some m =>
+          dsimp only
+          split
+          · split
+            · split
+              · apply ih; scalar_tac
+              · cases hcb : cbFn f m with
+                | mk b f1 =>
+                  cases b with
+                  | false => simp
+                  | true =>
+                    dsimp only
+                    apply ih; scalar_tac
+            · simp
+          · split
+            · cases hcb : cbFn f m with
+              | mk b f1 =>
+                cases b with
+                | false => simp
+                | true =>
+                  dsimp only
+                  apply ih; scalar_tac
+            · simp
 
-/-- Pure specification of `Matcher::find_iter_at` (infallible `Bool` callback). -/
+/-- Pure specification of `Matcher::find_iter_at` (infallible `Bool` callback,
+matching Rust's `Result<(), ()>` specialization and `.unwrap()`). -/
 def findIterSpec {F E : Type} (haystackLen : Nat)
     (findFn : Nat → core.result.Result (Option Match) E)
     (cbFn : F → Match → Bool × F)
     (matched : F) (lastEnd : Nat) (lastMatch : Option Nat) :
     core.result.Result Unit E :=
-  match tryFindIterSpec (E2 := Empty) haystackLen findFn
+  match tryFindIterSpec (E2 := Unit) haystackLen findFn
       (fun f m => let (b, f') := cbFn f m; (.Ok b, f'))
       matched lastEnd lastMatch with
   | .Ok (.Ok ()) => .Ok ()
-  | .Ok (.Err e) => nomatch e
+  | .Ok (.Err ()) => .Ok ()
   | .Err err => .Err err
 
 /-- Outcome of `Matcher::try_captures_iter_at`: either normal termination with
-`(status, finalCaps, deliveredCaptures, finalCallbackState)` or a panic due to
-an `Ok true` capture result whose group `0` is `none` (either initially or
-after any finite successful prefix). -/
-inductive CapturesIterOutcome (C F E E2 : Type) where
-  | Done (status : core.result.Result (core.result.Result Unit E2) E)
-      (caps' : C) (delivered : List C) (f' : F)
+`(status, finalCaps)` or a panic due to an `Ok true` capture result whose
+group `0` is `none` (either initially or after any finite successful prefix).
+(Extraction signature note: Aeneas erases the final callback state `matched : F`
+from `Matcher.try_captures_iter_at.default`, returning `(status, finalCaps)`.) -/
+inductive CapturesIterOutcome (C E E2 : Type) where
+  | Done (status : core.result.Result (core.result.Result Unit E2) E) (caps' : C)
   | MissingGroup0
 
 /-- Pure specification of `Matcher::try_captures_iter_at`'s capture-iteration
@@ -394,14 +534,14 @@ def tryCapturesIterOutcome {C F E E2 : Type} (haystackLen : Nat)
     (firstMatchFn : C → Option Match)
     (cbFn : F → C → core.result.Result Bool E2 × F)
     (caps : C) (matched : F) (lastEnd : Nat) (lastMatch : Option Nat) :
-    CapturesIterOutcome C F E E2 :=
+    CapturesIterOutcome C E E2 :=
   if lastEnd > haystackLen then
-    .Done (.Ok (.Ok ())) caps [] matched
+    .Done (.Ok (.Ok ())) caps
   else
     let (r, caps1) := capFn lastEnd caps
     match r with
-    | .Err err => .Done (.Err err) caps1 [] matched
-    | .Ok false => .Done (.Ok (.Ok ())) caps1 [] matched
+    | .Err err => .Done (.Err err) caps1
+    | .Ok false => .Done (.Ok (.Ok ())) caps1
     | .Ok true =>
       match firstMatchFn caps1 with
       | none => .MissingGroup0
@@ -416,56 +556,119 @@ def tryCapturesIterOutcome {C F E E2 : Type} (haystackLen : Nat)
               let (r1, matched1) := cbFn matched caps1
               match r1 with
               | .Ok true =>
-                match tryCapturesIterOutcome haystackLen capFn firstMatchFn cbFn
-                    caps1 matched1 nextEnd (some m.end.val) with
-                | .MissingGroup0 => .MissingGroup0
-                | .Done st cf cs f' => .Done st cf (caps1 :: cs) f'
-              | .Ok false => .Done (.Ok (.Ok ())) caps1 [caps1] matched1
-              | .Err err => .Done (.Ok (.Err err)) caps1 [caps1] matched1
+                tryCapturesIterOutcome haystackLen capFn firstMatchFn cbFn
+                  caps1 matched1 nextEnd (some m.end.val)
+              | .Ok false => .Done (.Ok (.Ok ())) caps1
+              | .Err err => .Done (.Ok (.Err err)) caps1
           else
-            .Done (.Ok (.Ok ())) caps1 [] matched
+            .Done (.Ok (.Ok ())) caps1
         else
           let nextEnd := m.end.val
           if lastEnd < nextEnd then
             let (r1, matched1) := cbFn matched caps1
             match r1 with
             | .Ok true =>
-              match tryCapturesIterOutcome haystackLen capFn firstMatchFn cbFn
-                  caps1 matched1 nextEnd (some m.end.val) with
-              | .MissingGroup0 => .MissingGroup0
-              | .Done st cf cs f' => .Done st cf (caps1 :: cs) f'
-            | .Ok false => .Done (.Ok (.Ok ())) caps1 [caps1] matched1
-            | .Err err => .Done (.Ok (.Err err)) caps1 [caps1] matched1
+              tryCapturesIterOutcome haystackLen capFn firstMatchFn cbFn
+                caps1 matched1 nextEnd (some m.end.val)
+            | .Ok false => .Done (.Ok (.Ok ())) caps1
+            | .Err err => .Done (.Ok (.Err err)) caps1
           else
-            .Done (.Ok (.Ok ())) caps1 [] matched
+            .Done (.Ok (.Ok ())) caps1
 termination_by haystackLen + 1 - lastEnd
 
+/-- Helper: when the callback never returns `.Err ()` (as in `captures_iter_at`'s
+`Result<(), ()>` wrapper), `tryCapturesIterOutcome` never produces
+`.Done (.Ok (.Err ())) _`. -/
+theorem tryCapturesIterOutcome_alwaysOk_ne_err {C F E : Type} (haystackLen : Nat)
+    (capFn : Nat → C → core.result.Result Bool E × C)
+    (firstMatchFn : C → Option Match)
+    (cbFn : F → C → Bool × F)
+    (caps : C) (matched : F) (lastEnd : Nat) (lastMatch : Option Nat) (outCaps : C) :
+    tryCapturesIterOutcome (E2 := Unit) haystackLen capFn firstMatchFn
+      (fun f c => let (b, f') := cbFn f c; (.Ok b, f'))
+      caps matched lastEnd lastMatch ≠ .Done (.Ok (.Err ())) outCaps := by
+  suffices ∀ n (cs : C) (f : F) (le : Nat) (lm : Option Nat),
+      haystackLen + 1 - le ≤ n →
+      tryCapturesIterOutcome (E2 := Unit) haystackLen capFn firstMatchFn
+        (fun st c => let (b, st') := cbFn st c; (.Ok b, st'))
+        cs f le lm ≠ .Done (.Ok (.Err ())) outCaps from
+    this (haystackLen + 1 - lastEnd) caps matched lastEnd lastMatch (Nat.le_refl _)
+  intro n
+  induction n with
+  | zero =>
+    intro cs f le lm hle
+    unfold tryCapturesIterOutcome
+    have hgt : le > haystackLen := by scalar_tac
+    simp [hgt]
+  | succ k ih =>
+    intro cs f le lm hle
+    unfold tryCapturesIterOutcome
+    split
+    · simp
+    · cases hcap : capFn le cs with
+      | mk r caps1 =>
+        dsimp only
+        cases r with
+        | Err e => simp
+        | Ok b =>
+          cases b with
+          | false => simp
+          | true =>
+            cases hfm : firstMatchFn caps1 with
+            | none => simp
+            | some m =>
+              dsimp only
+              split
+              · split
+                · split
+                  · apply ih; scalar_tac
+                  · cases hcb : cbFn f caps1 with
+                    | mk b1 f1 =>
+                      cases b1 with
+                      | false => simp
+                      | true =>
+                        dsimp only
+                        apply ih; scalar_tac
+                · simp
+              · split
+                · cases hcb : cbFn f caps1 with
+                  | mk b1 f1 =>
+                    cases b1 with
+                    | false => simp
+                    | true =>
+                      dsimp only
+                      apply ih; scalar_tac
+                · simp
+
 /-- Pure specification of `Matcher::captures_iter_at` (infallible `Bool`
-callback) returning `Option (Result Unit E × C)` (`none` on missing group 0). -/
+callback, matching Rust's `Result<(), ()>` specialization and `.unwrap()`)
+returning `Option (Result Unit E × C)` (`none` on missing group 0). -/
 def capturesIterSpec {C F E : Type} (haystackLen : Nat)
     (capFn : Nat → C → core.result.Result Bool E × C)
     (firstMatchFn : C → Option Match)
     (cbFn : F → C → Bool × F)
     (caps : C) (matched : F) (lastEnd : Nat) (lastMatch : Option Nat) :
     Option (core.result.Result Unit E × C) :=
-  match tryCapturesIterOutcome (E2 := Empty) haystackLen capFn firstMatchFn
+  match tryCapturesIterOutcome (E2 := Unit) haystackLen capFn firstMatchFn
       (fun f c => let (b, f') := cbFn f c; (.Ok b, f'))
       caps matched lastEnd lastMatch with
   | .MissingGroup0 => none
-  | .Done (.Ok (.Ok ())) caps' _ _ => some (.Ok (), caps')
-  | .Done (.Ok (.Err e)) _ _ _ => nomatch e
-  | .Done (.Err err) caps' _ _ => some (.Err err, caps')
+  | .Done (.Ok (.Ok ())) caps' => some (.Ok (), caps')
+  | .Done (.Ok (.Err ())) caps' => some (.Ok (), caps')
+  | .Done (.Err err) caps' => some (.Err err, caps')
 
 /-! ## Opaque contracts tied to recorded opaque boundaries (`opaque-011`, `014`, `015`) -/
 
-/-- Model-parameterized contract for `format_bitset_debug`.
-(Note: `core.fmt.Formatter` is opaque with no observable byte buffer in this
-extraction, so only non-panicking `fmt::Result` return is specified.) -/
-def FormatBitsetDebugModel
-    (f : BitSet → core.fmt.Formatter →
-      Result (core.result.Result Unit core.fmt.Error × core.fmt.Formatter)) : Prop :=
-  ∀ (bs : BitSet) (fmt : core.fmt.Formatter),
-    f bs fmt ⦃ ((res, _fmt') : core.result.Result Unit core.fmt.Error × core.fmt.Formatter) =>
+/-- Model-parameterized contract for `format_bitset_debug`, parameterized by
+formatter type `Fmt` so the returning witness establishes `FormatBitsetDebugModel`
+directly. Note: `core.fmt.Formatter` is an opaque Rust type whose inhabitance
+is assumed at Rust call sites; only non-panicking `fmt::Result` return is
+observable across the extraction boundary. -/
+def FormatBitsetDebugModel {Fmt : Type}
+    (f : BitSet → Fmt →
+      Result (core.result.Result Unit core.fmt.Error × Fmt)) : Prop :=
+  ∀ (bs : BitSet) (fmt : Fmt),
+    f bs fmt ⦃ ((res, _fmt') : core.result.Result Unit core.fmt.Error × Fmt) =>
       match res with
       | .Ok () => True
       | .Err _ => True ⦄
@@ -477,34 +680,39 @@ def FormatBitsetDebugContract : Prop :=
   FormatBitsetDebugModel format_bitset_debug
 
 /-- Dispatch-consistent relation requiring a `Matcher` dictionary's selected
-`try_find_iter_at` method to agree with `tryFindIterSpec` on infallible `Empty`
-error callbacks (respecting overridable Rust trait dispatch). -/
+`try_find_iter_at` method to agree with `tryFindIterSpec` at Rust's actual
+`E2 := Unit` specialization (matching `find_iter_at`'s `Result<(), ()>`
+wrapper + `.unwrap()`). -/
 def TryFindIterAtDispatchModel {M C E : Type} (inst : Matcher M C E)
     (self : M) (haystack : Slice U8) (pos : Usize)
     (findFn : Nat → core.result.Result (Option Match) E) : Prop :=
-  ∀ {F : Type} (fnInst : FnMut F Match (core.result.Result Bool Empty))
-    (InvF : F → Prop) (matched : F)
-    (cbFn : F → Match → core.result.Result Bool Empty × F),
-    InvF matched →
-    CallbackModel fnInst InvF (fun m => MatchInBounds m haystack.val.length) cbFn →
+  ∀ {F : Type} (fnInst : FnMut F Match (core.result.Result Bool Unit))
+    (Inv : Nat → F → Prop) (matched : F)
+    (cbFn : F → Match → core.result.Result Bool Unit × F),
+    Inv pos.val matched →
+    CallbackModel fnInst Inv
+      (fun cursor m m' => m' = m ∧ cursor ≤ m.start.val ∧ MatchInBounds m haystack.val.length)
+      resBoolContinue cbFn →
     inst.try_find_iter_at fnInst self haystack pos matched ⦃
-      (res : core.result.Result (core.result.Result Unit Empty) E) =>
+      (res : core.result.Result (core.result.Result Unit Unit) E) =>
       res = tryFindIterSpec haystack.val.length findFn cbFn matched pos.val none ⦄
 
 /-- Model-parameterized contract for `Matcher::find_iter_at` default method,
-conditioned on `TryFindIterAtDispatchModel` so overriding `try_find_iter_at`
-implementations are respected rather than bypassed. -/
+conditioned on `TryFindIterAtDispatchModel` at `E2 := Unit` so overriding
+`try_find_iter_at` implementations are respected rather than bypassed. -/
 def MatcherFindIterAtModel
     (f : ∀ {M F C E : Type}, Matcher M C E → FnMut F Match Bool →
       M → Slice U8 → Usize → F → Result (core.result.Result Unit E)) : Prop :=
   ∀ {M F C E : Type} (inst : Matcher M C E) (fnInst : FnMut F Match Bool)
-    (InvF : F → Prop) (self : M) (haystack : Slice U8) (pos : Usize) (matched : F)
+    (Inv : Nat → F → Prop) (self : M) (haystack : Slice U8) (pos : Usize) (matched : F)
     (findFn : Nat → core.result.Result (Option Match) E)
     (cbFn : F → Match → Bool × F),
     haystack.val.length < Usize.max →
-    InvF matched →
+    Inv pos.val matched →
     TryFindIterAtDispatchModel inst self haystack pos findFn →
-    CallbackModel fnInst InvF (fun m => MatchInBounds m haystack.val.length) cbFn →
+    CallbackModel fnInst Inv
+      (fun cursor m m' => m' = m ∧ cursor ≤ m.start.val ∧ MatchInBounds m haystack.val.length)
+      id cbFn →
     f inst fnInst self haystack pos matched ⦃ (res : core.result.Result Unit E) =>
       match res with
       | .Ok () => findIterSpec haystack.val.length findFn cbFn matched pos.val none = .Ok ()
@@ -512,41 +720,44 @@ def MatcherFindIterAtModel
 
 /-- Opaque contract for `grep_matcher::Matcher::find_iter_at`
 (`opaque-014-grep_matcher-matcher-find_iter_at`): delegates to the dictionary's
-`try_find_iter_at` with an infallible `Bool` callback wrapper. -/
+`try_find_iter_at` at `E2 := Unit` with an always-`Ok` callback wrapper. -/
 def MatcherFindIterAtContract : Prop :=
   MatcherFindIterAtModel (fun inst fnInst => Matcher.find_iter_at.default inst fnInst)
 
 /-- Dispatch-consistent relation requiring a `Matcher` dictionary's selected
-`try_captures_iter_at` method to agree with `tryCapturesIterOutcome` on
-infallible `Empty` error callbacks (respecting overridable Rust trait dispatch). -/
+`try_captures_iter_at` method to agree with `tryCapturesIterOutcome` at Rust's
+actual `E2 := Unit` specialization (matching `captures_iter_at`'s
+`Result<(), ()>` wrapper + `.unwrap()`). -/
 def TryCapturesIterAtDispatchModel {M C E : Type} (inst : Matcher M C E)
     (self : M) (haystack : Slice U8) (pos : Usize) (CapInv : C → Prop)
     (capFn : Nat → C → core.result.Result Bool E × C)
     (firstMatchFn : C → Option Match) : Prop :=
-  ∀ {F : Type} (fnInst : FnMut F C (core.result.Result Bool Empty))
-    (InvF : F → Prop) (caps : C) (matched : F)
-    (cbFn : F → C → core.result.Result Bool Empty × F)
-    (st : core.result.Result (core.result.Result Unit Empty) E)
-    (caps' : C) (deliv : List C) (f' : F),
+  ∀ {F : Type} (fnInst : FnMut F C (core.result.Result Bool Unit))
+    (Inv : Nat → F → Prop) (caps : C) (matched : F)
+    (cbFn : F → C → core.result.Result Bool Unit × F)
+    (st : core.result.Result (core.result.Result Unit Unit) E)
+    (caps' : C),
     CapInv caps →
-    InvF matched →
-    CallbackModel fnInst InvF
-      (fun c => CapInv c ∧ ∃ m, firstMatchFn c = some m ∧ MatchInBounds m haystack.val.length)
-      cbFn →
+    Inv pos.val matched →
+    CallbackModel fnInst Inv
+      (fun cursor c m =>
+        CapInv c ∧ firstMatchFn c = some m ∧ cursor ≤ m.start.val ∧
+        MatchInBounds m haystack.val.length)
+      resBoolContinue cbFn →
     tryCapturesIterOutcome haystack.val.length capFn firstMatchFn cbFn
-      caps matched pos.val none = .Done st caps' deliv f' →
+      caps matched pos.val none = .Done st caps' →
     inst.try_captures_iter_at fnInst self haystack pos caps matched ⦃
-      ((res, outCaps) : core.result.Result (core.result.Result Unit Empty) E × C) =>
+      ((res, outCaps) : core.result.Result (core.result.Result Unit Unit) E × C) =>
       res = st ∧ outCaps = caps' ⦄
 
 /-- Model-parameterized contract for `Matcher::captures_iter_at` default method,
-conditioned on `TryCapturesIterAtDispatchModel` so overriding
+conditioned on `TryCapturesIterAtDispatchModel` at `E2 := Unit` so overriding
 `try_captures_iter_at` implementations are respected rather than bypassed. -/
 def MatcherCapturesIterAtModel
     (f : ∀ {M F C E : Type}, Matcher M C E → FnMut F C Bool →
       M → Slice U8 → Usize → C → F → Result (core.result.Result Unit E × C)) : Prop :=
   ∀ {M F C E : Type} (inst : Matcher M C E) (fnInst : FnMut F C Bool)
-    (CapInv : C → Prop) (InvF : F → Prop)
+    (CapInv : C → Prop) (Inv : Nat → F → Prop)
     (self : M) (haystack : Slice U8) (pos : Usize) (caps : C) (matched : F)
     (capFn : Nat → C → core.result.Result Bool E × C)
     (firstMatchFn : C → Option Match)
@@ -554,11 +765,13 @@ def MatcherCapturesIterAtModel
     (expected : core.result.Result Unit E × C),
     haystack.val.length < Usize.max →
     CapInv caps →
-    InvF matched →
+    Inv pos.val matched →
     TryCapturesIterAtDispatchModel inst self haystack pos CapInv capFn firstMatchFn →
-    CallbackModel fnInst InvF
-      (fun c => CapInv c ∧ ∃ m, firstMatchFn c = some m ∧ MatchInBounds m haystack.val.length)
-      cbFn →
+    CallbackModel fnInst Inv
+      (fun cursor c m =>
+        CapInv c ∧ firstMatchFn c = some m ∧ cursor ≤ m.start.val ∧
+        MatchInBounds m haystack.val.length)
+      id cbFn →
     capturesIterSpec haystack.val.length capFn firstMatchFn cbFn
       caps matched pos.val none = some expected →
     f inst fnInst self haystack pos caps matched ⦃
@@ -569,59 +782,104 @@ def MatcherCapturesIterAtModel
 
 /-- Opaque contract for `grep_matcher::Matcher::captures_iter_at`
 (`opaque-015-grep_matcher-matcher-captures_iter_at`): delegates to the
-dictionary's `try_captures_iter_at` with an infallible `Bool` callback wrapper. -/
+dictionary's `try_captures_iter_at` at `E2 := Unit` with an always-`Ok`
+callback wrapper. -/
 def MatcherCapturesIterAtContract : Prop :=
   MatcherCapturesIterAtModel (fun inst fnInst => Matcher.captures_iter_at.default inst fnInst)
 
 /-! ## Concrete Returning Implementation Witnesses & Joint Witnesses -/
 
-/-- Concrete `Matcher` instance over `Unit`, `NoCaptures`, `NoError` that
-never matches, used in joint returning witnesses. -/
-noncomputable def emptyMatcher : Matcher Unit NoCaptures NoError := {
-  CapturesInst := NoCaptures.Insts.Grep_matcherCaptures
+/-- Concrete `Captures` instance storing an `Option Match` for group `0`,
+used across non-empty semantic, iteration, and `as_match` witnesses. -/
+def optMatchCaptures : Captures (Option Match) := {
+  len := fun _ => ok 1#usize
+  get := fun c i => if i.val = 0 then ok c else ok none
+  as_match := fun c =>
+    match c with
+    | some m => ok m
+    | none => fail .panic
+  is_empty := fun _ => ok false
+  interpolate := fun _ _ _ _ _ dst => ok dst
+}
+
+/-- Helper: finds the earliest occurrence of byte `97#u8` (`'a'`) at or after
+`pos` in `hay`. -/
+def findByteA (hay : List U8) (pos : Nat) : Option Match :=
+  match findByteIdx 97#u8 (hay.drop pos) with
+  | none => none
+  | some rel =>
+    let s := pos + rel
+    if hs : s + 1 ≤ Usize.max then
+      have hs1 : s < 2 ^ UScalarTy.Usize.numBits := by scalar_tac
+      have hs2 : s + 1 < 2 ^ UScalarTy.Usize.numBits := by scalar_tac
+      some { start := UScalar.ofNatCore s hs1, «end» := UScalar.ofNatCore (s + 1) hs2 }
+    else none
+
+/-- Semantic match relation for `singleByteMatcher`: `m` matches `'a'` (`97#u8`)
+at `m.start.val ≥ pos` with `m.end.val = m.start.val + 1 ≤ hay.length`. -/
+def MatchesByteA (hay : List U8) (pos : Nat) (m : Match) : Prop :=
+  pos ≤ m.start.val ∧ m.end.val = m.start.val + 1 ∧
+  ∃ (h : m.start.val < hay.length), hay[m.start.val] = 97#u8
+
+/-- Concrete non-empty `Matcher` instance matching byte `'a'` (`97#u8`) with
+compatible `Option Match` capture storage (`capture_count = 1`), `line_terminator = LF`,
+and `non_matching_bytes = none`, used to witness `MatcherSoundnessModel`,
+`TryFindIterAtDispatchModel`, `TryCapturesIterAtDispatchModel`, and positive
+group-0 capture lookups together without contradiction tricks. -/
+noncomputable def singleByteMatcher : Matcher Unit (Option Match) NoError := {
+  CapturesInst := optMatchCaptures
   corefmtDisplayInst := NoError.Insts.CoreFmtDisplay
-  find_at := fun _ _ _ => ok (.Ok none)
-  new_captures := fun _ => ok (.Ok ())
-  capture_count := fun _ => ok 0#usize
+  find_at := fun _ hay pos => ok (.Ok (findByteA hay.val pos.val))
+  new_captures := fun _ => ok (.Ok none)
+  capture_count := fun _ => ok 1#usize
   capture_index := fun _ _ => ok none
-  find := fun _ _ => ok (.Ok none)
+  find := fun _ hay => ok (.Ok (findByteA hay.val 0))
   find_iter := fun _ _ _ _ => ok (.Ok ())
   find_iter_at := fun _ _ _ _ _ => ok (.Ok ())
   try_find_iter := fun _ _ _ _ => ok (.Ok (.Ok ()))
   try_find_iter_at := fun _ _ _ _ _ => ok (.Ok (.Ok ()))
-  captures := fun _ _ c => ok (.Ok false, c)
+  captures := fun _ hay _ =>
+    match findByteA hay.val 0 with
+    | some m => ok (.Ok true, some m)
+    | none => ok (.Ok false, none)
   captures_iter := fun _ _ _ c _ => ok (.Ok (), c)
   captures_iter_at := fun _ _ _ _ c _ => ok (.Ok (), c)
   try_captures_iter := fun _ _ _ c _ => ok (.Ok (.Ok ()), c)
   try_captures_iter_at := fun _ _ _ _ c _ => ok (.Ok (.Ok ()), c)
-  captures_at := fun _ _ _ c => ok (.Ok false, c)
+  captures_at := fun _ hay pos _ =>
+    match findByteA hay.val pos.val with
+    | some m => ok (.Ok true, some m)
+    | none => ok (.Ok false, none)
   replace := fun _ _ _ dst _ => ok (.Ok (), dst)
   replace_with_captures := fun _ _ _ c dst _ => ok (.Ok (), c, dst)
   replace_with_captures_at := fun _ _ _ _ c dst _ => ok (.Ok (), c, dst)
-  is_match := fun _ _ => ok (.Ok false)
-  is_match_at := fun _ _ _ => ok (.Ok false)
-  shortest_match := fun _ _ => ok (.Ok none)
-  shortest_match_at := fun _ _ _ => ok (.Ok none)
+  is_match := fun _ hay => ok (.Ok (findByteA hay.val 0).isSome)
+  is_match_at := fun _ hay pos => ok (.Ok (findByteA hay.val pos.val).isSome)
+  shortest_match := fun _ hay => ok (.Ok ((findByteA hay.val 0).map (·.end)))
+  shortest_match_at := fun _ hay pos => ok (.Ok ((findByteA hay.val pos.val).map (·.end)))
   non_matching_bytes := fun _ => ok none
-  line_terminator := fun _ => ok none
-  find_candidate_line := fun _ _ => ok (.Ok none)
+  line_terminator := fun _ => ok (some (.Byte 10#u8))
+  find_candidate_line := fun _ hay =>
+    ok (.Ok ((findByteA hay.val 0).map (fun m => .Confirmed m.end)))
 }
 
 /-- Concrete returning implementation witness for `MatcherFindIterAtModel`
-(constructs an executable `f` that delegates to `inst.try_find_iter_at` using
-an infallible wrapper around `fnInst`, together with a concrete inhabited
-invocation). -/
+at Rust's actual `E2 := Unit` specialization (delegating to `inst.try_find_iter_at`
+with an always-`Ok` `Unit`-error wrapper and `.unwrap()`), together with an
+inhabited invocation on `singleByteMatcher` with a non-empty haystack and a
+previous-end slicing callback. -/
 theorem matcherFindIterAtModel_witness :
     ∃ f, MatcherFindIterAtModel f ∧
-      ∃ (hay : Slice U8) (cb : FnMut Unit Match Bool),
+      ∃ (hay : Slice U8) (cb : FnMut Nat Match Bool),
         hay.val.length < Usize.max ∧
-        TryFindIterAtDispatchModel emptyMatcher () hay 0#usize (fun _ => .Ok none) ∧
-        CallbackModel cb (fun _ => True) (fun m => MatchInBounds m hay.val.length)
-          (fun _ _ => (true, ())) := by
+        TryFindIterAtDispatchModel singleByteMatcher () hay 0#usize (fun _ => .Ok none) ∧
+        CallbackModel cb (fun cursor prevEnd => prevEnd ≤ cursor)
+          (fun cursor m m' => m' = m ∧ cursor ≤ m.start.val ∧ MatchInBounds m hay.val.length)
+          id (fun _ m => (true, m.end.val)) := by
   let f : ∀ {M F C E : Type}, Matcher M C E → FnMut F Match Bool →
       M → Slice U8 → Usize → F → Result (core.result.Result Unit E) :=
     fun {M F C E} inst fnInst self haystack pos matched => do
-      let wrap : FnMut F Match (core.result.Result Bool Empty) := {
+      let wrap : FnMut F Match (core.result.Result Bool Unit) := {
         FnOnceInst := { call_once := fun st m => do
           let b ← fnInst.FnOnceInst.call_once st m
           ok (.Ok b) }
@@ -632,17 +890,19 @@ theorem matcherFindIterAtModel_witness :
       let r ← inst.try_find_iter_at wrap self haystack pos matched
       match r with
       | .Ok (.Ok ()) => ok (.Ok ())
-      | .Ok (.Err e) => nomatch e
+      | .Ok (.Err ()) => fail .panic
       | .Err err => ok (.Err err)
-  let hay : Slice U8 := Slice.from [] (Nat.zero_le _)
-  let cb : FnMut Unit Match Bool := {
-    FnOnceInst := { call_once := fun _ _ => ok true }
-    call_mut := fun _ _ => ok (true, ())
+  let hay : Slice U8 := Slice.from [98#u8] (by scalar_tac)
+  let cb : FnMut Nat Match Bool := {
+    FnOnceInst := { call_once := fun prevEnd m =>
+      if prevEnd ≤ m.start.val then ok true else fail .panic }
+    call_mut := fun prevEnd m =>
+      if prevEnd ≤ m.start.val then ok (true, m.end.val) else fail .panic
   }
   refine ⟨f, ?_, hay, cb, ?_, ?_, ?_⟩
-  · intro M F C E inst fnInst InvF self haystack pos matched findFn cbFn _ hInv hDisp hCb
+  · intro M F C E inst fnInst Inv self haystack pos matched findFn cbFn _ hInv hDisp hCb
     dsimp only [f]
-    let wrap : FnMut F Match (core.result.Result Bool Empty) := {
+    let wrap : FnMut F Match (core.result.Result Bool Unit) := {
       FnOnceInst := { call_once := fun st m => do
         let b ← fnInst.FnOnceInst.call_once st m
         ok (.Ok b) }
@@ -650,22 +910,25 @@ theorem matcherFindIterAtModel_witness :
         let p ← fnInst.call_mut st m
         ok (.Ok p.1, p.2)
     }
-    have hWrapCb : CallbackModel wrap InvF (fun m => MatchInBounds m haystack.val.length)
-        (fun st m => let (b, st') := cbFn st m; (.Ok b, st')) := by
-      intro st m hSt hArg
-      have hCall := hCb st m hSt hArg
+    have hWrapCb : CallbackModel wrap Inv
+        (fun cursor m m' => m' = m ∧ cursor ≤ m.start.val ∧ MatchInBounds m haystack.val.length)
+        resBoolContinue (fun st m => let (b, st') := cbFn st m; (.Ok b, st')) := by
+      intro cursor st m m' hSt hArg
+      have hCall := hCb cursor st m m' hSt hArg
       dsimp only [wrap]
       apply WP.spec_bind hCall
-      rintro ⟨b, st'⟩ ⟨heq, hSt'⟩
+      rintro ⟨b, st'⟩ ⟨heq, hCont⟩
       simp only [WP.spec_ok]
       cases hcf : cbFn st m with
       | mk b0 st0 =>
         rw [hcf] at heq
         injection heq with hb hst
         subst hb; subst hst
-        exact ⟨rfl, hSt'⟩
-    have hTry := hDisp wrap InvF matched
+        refine ⟨rfl, fun hrc => hCont hrc⟩
+    have hTry := hDisp wrap Inv matched
       (fun st m => let (b, st') := cbFn st m; (.Ok b, st')) hInv hWrapCb
+    have hNeErr := tryFindIterSpec_alwaysOk_ne_err haystack.val.length findFn cbFn
+      matched pos.val none
     apply WP.spec_bind hTry
     intro r hr
     cases r with
@@ -674,35 +937,47 @@ theorem matcherFindIterAtModel_witness :
       | Ok u =>
         cases u
         simp only [WP.spec_ok, findIterSpec, ← hr]
-      | Err e => exact nomatch e
+      | Err e =>
+        cases e
+        exact absurd hr.symm hNeErr
     | Err err =>
       simp only [WP.spec_ok, findIterSpec, ← hr]
-  · simp only [hay, Slice.from_val, List.length_nil]
+  · simp only [hay, Slice.from_val, List.length_cons, List.length_nil]
     scalar_tac
-  · intro F fnInst InvF matched cbFn _ _
-    simp only [emptyMatcher, WP.spec_ok]
-    unfold tryFindIterSpec tryFindIterTrace
+  · intro F fnInst Inv matched cbFn _ _
+    simp only [singleByteMatcher, WP.spec_ok]
+    unfold tryFindIterSpec
     simp [hay]
-  · intro _ _ _ _
-    simp [cb]
+  · intro cursor prevEnd m m' hInv ⟨hm, hle1, _⟩
+    rw [hm]
+    have hle : prevEnd ≤ m.start.val := Nat.le_trans hInv hle1
+    simp only [cb, hle, ↓reduceIte, WP.spec_ok, true_and]
+    intro _
+    unfold iterNextEnd
+    split
+    · scalar_tac
+    · exact Nat.le_refl _
 
 /-- Concrete returning implementation witness for `MatcherCapturesIterAtModel`
-(constructs an executable `f` that delegates to `inst.try_captures_iter_at`
-using an infallible wrapper around `fnInst`, together with a concrete inhabited
-invocation). -/
+at Rust's actual `E2 := Unit` specialization (delegating to
+`inst.try_captures_iter_at` with an always-`Ok` `Unit`-error wrapper and
+`.unwrap()`), together with a genuinely inhabited non-contradictory capture
+callback invocation on `Option Match` (with a reachable `some m` capture). -/
 theorem matcherCapturesIterAtModel_witness :
     ∃ f, MatcherCapturesIterAtModel f ∧
-      ∃ (hay : Slice U8) (cb : FnMut Unit NoCaptures Bool),
+      ∃ (hay : Slice U8) (cb : FnMut Nat (Option Match) Bool) (validCap : Option Match),
         hay.val.length < Usize.max ∧
-        TryCapturesIterAtDispatchModel emptyMatcher () hay 0#usize (fun _ => True)
-          (fun _ c => (.Ok false, c)) (fun _ => none) ∧
-        CallbackModel cb (fun _ => True)
-          (fun _c => True ∧ ∃ m, (none : Option Match) = some m ∧ MatchInBounds m hay.val.length)
-          (fun _ _ => (true, ())) := by
+        (∃ m, validCap = some m ∧ 0 ≤ m.start.val ∧ MatchInBounds m hay.val.length) ∧
+        TryCapturesIterAtDispatchModel singleByteMatcher () hay 0#usize (fun _ => True)
+          (fun _ c => (.Ok false, c)) id ∧
+        CallbackModel cb (fun cursor prevEnd => prevEnd ≤ cursor)
+          (fun cursor c m =>
+            True ∧ c = some m ∧ cursor ≤ m.start.val ∧ MatchInBounds m hay.val.length)
+          id (fun _ c => (true, match c with | some m => m.end.val | none => 0)) := by
   let f : ∀ {M F C E : Type}, Matcher M C E → FnMut F C Bool →
       M → Slice U8 → Usize → C → F → Result (core.result.Result Unit E × C) :=
     fun {M F C E} inst fnInst self haystack pos caps matched => do
-      let wrap : FnMut F C (core.result.Result Bool Empty) := {
+      let wrap : FnMut F C (core.result.Result Bool Unit) := {
         FnOnceInst := { call_once := fun st c => do
           let b ← fnInst.FnOnceInst.call_once st c
           ok (.Ok b) }
@@ -713,18 +988,25 @@ theorem matcherCapturesIterAtModel_witness :
       let p ← inst.try_captures_iter_at wrap self haystack pos caps matched
       match p.1 with
       | .Ok (.Ok ()) => ok (.Ok (), p.2)
-      | .Ok (.Err e) => nomatch e
+      | .Ok (.Err ()) => fail .panic
       | .Err err => ok (.Err err, p.2)
-  let hay : Slice U8 := Slice.from [] (Nat.zero_le _)
-  let cb : FnMut Unit NoCaptures Bool := {
-    FnOnceInst := { call_once := fun _ _ => ok true }
-    call_mut := fun _ _ => ok (true, ())
+  let hay : Slice U8 := Slice.from [97#u8, 98#u8] (by scalar_tac)
+  let m0 : Match := { start := 0#usize, «end» := 1#usize }
+  let cb : FnMut Nat (Option Match) Bool := {
+    FnOnceInst := { call_once := fun prevEnd c =>
+      match c with
+      | some m => if prevEnd ≤ m.start.val then ok true else fail .panic
+      | none => fail .panic }
+    call_mut := fun prevEnd c =>
+      match c with
+      | some m => if prevEnd ≤ m.start.val then ok (true, m.end.val) else fail .panic
+      | none => fail .panic
   }
-  refine ⟨f, ?_, hay, cb, ?_, ?_, ?_⟩
-  · intro M F C E inst fnInst CapInv InvF self haystack pos caps matched
+  refine ⟨f, ?_, hay, cb, some m0, ?_, ?_, ?_, ?_⟩
+  · intro M F C E inst fnInst CapInv Inv self haystack pos caps matched
       capFn firstMatchFn cbFn expected _ hCapInv hInv hDisp hCb hExp
     dsimp only [f]
-    let wrap : FnMut F C (core.result.Result Bool Empty) := {
+    let wrap : FnMut F C (core.result.Result Bool Unit) := {
       FnOnceInst := { call_once := fun st c => do
         let b ← fnInst.FnOnceInst.call_once st c
         ok (.Ok b) }
@@ -732,31 +1014,35 @@ theorem matcherCapturesIterAtModel_witness :
         let p ← fnInst.call_mut st c
         ok (.Ok p.1, p.2)
     }
-    have hWrapCb : CallbackModel wrap InvF
-        (fun c => CapInv c ∧ ∃ m, firstMatchFn c = some m ∧ MatchInBounds m haystack.val.length)
-        (fun st c => let (b, st') := cbFn st c; (.Ok b, st')) := by
-      intro st c hSt hArg
-      have hCall := hCb st c hSt hArg
+    have hWrapCb : CallbackModel wrap Inv
+        (fun cursor c m =>
+          CapInv c ∧ firstMatchFn c = some m ∧ cursor ≤ m.start.val ∧
+          MatchInBounds m haystack.val.length)
+        resBoolContinue (fun st c => let (b, st') := cbFn st c; (.Ok b, st')) := by
+      intro cursor st c m hSt hArg
+      have hCall := hCb cursor st c m hSt hArg
       dsimp only [wrap]
       apply WP.spec_bind hCall
-      rintro ⟨b, st'⟩ ⟨heq, hSt'⟩
+      rintro ⟨b, st'⟩ ⟨heq, hCont⟩
       simp only [WP.spec_ok]
       cases hcf : cbFn st c with
       | mk b0 st0 =>
         rw [hcf] at heq
         injection heq with hb hst
         subst hb; subst hst
-        exact ⟨rfl, hSt'⟩
+        refine ⟨rfl, fun hrc => hCont hrc⟩
     unfold capturesIterSpec at hExp
-    cases hout : tryCapturesIterOutcome (E2 := Empty) haystack.val.length capFn firstMatchFn
+    cases hout : tryCapturesIterOutcome (E2 := Unit) haystack.val.length capFn firstMatchFn
         (fun st c => let (b, st') := cbFn st c; (.Ok b, st'))
         caps matched pos.val none with
     | MissingGroup0 => simp [hout] at hExp
-    | Done st caps' deliv f' =>
+    | Done st caps' =>
       simp only [hout] at hExp
-      have hTry := hDisp wrap InvF caps matched
+      have hNeErr := tryCapturesIterOutcome_alwaysOk_ne_err haystack.val.length capFn firstMatchFn
+        cbFn caps matched pos.val none caps'
+      have hTry := hDisp wrap Inv caps matched
         (fun st c => let (b, st') := cbFn st c; (.Ok b, st'))
-        st caps' deliv f' hCapInv hInv hWrapCb hout
+        st caps' hCapInv hInv hWrapCb hout
       apply WP.spec_bind hTry
       rintro ⟨r, outCaps⟩ ⟨hr, hc⟩
       subst hr; subst hc
@@ -767,46 +1053,81 @@ theorem matcherCapturesIterAtModel_witness :
           cases u
           simp only [Option.some.injEq] at hExp
           simp only [WP.spec_ok, ← hExp]
-        | Err e => exact nomatch e
+        | Err e =>
+          cases e
+          exact absurd hout hNeErr
       | Err err =>
         simp only [Option.some.injEq] at hExp
         simp only [WP.spec_ok, ← hExp]
-  · simp only [hay, Slice.from_val, List.length_nil]
+  · simp only [hay, Slice.from_val, List.length_cons, List.length_nil]
     scalar_tac
-  · intro F fnInst InvF caps matched cbFn st caps' deliv f' _ _ _ hout
-    cases caps; cases caps'
+  · refine ⟨m0, rfl, Nat.zero_le _, ?_⟩
+    simp only [MatchInBounds, MatchValid, m0, hay, Slice.from_val,
+      List.length_cons, List.length_nil]
+    scalar_tac
+  · intro F fnInst Inv caps matched cbFn st caps' _ _ _ hout
     unfold tryCapturesIterOutcome at hout
     have hpos : ¬ (0#usize).val > hay.val.length := by simp [hay]
     simp only [hpos, ↓reduceIte, CapturesIterOutcome.Done.injEq] at hout
-    rcases hout with ⟨rfl, _, _, _⟩
-    simp [emptyMatcher]
-  · intro _ _ _ ⟨_, _, hm, _⟩
-    cases hm
+    rcases hout with ⟨rfl, rfl⟩
+    simp [singleByteMatcher]
+  · intro cursor prevEnd c m hInv ⟨_, hc, hle1, _⟩
+    subst hc
+    have hle : prevEnd ≤ m.start.val := Nat.le_trans hInv hle1
+    simp only [cb, hle, ↓reduceIte, WP.spec_ok, true_and]
+    intro _
+    unfold iterNextEnd
+    split
+    · scalar_tac
+    · exact Nat.le_refl _
 
-/-- Joint returning witness for `Captures.interpolate` covering:
-1. A stateful `Bool`-toggling `FnMut` resolver (returning group `1` on first
-   `$x` and group `2` on second `$x`, producing `"ab"` from `"$x$x"`),
-2. An unaccessed out-of-bounds group `3` alongside valid groups `1` and `2`,
-3. An accessed out-of-bounds group case yielding `interpolateBytes = none`
-   (witnessing `Captures.interpolate_default_oob_panic`), and
-4. Joint satisfaction with `Isize.max` output capacity and `GrepMatcherCoreOpsModel`. -/
+/-- Joint returning witness for `Captures.interpolate` and `Captures.as_match`
+covering ALL shared and local hypotheses simultaneously:
+1. Shared external operations: `MemchrModel`, `VecExtendSliceU8Model`, and
+   `GrepMatcherCoreOpsModel`;
+2. `CapturesGetModel` with a positive group-0 `as_match` (`some [0, 2)`) AND
+   valid groups `1` (`[0, 1)`), `2` (`[1, 2)`) alongside unaccessed OOB group `3` (`[0, 5)`);
+3. Stateful `Bool`-toggling `NameResolverModel` producing `"ab"` from `"$x$x"`;
+4. Repeated-expansion OOB panic (`"$1$1$3"` expanding `$1` twice before `$3`)
+   with exact `interpolatePrefixLen = 2` and `dst.length + 2 ≤ Isize.max.toNat`. -/
 theorem capturesInterpolateModels_witness :
-    ∃ (capsInst : Captures Unit)
+    ∃ (fMemchr : U8 → Slice U8 → Result (Option Usize))
+      (fExtend : Vec U8 → Slice U8 → Result (Vec U8))
+      (fLast : Slice U8 → Result (Option U8))
+      (fFromRef : U8 → Result (Slice U8))
+      (fMapOr : ∀ {F : Type}, FnOnce F U8 Bool → Option U8 → Bool → F → Result Bool)
+      (fOptEq : Option Usize → Option Usize → Result Bool)
+      (fFromUtf8 : Slice U8 → Result (core.result.Result Str Unit))
+      (fParseU32 : Str → Result (core.result.Result U32 Unit))
+      (capsInst : Captures Unit)
       (fnInst : FnMut Bool Str (Option Usize))
-      (hay repOk repOob : Slice U8) (dst : Vec U8),
+      (hay repOk repRepOob : Slice U8) (dst : Vec U8),
       let getFn : Nat → Option Match := fun
+        | 0 => some { start := 0#usize, «end» := 2#usize }
         | 1 => some { start := 0#usize, «end» := 1#usize }
         | 2 => some { start := 1#usize, «end» := 2#usize }
         | 3 => some { start := 0#usize, «end» := 5#usize }
         | _ => none
       let resolveFn : Bool → List U8 → Option Nat × Bool := fun st _ =>
         if st then (some 2, false) else (some 1, true)
+      MemchrContract fMemchr ∧
+      VecExtendSliceU8Contract fExtend ∧
+      GrepMatcherCoreOpsModel fLast fFromRef fMapOr fOptEq fFromUtf8 fParseU32 ∧
       CapturesGetModel capsInst () getFn ∧
+      getFn 0 = some { start := 0#usize, «end» := 2#usize } ∧
       NameResolverModel fnInst (fun _ => True) resolveFn ∧
       interpolateBytes resolveFn getFn hay.val false repOk.val = some ([97#u8, 98#u8], false) ∧
       dst.val.length + 2 ≤ Isize.max.toNat ∧
-      interpolateBytes resolveFn getFn hay.val false repOob.val = none := by
+      interpolateBytes resolveFn getFn hay.val false repRepOob.val = none ∧
+      interpolatePrefixLen resolveFn getFn hay.val false repRepOob.val = 2 ∧
+      dst.val.length + interpolatePrefixLen resolveFn getFn hay.val false repRepOob.val ≤
+        Isize.max.toNat := by
+  obtain ⟨fMemchr, hMemchr, _⟩ := memchrContract_witness
+  obtain ⟨fExtend, hExtend, _⟩ := vecExtendSliceU8Contract_witness
+  obtain ⟨fLast, fFromRef, fMapOr, fOptEq, fFromUtf8, fParseU32, hCore, _⟩ :=
+    grepMatcherCoreContract_witness
   let getFn : Nat → Option Match := fun
+    | 0 => some { start := 0#usize, «end» := 2#usize }
     | 1 => some { start := 0#usize, «end» := 1#usize }
     | 2 => some { start := 1#usize, «end» := 2#usize }
     | 3 => some { start := 0#usize, «end» := 5#usize }
@@ -827,9 +1148,24 @@ theorem capturesInterpolateModels_witness :
   }
   let hay : Slice U8 := Slice.from [97#u8, 98#u8] (by scalar_tac)
   let repOk : Slice U8 := Slice.from [36#u8, 120#u8, 36#u8, 120#u8] (by scalar_tac)
-  let repOob : Slice U8 := Slice.from [36#u8, 51#u8] (by scalar_tac)
+  let repRepOob : Slice U8 :=
+    Slice.from [36#u8, 49#u8, 36#u8, 49#u8, 36#u8, 51#u8] (by scalar_tac)
   let dst : Vec U8 := Vec.from [] (Nat.zero_le _)
-  refine ⟨capsInst, fnInst, hay, repOk, repOob, dst, ?_, ?_, ?_, ?_, ?_⟩
+  have hCap2 : dst.val.length + 2 ≤ Isize.max.toNat := by
+    simp only [dst, Vec.from_val, List.length_nil]
+    have h1 : (2 : Int) ≤ Isize.max := by scalar_tac
+    have h2 := Int.toNat_le_toNat h1
+    simpa using h2
+  have h1u : 1 ≤ U32.max := by scalar_tac
+  have h3u : 3 ≤ U32.max := by scalar_tac
+  have hPref : interpolatePrefixLen resolveFn getFn hay.val false repRepOob.val = 2 := by
+    simp only [hay, repRepOob, Slice.from_val]
+    simp [interpolatePrefixLen, findByteIdx, findCapRefBytes, isValidCapLetterSpec,
+      parseAsciiU32Nat, parseAsciiDigitsAux, matchInBoundsBool, sliceRange, List.slice,
+      Option.filter, h1u, h3u, getFn]
+  refine ⟨fMemchr, fExtend, fLast, fFromRef, fMapOr, fOptEq, fFromUtf8, fParseU32,
+    capsInst, fnInst, hay, repOk, repRepOob, dst,
+    hMemchr, hExtend, hCore, ?_, rfl, ?_, ?_, hCap2, ?_, hPref, ?_⟩
   · intro i
     simp [capsInst, getFn]
   · intro f capName _ _ _
@@ -837,84 +1173,226 @@ theorem capturesInterpolateModels_witness :
   · simp only [hay, repOk, Slice.from_val]
     simp [interpolateBytes, findByteIdx, findCapRefBytes, isValidCapLetterSpec,
       parseAsciiU32Nat, parseAsciiDigitsAux, matchInBoundsBool, sliceRange, List.slice]
-  · simp only [dst, Vec.from_val, List.length_nil]
-    have h1 : (2 : Int) ≤ Isize.max := by scalar_tac
-    have h2 := Int.toNat_le_toNat h1
-    simpa using h2
-  · simp only [hay, repOob, Slice.from_val]
-    have h3 : 3 ≤ U32.max := by scalar_tac
+  · simp only [hay, repRepOob, Slice.from_val]
     simp [interpolateBytes, findByteIdx, findCapRefBytes, isValidCapLetterSpec,
-      parseAsciiU32Nat, parseAsciiDigitsAux, matchInBoundsBool, Option.filter, h3]
+      parseAsciiU32Nat, parseAsciiDigitsAux, matchInBoundsBool, Option.filter, h1u, h3u]
+  · change dst.val.length +
+      interpolatePrefixLen resolveFn getFn hay.val false repRepOob.val ≤ Isize.max.toNat
+    rw [hPref]
+    exact hCap2
 
-/-- Concrete returning witness for `FormatBitsetDebugModel` parameterized over
-an inhabited formatter type (`Unit`). -/
+/-- Concrete returning witness directly establishing `FormatBitsetDebugModel`
+at the inhabited formatter type `Unit` (with `core.fmt.Formatter` inhabitance
+separately assumed at Rust call sites because `Formatter` is opaque). -/
 theorem formatBitsetDebugModel_witness :
-    ∃ (Fmt : Type) (f : BitSet → Fmt → Result (core.result.Result Unit core.fmt.Error × Fmt))
-      (bs : BitSet) (_fmt : Fmt),
+    ∃ (f : BitSet → Unit → Result (core.result.Result Unit core.fmt.Error × Unit))
+      (bs : BitSet) (_fmt : Unit),
       bs = (0#u64, 0#u64, 0#u64, 0#u64) ∧
-      (∀ (b : BitSet) (fm : Fmt),
-        f b fm ⦃ ((res, _fm') : core.result.Result Unit core.fmt.Error × Fmt) =>
-          match res with | .Ok () => True | .Err _ => True ⦄) :=
-  ⟨Unit, fun _ fm => ok (.Ok (), fm), (0#u64, 0#u64, 0#u64, 0#u64), (), rfl,
+      FormatBitsetDebugModel f :=
+  ⟨fun _ fm => ok (.Ok (), fm), (0#u64, 0#u64, 0#u64, 0#u64), (), rfl,
     fun _ _ => by simp⟩
 
-/-- Joint returning witness covering:
-1. `FindAtModel`, `CapturesAtModel` (with a capture-buffer invariant `CapInv`),
-   `CallbackModel` (with a group-0-reading callback guarded by `ArgP`),
-   `haystack.length < Usize.max`, and `MatcherSoundnessModel`;
-2. A nontrivial `tryFindIterTrace` execution exercising a non-empty match,
-   a suppressed adjacent empty match, and early stop (`Ok false`); and
-3. A post-prefix `MissingGroup0` witness for `tryCapturesIterOutcome` (first
-   match succeeds and callback continues, second match reports `Ok true` with
-   `firstMatchFn = none`). -/
+/-- Joint returning witness covering ONE concrete non-empty `Matcher`
+(`singleByteMatcher` matching `'a' = 97#u8` with `Option Match` captures)
+together with ALL iteration, callback, capture, and soundness hypotheses:
+1. `FindAtModel`, `CapturesAtModel` (with a capture-buffer invariant `CapInv`
+   that holds on `Ok true` and is intentionally BROKEN on terminal `Ok false`!),
+2. A genuine previous-end slicing `CallbackModel` (`prevEnd ≤ cursor ≤ m.start`,
+   panicking on `m.start < prevEnd`) for BOTH matches and `Option Match` captures,
+3. Non-empty `MatcherSoundnessModel` for `MatchesByteA` (rejecting false-positive
+   `shortest_match_at` and unsafe `find_candidate_line`),
+4. Nontrivial `tryFindIterSpec` (non-empty match + suppressed adjacent empty
+   match + early stop) and post-prefix `MissingGroup0` witness for
+   `tryCapturesIterOutcome` using the same `Option Match` capture type! -/
 theorem matcherIterationModels_witness :
     ∃ (hay : Slice U8)
-      (cbFind : FnMut Unit Match (core.result.Result Bool Unit))
-      (cbCap : FnMut Unit (Option Match) (core.result.Result Bool Unit)),
+      (cbFind : FnMut Nat Match (core.result.Result Bool Unit))
+      (cbCap : FnMut Nat (Option Match) (core.result.Result Bool Unit)),
       hay.val.length < Usize.max ∧
-      FindAtModel emptyMatcher () hay (fun _ => .Ok none) ∧
-      CapturesAtModel emptyMatcher () hay (fun _ => True)
-        (fun _ c => (.Ok false, c)) (fun _ => none) ∧
-      CallbackModel cbFind (fun _ => True) (fun m => MatchInBounds m hay.val.length)
-        (fun _ _ => (.Ok true, ())) ∧
-      CallbackModel cbCap (fun _ => True)
-        (fun c => ∃ m, c = some m ∧ MatchInBounds m hay.val.length)
-        (fun _ _ => (.Ok true, ())) ∧
-      MatcherSoundnessModel emptyMatcher () (fun _ _ _ => False) ∧
+      FindAtModel singleByteMatcher () hay (fun pos => .Ok (findByteA hay.val pos)) ∧
+      (∃ (mInst : Matcher Unit (Option Match) NoError)
+         (capFn : Nat → Option Match → core.result.Result Bool NoError × Option Match),
+        CapturesAtModel mInst () hay (fun c => c.isSome = true) capFn id ∧
+        capFn 3 (some { start := 0#usize, «end» := 1#usize }) = (.Ok false, none)) ∧
+      CallbackModel cbFind (fun cursor prevEnd => prevEnd ≤ cursor)
+        (fun cursor m m' => m' = m ∧ cursor ≤ m.start.val ∧ MatchInBounds m hay.val.length)
+        resBoolContinue (fun _ m => (.Ok true, m.end.val)) ∧
+      CallbackModel cbCap (fun cursor prevEnd => prevEnd ≤ cursor)
+        (fun cursor c m =>
+          c = some m ∧ cursor ≤ m.start.val ∧ MatchInBounds m hay.val.length)
+        resBoolContinue
+        (fun _ c => (.Ok true, match c with | some m => m.end.val | none => 0)) ∧
+      MatcherSoundnessModel singleByteMatcher () MatchesByteA ∧
       (∃ (findNonTriv : Nat → core.result.Result (Option Match) Unit),
-        let m1 : Match := { start := 0#usize, «end» := 1#usize }
-        let m3 : Match := { start := 2#usize, «end» := 2#usize }
-        (tryFindIterTrace (E2 := Unit) 3 findNonTriv
-          (fun n _ => if n = 0 then (.Ok true, 1) else (.Ok false, 2)) 0 0 none) =
-          (.Ok (.Ok ()), [m1, m3], 2)) ∧
-      (∃ (capFail : Nat → Nat → core.result.Result Bool Unit × Nat)
-         (g0 : Nat → Option Match),
-        tryCapturesIterOutcome (E2 := Unit) 2 capFail g0
-          (fun _ _ => (.Ok true, ())) 0 () 0 none = .MissingGroup0) := by
-  let hay : Slice U8 := Slice.from [97#u8, 98#u8, 99#u8] (by scalar_tac)
-  let cbFind : FnMut Unit Match (core.result.Result Bool Unit) := {
-    FnOnceInst := { call_once := fun _ _ => ok (.Ok true) }
-    call_mut := fun _ _ => ok (.Ok true, ())
+        tryFindIterSpec (E2 := Unit) 3 findNonTriv
+          (fun n _ => if n = 0 then (.Ok true, 1) else (.Ok false, 2)) 0 0 none =
+          .Ok (.Ok ())) ∧
+      (∃ (capFail : Nat → Option Match → core.result.Result Bool Unit × Option Match),
+        tryCapturesIterOutcome (E2 := Unit) 2 capFail id
+          (fun _ _ => (.Ok true, ())) none () 0 none = .MissingGroup0) := by
+  let hay : Slice U8 := Slice.from [97#u8, 98#u8, 97#u8] (by scalar_tac)
+  let cbFind : FnMut Nat Match (core.result.Result Bool Unit) := {
+    FnOnceInst := { call_once := fun prevEnd m =>
+      if prevEnd ≤ m.start.val then ok (.Ok true) else fail .panic }
+    call_mut := fun prevEnd m =>
+      if prevEnd ≤ m.start.val then ok (.Ok true, m.end.val) else fail .panic
   }
-  let cbCap : FnMut Unit (Option Match) (core.result.Result Bool Unit) := {
-    FnOnceInst := { call_once := fun _ _ => ok (.Ok true) }
-    call_mut := fun _ c =>
+  let cbCap : FnMut Nat (Option Match) (core.result.Result Bool Unit) := {
+    FnOnceInst := { call_once := fun prevEnd c =>
       match c with
-      | some _ => ok (.Ok true, ())
+      | some m => if prevEnd ≤ m.start.val then ok (.Ok true) else fail .panic
+      | none => fail .panic }
+    call_mut := fun prevEnd c =>
+      match c with
+      | some m => if prevEnd ≤ m.start.val then ok (.Ok true, m.end.val) else fail .panic
       | none => fail .panic
   }
+  have hFindA : ∀ (h : Slice U8) (pos : Nat) (m : Match),
+      pos ≤ h.val.length → findByteA h.val pos = some m →
+      pos ≤ m.start.val ∧ MatchInBounds m h.val.length ∧
+      MatchesByteA h.val pos m ∧
+      (∀ m', MatchesByteA h.val pos m' → m.start.val ≤ m'.start.val) := by
+    intro h pos m hpos hf
+    unfold findByteA at hf
+    cases hidx : findByteIdx 97#u8 (h.val.drop pos) with
+    | none => simp [hidx] at hf
+    | some rel =>
+      simp only [hidx] at hf
+      have ⟨hrel_lt, hrel_eq, hrel_min⟩ := (findByteIdx_some_iff 97#u8 (h.val.drop pos) rel).mp hidx
+      simp only [List.length_drop] at hrel_lt
+      have hsum_le : pos + rel + 1 ≤ h.val.length := by scalar_tac
+      have hsum_max : pos + rel + 1 ≤ Usize.max := Nat.le_trans hsum_le h.property
+      simp only [hsum_max, ↓reduceDIte, Option.some.injEq] at hf
+      subst hf
+      refine ⟨by scalar_tac, ?_, ?_, ?_⟩
+      · simp only [MatchInBounds, MatchValid]; scalar_tac
+      · refine ⟨by scalar_tac, by scalar_tac, ⟨by scalar_tac, ?_⟩⟩
+        rw [List.getElem!_eq_getElem?_getD, List.getElem?_drop,
+          List.getElem?_eq_getElem (by scalar_tac)] at hrel_eq
+        simpa using hrel_eq
+      · intro m' ⟨h1, _, ⟨h3, h4⟩⟩
+        by_contra hlt
+        have hlt' : m'.start.val - pos < rel := by scalar_tac
+        have hne := hrel_min (m'.start.val - pos) hlt'
+        rw [List.getElem!_eq_getElem?_getD, List.getElem?_drop] at hne
+        have heqIdx : pos + (m'.start.val - pos) = m'.start.val := by scalar_tac
+        rw [heqIdx, List.getElem?_eq_getElem h3] at hne
+        exact hne (by simpa using h4)
+  have hFindANone : ∀ (h : Slice U8) (pos : Nat),
+      findByteA h.val pos = none → ∀ m, ¬ MatchesByteA h.val pos m := by
+    intro h pos hnone m ⟨h1, _, ⟨h3, h4⟩⟩
+    unfold findByteA at hnone
+    cases hidx : findByteIdx 97#u8 (h.val.drop pos) with
+    | none =>
+      have hall := (findByteIdx_none_iff 97#u8 (h.val.drop pos)).mp hidx
+      have hne := hall (m.start.val - pos) (by simp; scalar_tac)
+      rw [List.getElem!_eq_getElem?_getD, List.getElem?_drop] at hne
+      have heqIdx' : pos + (m.start.val - pos) = m.start.val := by scalar_tac
+      rw [heqIdx', List.getElem?_eq_getElem h3] at hne
+      exact hne (by simpa using h4)
+    | some rel =>
+      have ⟨hrel_lt, _, _⟩ := (findByteIdx_some_iff 97#u8 (h.val.drop pos) rel).mp hidx
+      simp only [List.length_drop] at hrel_lt
+      have hsum_max : pos + rel + 1 ≤ Usize.max := Nat.le_trans (by scalar_tac) h.property
+      simp [hidx, hsum_max] at hnone
   refine ⟨hay, cbFind, cbCap, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · simp only [hay, Slice.from_val, List.length_cons, List.length_nil]
     scalar_tac
-  · refine ⟨fun _ _ => by simp [emptyMatcher], fun _ _ _ h => by cases h⟩
-  · refine ⟨fun _ _ _ _ => by simp [emptyMatcher], fun _ _ _ _ _ h => by cases h⟩
-  · intro _ _ _ _
-    simp [cbFind]
-  · intro _ c _ ⟨m, hm, _⟩
-    subst hm
-    simp [cbCap]
-  · refine ⟨fun _ _ _ => by simp [emptyMatcher], fun _ _ _ => by simp [emptyMatcher],
-      fun _ => by simp [emptyMatcher], by simp [emptyMatcher]⟩
+  · refine ⟨fun _ _ => by simp [singleByteMatcher], fun pos m hpos hf => ?_⟩
+    injection hf with hf
+    have ⟨hge, hin, _, _⟩ := hFindA hay pos m hpos hf
+    exact ⟨hge, hin⟩
+  · refine ⟨singleByteMatcher, fun pos _ =>
+      match findByteA hay.val pos with
+      | some m => (.Ok true, some m)
+      | none => (.Ok false, none), ?_, ?_⟩
+    · refine ⟨?_, ?_⟩
+      · intro pos caps hpos _
+        simp only [singleByteMatcher]
+        cases hfa : findByteA hay.val pos.val <;> simp
+      · intro pos caps caps' hpos _ hcf
+        cases hfa : findByteA hay.val pos with
+        | none => simp [hfa] at hcf
+        | some m =>
+          simp only [hfa, Prod.mk.injEq] at hcf
+          rcases hcf with ⟨_, rfl⟩
+          have h0 : (0#usize).val = 0 := rfl
+          simp only [singleByteMatcher, optMatchCaptures, h0, ↓reduceIte, WP.spec_ok, id_eq]
+          have ⟨hge, hin, _, _⟩ := hFindA hay pos m hpos hfa
+          exact ⟨trivial, hge, hin⟩
+    · simp [findByteA, hay, findByteIdx]
+  · intro cursor prevEnd m m' hInv ⟨hm, hle1, _⟩
+    rw [hm]
+    have hle : prevEnd ≤ m.start.val := Nat.le_trans hInv hle1
+    simp only [cbFind, hle, ↓reduceIte, WP.spec_ok, true_and]
+    intro _
+    unfold iterNextEnd
+    split
+    · scalar_tac
+    · exact Nat.le_refl _
+  · intro cursor prevEnd c m hInv ⟨hc, hle1, _⟩
+    subst hc
+    have hle : prevEnd ≤ m.start.val := Nat.le_trans hInv hle1
+    simp only [cbCap, hle, ↓reduceIte, WP.spec_ok, true_and]
+    intro _
+    unfold iterNextEnd
+    split
+    · scalar_tac
+    · exact Nat.le_refl _
+  · refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+    · intro h pos hpos
+      simp only [singleByteMatcher, WP.spec_ok]
+      cases hfa : findByteA h.val pos.val with
+      | none => exact hFindANone h pos.val hfa
+      | some m => exact hFindA h pos.val m hpos hfa
+    · intro h pos hpos
+      simp only [singleByteMatcher, WP.spec_ok]
+      cases hfa : findByteA h.val pos.val with
+      | none => exact hFindANone h pos.val hfa
+      | some m =>
+        have ⟨hge, hin, hma, _⟩ := hFindA h pos.val m hpos hfa
+        exact ⟨by simp [MatchInBounds, MatchValid] at hin; scalar_tac, hin.2, ⟨m, hma⟩⟩
+    · intro h
+      simp only [singleByteMatcher, WP.spec_ok]
+      cases hfa : findByteA h.val 0 with
+      | none => exact hFindANone h 0 hfa
+      | some m =>
+        have ⟨_, hin, hma, _⟩ := hFindA h 0 m (Nat.zero_le _) hfa
+        exact ⟨hin.2, ⟨m, hma⟩⟩
+    · simp only [singleByteMatcher, WP.spec_ok]
+      intro _ h pos hpos
+      cases hfa : findByteA h.val pos.val with
+      | none =>
+        simp only [WP.spec_ok]
+        exact hFindANone h pos.val hfa
+      | some m =>
+        have h0 : (0#usize).val = 0 := rfl
+        simp only [optMatchCaptures, h0, ↓reduceIte, WP.spec_ok]
+        have ⟨hge, hin, hma, _⟩ := hFindA h pos.val m hpos hfa
+        exact ⟨m, rfl, hge, hin, hma⟩
+    · simp [singleByteMatcher]
+    · simp only [singleByteMatcher, WP.spec_ok]
+      intro h pos m hma b hb
+      rcases hma with ⟨_, hend, ⟨hlt, heq⟩⟩
+      have hslice : sliceRange h m.start.val m.end.val = [97#u8] := by
+        simp only [sliceRange, List.slice, hend, Nat.add_sub_cancel_left]
+        have hdrop : (h.drop m.start.val).take 1 = [h[m.start.val]] := by
+          cases hd : h.drop m.start.val with
+          | nil =>
+            have hlen := congrArg List.length hd
+            simp at hlen
+            scalar_tac
+          | cons x xs =>
+            have hget : h[m.start.val] = x := by
+              have h0 : (h.drop m.start.val)[0]? = some x := by simp [hd]
+              rw [List.getElem?_drop, Nat.add_zero, List.getElem?_eq_getElem hlt] at h0
+              injection h0
+            simp [hget]
+        rw [hdrop, heq]
+      rw [hslice] at hb
+      simp at hb
+      subst hb
+      decide
   · let m1 : Match := { start := 0#usize, «end» := 1#usize }
     let m2 : Match := { start := 1#usize, «end» := 1#usize }
     let m3 : Match := { start := 2#usize, «end» := 2#usize }
@@ -924,14 +1402,11 @@ theorem matcherIterationModels_witness :
       | 2 => .Ok (some m3)
       | _ => .Ok none
     refine ⟨findNonTriv, ?_⟩
-    simp [tryFindIterTrace, findNonTriv, m1, m2, m3]
-  · let capFail : Nat → Nat → core.result.Result Bool Unit × Nat := fun
-      | 0, _ => (.Ok true, 1)
-      | _, _ => (.Ok true, 2)
-    let g0 : Nat → Option Match := fun
-      | 1 => some { start := 0#usize, «end» := 1#usize }
-      | _ => none
-    refine ⟨capFail, g0, ?_⟩
-    simp [tryCapturesIterOutcome, capFail, g0]
+    simp [tryFindIterSpec, findNonTriv, m1, m2, m3]
+  · let capFail : Nat → Option Match → core.result.Result Bool Unit × Option Match := fun
+      | 0, _ => (.Ok true, some { start := 0#usize, «end» := 1#usize })
+      | _, _ => (.Ok true, none)
+    refine ⟨capFail, ?_⟩
+    simp [tryCapturesIterOutcome, capFail]
 
 end Specs.GrepMatcher

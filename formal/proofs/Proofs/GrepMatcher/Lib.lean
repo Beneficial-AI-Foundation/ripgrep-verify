@@ -523,8 +523,10 @@ theorem Captures.interpolate_default_spec {C F : Type} (inst : Captures C)
 
 /-- `Captures::interpolate` panics (`fail .panic`) when an actually-accessed
 capture group is out of bounds for `haystack` (signaled by
-`interpolateBytes = none`), assuming earlier prefix extensions fit in
-`Isize.max`. Joint returning witness: `capturesInterpolateModels_witness`.
+`interpolateBytes = none`), assuming the exact written output prefix up to
+that failing capture (`interpolatePrefixLen`, including all repeated prior
+capture expansions and literals) fits within `Isize.max`. Joint returning
+witness: `capturesInterpolateModels_witness`.
 Claim: `conditional` on `GrepMatcherMemchrContract`,
 `GrepMatcherVecExtendU8Contract`, `GrepMatcherCoreContract`,
 `CapturesGetModel`, `NameResolverModel`, `h_inv`, `h_oob`, and `h_cap`. -/
@@ -539,7 +541,9 @@ theorem Captures.interpolate_default_oob_panic {C F : Type} (inst : Captures C)
     (h_inv : InvF name_to_index)
     (h_res : NameResolverModel fnInst InvF resolveFn)
     (h_oob : interpolateBytes resolveFn getFn haystack.val name_to_index replacement.val = none)
-    (h_cap : dst.val.length + replacement.val.length + haystack.val.length ≤ Isize.max.toNat) :
+    (h_cap : dst.val.length +
+      interpolatePrefixLen resolveFn getFn haystack.val name_to_index replacement.val ≤
+      Isize.max.toNat) :
     Captures.interpolate.default inst fnInst self name_to_index haystack replacement dst =
       fail .panic := by
   sorry
@@ -746,28 +750,31 @@ theorem Matcher.find_candidate_line_default_spec {M C E : Type} (inst : Matcher 
 
 /-- **Spec theorem for `grep_matcher::Matcher::try_find_iter_at` (default)**
 
-Iterates successive matches starting at `pos` under state invariant `InvF`,
-advancing past empty matches by `m.end + 1` (skipping abutting empty matches),
-stopping early on `Ok false`, and propagating callback or matcher errors per
-`tryFindIterSpec`. (Extraction signature note: Aeneas erases the final callback
-state `matched : F` from the return type, so the postcondition constrains the
-returned status.) Joint returning witness: `matcherIterationModels_witness` and
-`grepMatcherCoreContract_witness`.
+Iterates successive matches starting at `pos` under cursor-indexed joint
+callback reachability invariant `Inv`, advancing past empty matches by
+`m.end + 1` (skipping abutting empty matches), stopping early on `Ok false`,
+and propagating callback or matcher errors per `tryFindIterSpec`.
+(Extraction signature note: Aeneas erases the final callback state `matched : F`
+from the return type of `try_find_iter_at.default`, so this theorem specifies
+the exact returned status.) Joint returning witness:
+`matcherIterationModels_witness` and `grepMatcherCoreContract_witness`.
 Claim: `conditional` on `GrepMatcherCoreContract`, `h_len`, `h_inv`,
 `FindAtModel`, and `CallbackModel`. -/
 @[step]
 theorem Matcher.try_find_iter_at_default_spec {M F C E E2 : Type}
     (inst : Matcher M C E)
     (fnInst : FnMut F Match (core.result.Result Bool E2))
-    (InvF : F → Prop)
+    (Inv : Nat → F → Prop)
     (self : M) (haystack : Slice U8) (pos : Usize) (matched : F)
     (findFn : Nat → core.result.Result (Option Match) E)
     (cbFn : F → Match → core.result.Result Bool E2 × F)
     (h_core : GrepMatcherCoreContract)
     (h_len : haystack.val.length < Usize.max)
-    (h_inv : InvF matched)
+    (h_inv : Inv pos.val matched)
     (h_find : FindAtModel inst self haystack findFn)
-    (h_cb : CallbackModel fnInst InvF (fun m => MatchInBounds m haystack.val.length) cbFn) :
+    (h_cb : CallbackModel fnInst Inv
+      (fun cursor m m' => m' = m ∧ cursor ≤ m.start.val ∧ MatchInBounds m haystack.val.length)
+      resBoolContinue cbFn) :
     Matcher.try_find_iter_at.default inst fnInst self haystack pos matched ⦃
       (res : core.result.Result (core.result.Result Unit E2) E) =>
       match res with
@@ -798,8 +805,9 @@ theorem Matcher.try_find_iter_default_spec {M F C E E2 : Type}
 /-- **Spec theorem for `grep_matcher::Matcher::try_captures_iter_at` (default)**
 
 Iterates successive captures starting at `pos` under capture invariant `CapInv`
-and callback invariant `InvF`, returning `(st, caps')` whenever
-`tryCapturesIterOutcome` terminates with `.Done st caps' _ _`. (Extraction
+(required to be preserved only on continuing `Ok true` results) and
+cursor-indexed callback invariant `Inv`, returning `(st, caps')` whenever
+`tryCapturesIterOutcome` terminates with `.Done st caps'`. (Extraction
 signature note: Aeneas returns `(status, caps')` and erases the final callback
 state `matched : F`.) Joint returning witness: `matcherIterationModels_witness`
 and `grepMatcherCoreContract_witness`.
@@ -809,23 +817,25 @@ Claim: `conditional` on `GrepMatcherCoreContract`, `h_len`, `h_cap_inv`,
 theorem Matcher.try_captures_iter_at_default_spec {M F C E E2 : Type}
     (inst : Matcher M C E)
     (fnInst : FnMut F C (core.result.Result Bool E2))
-    (CapInv : C → Prop) (InvF : F → Prop)
+    (CapInv : C → Prop) (Inv : Nat → F → Prop)
     (self : M) (haystack : Slice U8) (pos : Usize) (caps : C) (matched : F)
     (capFn : Nat → C → core.result.Result Bool E × C)
     (firstMatchFn : C → Option Match)
     (cbFn : F → C → core.result.Result Bool E2 × F)
     (st : core.result.Result (core.result.Result Unit E2) E)
-    (caps' : C) (deliv : List C) (f' : F)
+    (caps' : C)
     (h_core : GrepMatcherCoreContract)
     (h_len : haystack.val.length < Usize.max)
     (h_cap_inv : CapInv caps)
-    (h_inv : InvF matched)
+    (h_inv : Inv pos.val matched)
     (h_cap : CapturesAtModel inst self haystack CapInv capFn firstMatchFn)
-    (h_cb : CallbackModel fnInst InvF
-      (fun c => CapInv c ∧ ∃ m, firstMatchFn c = some m ∧ MatchInBounds m haystack.val.length)
-      cbFn)
+    (h_cb : CallbackModel fnInst Inv
+      (fun cursor c m =>
+        CapInv c ∧ firstMatchFn c = some m ∧ cursor ≤ m.start.val ∧
+        MatchInBounds m haystack.val.length)
+      resBoolContinue cbFn)
     (h_done : tryCapturesIterOutcome haystack.val.length capFn firstMatchFn cbFn
-      caps matched pos.val none = .Done st caps' deliv f') :
+      caps matched pos.val none = .Done st caps') :
     Matcher.try_captures_iter_at.default inst fnInst self haystack pos caps matched ⦃
       ((res, outCaps) : core.result.Result (core.result.Result Unit E2) E × C) =>
       res = st ∧ outCaps = caps' ⦄ := by
@@ -841,7 +851,7 @@ Claim: `conditional` on `GrepMatcherCoreContract`, `h_len`, `h_cap_inv`,
 theorem Matcher.try_captures_iter_at_default_missing_group0_panic {M F C E E2 : Type}
     (inst : Matcher M C E)
     (fnInst : FnMut F C (core.result.Result Bool E2))
-    (CapInv : C → Prop) (InvF : F → Prop)
+    (CapInv : C → Prop) (Inv : Nat → F → Prop)
     (self : M) (haystack : Slice U8) (pos : Usize) (caps : C) (matched : F)
     (capFn : Nat → C → core.result.Result Bool E × C)
     (firstMatchFn : C → Option Match)
@@ -849,11 +859,13 @@ theorem Matcher.try_captures_iter_at_default_missing_group0_panic {M F C E E2 : 
     (h_core : GrepMatcherCoreContract)
     (h_len : haystack.val.length < Usize.max)
     (h_cap_inv : CapInv caps)
-    (h_inv : InvF matched)
+    (h_inv : Inv pos.val matched)
     (h_cap : CapturesAtModel inst self haystack CapInv capFn firstMatchFn)
-    (h_cb : CallbackModel fnInst InvF
-      (fun c => CapInv c ∧ ∃ m, firstMatchFn c = some m ∧ MatchInBounds m haystack.val.length)
-      cbFn)
+    (h_cb : CallbackModel fnInst Inv
+      (fun cursor c m =>
+        CapInv c ∧ firstMatchFn c = some m ∧ cursor ≤ m.start.val ∧
+        MatchInBounds m haystack.val.length)
+      resBoolContinue cbFn)
     (h_miss : tryCapturesIterOutcome haystack.val.length capFn firstMatchFn cbFn
       caps matched pos.val none = .MissingGroup0) :
     Matcher.try_captures_iter_at.default inst fnInst self haystack pos caps matched =
@@ -882,23 +894,25 @@ theorem Matcher.try_captures_iter_default_spec {M F C E E2 : Type}
 `opaque-passthrough`: forwards directly to the opaque extraction declaration
 `Matcher.find_iter_at.default` (`opaque-014-grep_matcher-matcher-find_iter_at`),
 assuming `MatcherFindIterAtContract` (conditioned on `TryFindIterAtDispatchModel`
-so overriding `try_find_iter_at` implementations are respected); no additional
-translated glue exists. Returning implementation witness:
-`matcherFindIterAtModel_witness`.
+at Rust's `E2 := Unit` specialization so overriding `try_find_iter_at`
+implementations are respected); no additional translated glue exists.
+Returning implementation witness: `matcherFindIterAtModel_witness`.
 Claim: `conditional` on `MatcherFindIterAtContract`, `h_len`, `h_inv`,
 `TryFindIterAtDispatchModel`, and `CallbackModel`. -/
 @[step]
 theorem Matcher.find_iter_at_default_spec {M F C E : Type}
     (inst : Matcher M C E) (fnInst : FnMut F Match Bool)
-    (InvF : F → Prop)
+    (Inv : Nat → F → Prop)
     (self : M) (haystack : Slice U8) (pos : Usize) (matched : F)
     (findFn : Nat → core.result.Result (Option Match) E)
     (cbFn : F → Match → Bool × F)
     (h_opaque : MatcherFindIterAtContract)
     (h_len : haystack.val.length < Usize.max)
-    (h_inv : InvF matched)
+    (h_inv : Inv pos.val matched)
     (h_disp : TryFindIterAtDispatchModel inst self haystack pos findFn)
-    (h_cb : CallbackModel fnInst InvF (fun m => MatchInBounds m haystack.val.length) cbFn) :
+    (h_cb : CallbackModel fnInst Inv
+      (fun cursor m m' => m' = m ∧ cursor ≤ m.start.val ∧ MatchInBounds m haystack.val.length)
+      id cbFn) :
     Matcher.find_iter_at.default inst fnInst self haystack pos matched ⦃
       (res : core.result.Result Unit E) =>
       match res with
@@ -929,15 +943,15 @@ theorem Matcher.find_iter_default_spec {M F C E : Type}
 `Matcher.captures_iter_at.default`
 (`opaque-015-grep_matcher-matcher-captures_iter_at`), assuming
 `MatcherCapturesIterAtContract` (conditioned on `TryCapturesIterAtDispatchModel`
-so overriding `try_captures_iter_at` implementations are respected); no
-additional translated glue exists. Returning implementation witness:
-`matcherCapturesIterAtModel_witness`.
+at Rust's `E2 := Unit` specialization so overriding `try_captures_iter_at`
+implementations are respected); no additional translated glue exists.
+Returning implementation witness: `matcherCapturesIterAtModel_witness`.
 Claim: `conditional` on `MatcherCapturesIterAtContract`, `h_len`, `h_cap_inv`,
 `h_inv`, `TryCapturesIterAtDispatchModel`, `CallbackModel`, and `h_exp`. -/
 @[step]
 theorem Matcher.captures_iter_at_default_spec {M F C E : Type}
     (inst : Matcher M C E) (fnInst : FnMut F C Bool)
-    (CapInv : C → Prop) (InvF : F → Prop)
+    (CapInv : C → Prop) (Inv : Nat → F → Prop)
     (self : M) (haystack : Slice U8) (pos : Usize) (caps : C) (matched : F)
     (capFn : Nat → C → core.result.Result Bool E × C)
     (firstMatchFn : C → Option Match)
@@ -946,11 +960,13 @@ theorem Matcher.captures_iter_at_default_spec {M F C E : Type}
     (h_opaque : MatcherCapturesIterAtContract)
     (h_len : haystack.val.length < Usize.max)
     (h_cap_inv : CapInv caps)
-    (h_inv : InvF matched)
+    (h_inv : Inv pos.val matched)
     (h_disp : TryCapturesIterAtDispatchModel inst self haystack pos CapInv capFn firstMatchFn)
-    (h_cb : CallbackModel fnInst InvF
-      (fun c => CapInv c ∧ ∃ m, firstMatchFn c = some m ∧ MatchInBounds m haystack.val.length)
-      cbFn)
+    (h_cb : CallbackModel fnInst Inv
+      (fun cursor c m =>
+        CapInv c ∧ firstMatchFn c = some m ∧ cursor ≤ m.start.val ∧
+        MatchInBounds m haystack.val.length)
+      id cbFn)
     (h_exp : capturesIterSpec haystack.val.length capFn firstMatchFn cbFn
       caps matched pos.val none = some expected) :
     Matcher.captures_iter_at.default inst fnInst self haystack pos caps matched ⦃
