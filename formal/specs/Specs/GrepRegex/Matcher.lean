@@ -426,4 +426,651 @@ recall RegexMatcher.find_candidate_line_spec (env : GrEnv)
             o = (regexHalfMatchOffset self.regex haystack 0#usize).map .Confirmed ∧
             (∀ off, o = some (.Confirmed off) → off.val ≤ haystack.length) ⦄
 
+-- === Axiom guards (verified by Lean kernel via #guard_msgs) ===
+
+/--
+info: 'grep_regex.matcher.RegexMatcherBuilder.new_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator]
+-/
+#guard_msgs in
+#print axioms RegexMatcherBuilder.new_spec
+
+/--
+info: 'grep_regex.matcher.RegexMatcherBuilder.default_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator]
+-/
+#guard_msgs in
+#print axioms RegexMatcherBuilder.default_spec
+
+/--
+info: 'grep_regex.matcher.RegexMatcherBuilder.case_insensitive_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator]
+-/
+#guard_msgs in
+#print axioms RegexMatcherBuilder.case_insensitive_spec
+
+/--
+info: 'grep_regex.matcher.RegexMatcherBuilder.case_smart_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator]
+-/
+#guard_msgs in
+#print axioms RegexMatcherBuilder.case_smart_spec
+
+/--
+info: 'grep_regex.matcher.RegexMatcherBuilder.multi_line_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator]
+-/
+#guard_msgs in
+#print axioms RegexMatcherBuilder.multi_line_spec
+
+/--
+info: 'grep_regex.matcher.RegexMatcherBuilder.dot_matches_new_line_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator]
+-/
+#guard_msgs in
+#print axioms RegexMatcherBuilder.dot_matches_new_line_spec
+
+/--
+info: 'grep_regex.matcher.RegexMatcherBuilder.swap_greed_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator]
+-/
+#guard_msgs in
+#print axioms RegexMatcherBuilder.swap_greed_spec
+
+/--
+info: 'grep_regex.matcher.RegexMatcherBuilder.ignore_whitespace_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator]
+-/
+#guard_msgs in
+#print axioms RegexMatcherBuilder.ignore_whitespace_spec
+
+/--
+info: 'grep_regex.matcher.RegexMatcherBuilder.unicode_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator]
+-/
+#guard_msgs in
+#print axioms RegexMatcherBuilder.unicode_spec
+
+/--
+info: 'grep_regex.matcher.RegexMatcherBuilder.octal_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator]
+-/
+#guard_msgs in
+#print axioms RegexMatcherBuilder.octal_spec
+
+/--
+info: 'grep_regex.matcher.RegexMatcherBuilder.size_limit_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator]
+-/
+#guard_msgs in
+#print axioms RegexMatcherBuilder.size_limit_spec
+
+/--
+info: 'grep_regex.matcher.RegexMatcherBuilder.dfa_size_limit_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator]
+-/
+#guard_msgs in
+#print axioms RegexMatcherBuilder.dfa_size_limit_spec
+
+/--
+info: 'grep_regex.matcher.RegexMatcherBuilder.nest_limit_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator]
+-/
+#guard_msgs in
+#print axioms RegexMatcherBuilder.nest_limit_spec
+
+/--
+info: 'grep_regex.matcher.RegexMatcherBuilder.line_terminator_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator,
+ LineTerminator.as_byte,
+ LineTerminator.byte,
+ LineTerminator.is_crlf]
+-/
+#guard_msgs in
+#print axioms RegexMatcherBuilder.line_terminator_spec
+
+/--
+info: 'grep_regex.matcher.RegexMatcherBuilder.ban_byte_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator]
+-/
+#guard_msgs in
+#print axioms RegexMatcherBuilder.ban_byte_spec
+
+/--
+info: 'grep_regex.matcher.RegexMatcherBuilder.crlf_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator,
+ LineTerminator.as_byte,
+ LineTerminator.crlf,
+ LineTerminator.is_crlf]
+-/
+#guard_msgs in
+#print axioms RegexMatcherBuilder.crlf_spec
+
+/--
+info: 'grep_regex.matcher.RegexMatcherBuilder.word_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator]
+-/
+#guard_msgs in
+#print axioms RegexMatcherBuilder.word_spec
+
+/--
+info: 'grep_regex.matcher.RegexMatcherBuilder.fixed_strings_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator]
+-/
+#guard_msgs in
+#print axioms RegexMatcherBuilder.fixed_strings_spec
+
+/--
+info: 'grep_regex.matcher.RegexMatcherBuilder.whole_line_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator]
+-/
+#guard_msgs in
+#print axioms RegexMatcherBuilder.whole_line_spec
+
+/--
+info: 'grep_regex.matcher.RegexMatcherBuilder.build_many_non_ascii_ban_panic' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ debug_fixed_strings,
+ ByteSet,
+ LineTerminator,
+ Match,
+ literal.debug_fast_line,
+ literal.trace_msg,
+ literal.trace_seq,
+ trace_final_regex,
+ regex_syntax.escape,
+ regex_syntax.is_meta_character,
+ alloc.fmt.format,
+ core.hint.must_use,
+ core.option.IntoIter,
+ ByteSet.full,
+ ByteSet.remove,
+ ByteSet.remove_all,
+ LineTerminator.as_byte,
+ LineTerminator.is_crlf,
+ regex_syntax.ast.Error,
+ regex_syntax.hir.ClassBytes,
+ regex_syntax.hir.ClassBytesIter,
+ regex_syntax.hir.ClassBytesRange,
+ regex_syntax.hir.ClassUnicode,
+ regex_syntax.hir.ClassUnicodeIter,
+ regex_syntax.hir.ClassUnicodeRange,
+ regex_syntax.hir.Error,
+ regex_syntax.hir.Hir,
+ regex_syntax.hir.Properties,
+ regex_syntax.utf8.Utf8Sequences,
+ BoxSlice.Insts.CoreConvertFromShared0Slice.from,
+ Char.Insts.CoreCloneClone.clone,
+ Char.Insts.CoreCmpPartialEqChar.eq,
+ Char.Insts.CoreCmpPartialEqChar.ne,
+ Char.Insts.CoreCmpPartialOrdChar.partial_cmp,
+ Char.Insts.CoreConvertFromU8.from,
+ Char.Insts.CoreFmtDisplay.fmt,
+ Char.Insts.CoreIterRangeStep.backward_checked,
+ Char.Insts.CoreIterRangeStep.backward_overflowing,
+ Char.Insts.CoreIterRangeStep.forward_checked,
+ Char.Insts.CoreIterRangeStep.forward_overflowing,
+ Char.Insts.CoreIterRangeStep.steps_between,
+ Shared0T.Insts.CoreConvertAsRef.as_ref,
+ Shared0T.Insts.CoreFmtDisplay.fmt,
+ Slice.Insts.AllocSliceJoinShared0StrString.join,
+ Slice.Insts.CoreConvertAsRefSlice.as_ref,
+ Str.Insts.CoreConvertAsRefStr.as_ref,
+ Str.Insts.CoreFmtDisplay.fmt,
+ U32.Insts.CoreConvertFromChar.from,
+ Usize.Insts.CoreConvertTryFromU32TryFromIntError.try_from,
+ Usize.Insts.CoreIterTraitsAccumSumUsize.sum,
+ alloc.boxed.Box.new_uninit,
+ alloc.boxed.BoxMaybeUninit.write,
+ alloc.slice.Slice.join,
+ alloc.vec.Vec.pop,
+ core.mem.maybe_uninit.MaybeUninit,
+ core.num.U8.is_ascii,
+ core.option.Option.map_or,
+ core.result.Result.is_err,
+ core.str.Str.as_bytes,
+ regex_automata.meta.error.BuildError,
+ regex_automata.meta.regex.Builder,
+ regex_automata.meta.regex.Config,
+ regex_automata.meta.regex.Regex,
+ regex_automata.util.captures.Captures,
+ regex_syntax.ast.parse.Parser,
+ regex_syntax.ast.parse.ParserBuilder,
+ regex_syntax.hir.ClassBytes.difference,
+ regex_syntax.hir.ClassBytes.iter,
+ regex_syntax.hir.ClassBytes.new,
+ regex_syntax.hir.ClassBytes.ranges,
+ regex_syntax.hir.ClassBytesRange.end,
+ regex_syntax.hir.ClassBytesRange.len,
+ regex_syntax.hir.ClassBytesRange.new,
+ regex_syntax.hir.ClassBytesRange.start,
+ regex_syntax.hir.ClassUnicode.difference,
+ regex_syntax.hir.ClassUnicode.iter,
+ regex_syntax.hir.ClassUnicode.new,
+ regex_syntax.hir.ClassUnicode.ranges,
+ regex_syntax.hir.ClassUnicodeRange.end,
+ regex_syntax.hir.ClassUnicodeRange.len,
+ regex_syntax.hir.ClassUnicodeRange.new,
+ regex_syntax.hir.ClassUnicodeRange.start,
+ regex_syntax.hir.Hir.alternation,
+ regex_syntax.hir.Hir.capture,
+ regex_syntax.hir.Hir.class,
+ regex_syntax.hir.Hir.concat,
+ regex_syntax.hir.Hir.empty,
+ regex_syntax.hir.Hir.into_kind,
+ regex_syntax.hir.Hir.kind,
+ regex_syntax.hir.Hir.literal,
+ regex_syntax.hir.Hir.look,
+ regex_syntax.hir.Hir.properties,
+ regex_syntax.hir.Hir.repetition,
+ regex_syntax.hir.LookSet.contains_anchor_haystack,
+ regex_syntax.hir.LookSet.contains_word_unicode,
+ regex_syntax.hir.Properties.is_alternation_literal,
+ regex_syntax.hir.Properties.look_set,
+ regex_syntax.hir.literal.Literal,
+ regex_syntax.hir.literal.Seq,
+ regex_syntax.hir.literal.rank,
+ regex_syntax.hir.translate.Translator,
+ regex_syntax.hir.translate.TranslatorBuilder,
+ regex_syntax.utf8.Utf8Sequence.as_slice,
+ regex_syntax.utf8.Utf8Sequences.new,
+ alloc.string.ToString.Blanket.to_string,
+ core.char.methods.Char.is_uppercase,
+ LineTerminator.Insts.CoreCloneClone.clone,
+ regex_automata.meta.error.BuildError.size_limit,
+ regex_automata.meta.error.BuildError.syntax_error,
+ regex_automata.meta.regex.Builder.build_from_hir,
+ regex_automata.meta.regex.Builder.configure,
+ regex_automata.meta.regex.Config.dfa_size_limit,
+ regex_automata.meta.regex.Config.dfa_state_limit,
+ regex_automata.meta.regex.Config.hybrid_cache_capacity,
+ regex_automata.meta.regex.Config.line_terminator,
+ regex_automata.meta.regex.Config.nfa_size_limit,
+ regex_automata.meta.regex.Config.onepass_size_limit,
+ regex_automata.meta.regex.Config.utf8_empty,
+ regex_automata.meta.regex.Regex.builder,
+ regex_automata.meta.regex.Regex.config,
+ regex_automata.meta.regex.Regex.is_accelerated,
+ regex_syntax.ast.parse.Parser.parse,
+ regex_syntax.ast.parse.ParserBuilder.build,
+ regex_syntax.ast.parse.ParserBuilder.ignore_whitespace,
+ regex_syntax.ast.parse.ParserBuilder.nest_limit,
+ regex_syntax.ast.parse.ParserBuilder.new,
+ regex_syntax.ast.parse.ParserBuilder.octal,
+ regex_syntax.hir.literal.Literal.as_bytes,
+ regex_syntax.hir.literal.Literal.exact,
+ regex_syntax.hir.literal.Literal.is_empty,
+ regex_syntax.hir.literal.Literal.len,
+ regex_syntax.hir.literal.Seq.cross_forward,
+ regex_syntax.hir.literal.Seq.dedup,
+ regex_syntax.hir.literal.Seq.empty,
+ regex_syntax.hir.literal.Seq.infinite,
+ regex_syntax.hir.literal.Seq.is_empty,
+ regex_syntax.hir.literal.Seq.is_finite,
+ regex_syntax.hir.literal.Seq.is_inexact,
+ regex_syntax.hir.literal.Seq.keep_first_bytes,
+ regex_syntax.hir.literal.Seq.len,
+ regex_syntax.hir.literal.Seq.literals,
+ regex_syntax.hir.literal.Seq.make_inexact,
+ regex_syntax.hir.literal.Seq.make_infinite,
+ regex_syntax.hir.literal.Seq.max_cross_len,
+ regex_syntax.hir.literal.Seq.max_union_len,
+ regex_syntax.hir.literal.Seq.min_literal_len,
+ regex_syntax.hir.literal.Seq.optimize_for_prefix_by_preference,
+ regex_syntax.hir.literal.Seq.push,
+ regex_syntax.hir.literal.Seq.singleton,
+ regex_syntax.hir.literal.Seq.union,
+ regex_syntax.hir.translate.Translator.translate,
+ regex_syntax.hir.translate.TranslatorBuilder.build,
+ regex_syntax.hir.translate.TranslatorBuilder.case_insensitive,
+ regex_syntax.hir.translate.TranslatorBuilder.crlf,
+ regex_syntax.hir.translate.TranslatorBuilder.dot_matches_new_line,
+ regex_syntax.hir.translate.TranslatorBuilder.multi_line,
+ regex_syntax.hir.translate.TranslatorBuilder.new,
+ regex_syntax.hir.translate.TranslatorBuilder.swap_greed,
+ regex_syntax.hir.translate.TranslatorBuilder.unicode,
+ regex_syntax.hir.translate.TranslatorBuilder.utf8,
+ alloc.string.String.Insts.CoreBorrowBorrowStr.borrow,
+ alloc.string.String.Insts.CoreCloneClone.clone,
+ alloc.string.String.Insts.CoreFmtDisplay.fmt,
+ alloc.string.String.Insts.CoreOpsDerefDerefStr.deref,
+ core.option.IntoIter.Insts.CoreIterTraitsIteratorIterator.next,
+ core.option.Option.Insts.CoreCloneClone.clone,
+ core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+ core.option.Option.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter,
+ regex_syntax.ast.Error.Insts.CoreFmtDebug.fmt,
+ regex_syntax.ast.Error.Insts.CoreFmtDisplay.fmt,
+ regex_syntax.error.Error.Insts.CoreFmtDebug.fmt,
+ regex_syntax.error.Error.Insts.CoreFmtDisplay.fmt,
+ regex_syntax.hir.ClassBytesIter.Insts.CoreIterTraitsIteratorIteratorSharedAClassBytesRange.next,
+ regex_syntax.hir.ClassUnicodeIter.Insts.CoreIterTraitsIteratorIteratorSharedAClassUnicodeRange.next,
+ regex_syntax.hir.Error.Insts.CoreFmtDebug.fmt,
+ regex_syntax.hir.Error.Insts.CoreFmtDisplay.fmt,
+ regex_syntax.utf8.Utf8Sequences.Insts.CoreIterTraitsIteratorIteratorUtf8Sequence.next,
+ core.iter.traits.iterator.Iterator.any.default,
+ core.iter.traits.iterator.Iterator.map.default,
+ core.iter.traits.iterator.Iterator.sum.default,
+ core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any,
+ regex_automata.meta.error.BuildError.Insts.CoreFmtDebug.fmt,
+ regex_automata.meta.error.BuildError.Insts.CoreFmtDisplay.fmt,
+ regex_syntax.hir.literal.Literal.Insts.CoreConvertFromChar.from,
+ regex_syntax.hir.literal.Literal.Insts.CoreConvertFromU8.from,
+ regex_syntax.hir.literal.Seq.Insts.CoreCloneClone.clone,
+ core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.next]
+-/
+#guard_msgs in
+#print axioms RegexMatcherBuilder.build_many_non_ascii_ban_panic
+
+/--
+info: 'grep_regex.matcher.RegexCaptures.len_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ ByteSet,
+ Match,
+ regex_syntax.hir.Hir,
+ regex_automata.meta.regex.Regex,
+ regex_automata.util.captures.Captures,
+ regex_automata.util.captures.GroupInfo,
+ regex_automata.util.primitives.PatternID,
+ regex_syntax.ast.parse.Parser,
+ regex_syntax.hir.literal.Seq,
+ regex_syntax.hir.translate.Translator,
+ regex_automata.meta.regex.Regex.captures_len,
+ regex_automata.meta.regex.Regex.group_info,
+ regex_automata.util.captures.Captures.group_info,
+ regex_automata.util.captures.GroupInfo.all_group_len,
+ regex_automata.util.captures.GroupInfo.to_index,
+ regex_automata.util.primitives.PatternID.ZERO]
+-/
+#guard_msgs in
+#print axioms RegexCaptures.len_spec
+
+/--
+info: 'grep_regex.matcher.RegexCaptures.get_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ ByteSet,
+ Match,
+ Match.new,
+ regex_syntax.hir.Hir,
+ regex_automata.meta.regex.Regex,
+ regex_automata.util.captures.Captures,
+ regex_syntax.ast.parse.Parser,
+ regex_syntax.hir.literal.Seq,
+ regex_syntax.hir.translate.Translator,
+ regex_automata.util.captures.Captures.get_group]
+-/
+#guard_msgs in
+#print axioms RegexCaptures.get_spec
+
+/--
+info: 'grep_regex.matcher.RegexMatcher.find_at_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ ByteSet,
+ LineTerminator,
+ Match,
+ NoError,
+ Match.new,
+ regex_syntax.hir.Hir,
+ Slice.Insts.CoreConvertAsRefSlice.as_ref,
+ regex_automata.meta.regex.Regex,
+ regex_automata.util.captures.Captures,
+ regex_automata.util.search.Input,
+ regex_automata.util.search.Match,
+ regex_syntax.ast.parse.Parser,
+ regex_syntax.hir.literal.Seq,
+ regex_syntax.hir.translate.Translator,
+ regex_automata.meta.regex.Regex.find,
+ regex_automata.util.search.Input.new,
+ regex_automata.util.search.Input.span,
+ regex_automata.util.search.Match.end,
+ regex_automata.util.search.Match.start,
+ regex_automata.util.search.Span.Insts.CoreConvertFromRangeUsize.from]
+-/
+#guard_msgs in
+#print axioms RegexMatcher.find_at_spec
+
+/--
+info: 'grep_regex.matcher.RegexMatcher.new_captures_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ ByteSet,
+ LineTerminator,
+ Match,
+ NoError,
+ regex_syntax.hir.Hir,
+ regex_automata.meta.regex.Regex,
+ regex_automata.util.captures.Captures,
+ regex_syntax.ast.parse.Parser,
+ regex_syntax.hir.literal.Seq,
+ regex_syntax.hir.translate.Translator,
+ regex_automata.meta.regex.Regex.create_captures,
+ regex_automata.util.captures.Captures.get_group,
+ regex_automata.util.captures.Captures.is_match]
+-/
+#guard_msgs in
+#print axioms RegexMatcher.new_captures_spec
+
+/--
+info: 'grep_regex.matcher.RegexMatcher.capture_count_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ ByteSet,
+ LineTerminator,
+ Match,
+ regex_syntax.hir.Hir,
+ regex_automata.meta.regex.Regex,
+ regex_automata.util.captures.Captures,
+ regex_automata.util.captures.GroupInfo,
+ regex_automata.util.primitives.PatternID,
+ regex_syntax.ast.parse.Parser,
+ regex_syntax.hir.literal.Seq,
+ regex_syntax.hir.translate.Translator,
+ regex_automata.meta.regex.Regex.captures_len,
+ regex_automata.meta.regex.Regex.group_info,
+ regex_automata.util.captures.Captures.group_info,
+ regex_automata.util.captures.GroupInfo.all_group_len,
+ regex_automata.util.captures.GroupInfo.to_index,
+ regex_automata.util.primitives.PatternID.ZERO]
+-/
+#guard_msgs in
+#print axioms RegexMatcher.capture_count_spec
+
+/--
+info: 'grep_regex.matcher.RegexMatcher.capture_index_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ ByteSet,
+ LineTerminator,
+ Match,
+ regex_syntax.hir.Hir,
+ regex_automata.meta.regex.Regex,
+ regex_automata.util.captures.Captures,
+ regex_automata.util.captures.GroupInfo,
+ regex_automata.util.primitives.PatternID,
+ regex_syntax.ast.parse.Parser,
+ regex_syntax.hir.literal.Seq,
+ regex_syntax.hir.translate.Translator,
+ regex_automata.meta.regex.Regex.captures_len,
+ regex_automata.meta.regex.Regex.group_info,
+ regex_automata.util.captures.Captures.group_info,
+ regex_automata.util.captures.GroupInfo.all_group_len,
+ regex_automata.util.captures.GroupInfo.to_index,
+ regex_automata.util.primitives.PatternID.ZERO]
+-/
+#guard_msgs in
+#print axioms RegexMatcher.capture_index_spec
+
+/--
+info: 'grep_regex.matcher.RegexMatcher.try_find_iter_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ ByteSet,
+ LineTerminator,
+ Match,
+ NoError,
+ Match.new,
+ regex_syntax.hir.Hir,
+ Slice.Insts.CoreConvertAsRefSlice.as_ref,
+ regex_automata.meta.regex.FindMatches,
+ regex_automata.meta.regex.Regex,
+ regex_automata.util.captures.Captures,
+ regex_automata.util.search.Input,
+ regex_automata.util.search.Match,
+ regex_syntax.ast.parse.Parser,
+ regex_syntax.hir.literal.Seq,
+ regex_syntax.hir.translate.Translator,
+ regex_automata.meta.regex.Regex.find_iter,
+ regex_automata.util.search.Match.end,
+ regex_automata.util.search.Match.start,
+ regex_automata.meta.regex.FindMatches.Insts.CoreIterTraitsIteratorIteratorMatch.next,
+ regex_automata.util.search.Input.Insts.CoreConvertFromSharedHH.from]
+-/
+#guard_msgs in
+#print axioms RegexMatcher.try_find_iter_spec
+
+/--
+info: 'grep_regex.matcher.RegexMatcher.captures_at_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ ByteSet,
+ LineTerminator,
+ Match,
+ NoError,
+ regex_syntax.hir.Hir,
+ Slice.Insts.CoreConvertAsRefSlice.as_ref,
+ regex_automata.meta.regex.Regex,
+ regex_automata.util.captures.Captures,
+ regex_automata.util.search.Input,
+ regex_syntax.ast.parse.Parser,
+ regex_syntax.hir.literal.Seq,
+ regex_syntax.hir.translate.Translator,
+ regex_automata.meta.regex.Regex.search_captures,
+ regex_automata.util.captures.Captures.get_group,
+ regex_automata.util.captures.Captures.is_match,
+ regex_automata.util.search.Input.new,
+ regex_automata.util.search.Input.span,
+ regex_automata.util.search.Span.Insts.CoreConvertFromRangeUsize.from]
+-/
+#guard_msgs in
+#print axioms RegexMatcher.captures_at_spec
+
+/--
+info: 'grep_regex.matcher.RegexMatcher.shortest_match_at_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ ByteSet,
+ LineTerminator,
+ Match,
+ NoError,
+ regex_syntax.hir.Hir,
+ Slice.Insts.CoreConvertAsRefSlice.as_ref,
+ regex_automata.meta.regex.Regex,
+ regex_automata.util.captures.Captures,
+ regex_automata.util.search.HalfMatch,
+ regex_automata.util.search.Input,
+ regex_syntax.ast.parse.Parser,
+ regex_syntax.hir.literal.Seq,
+ regex_syntax.hir.translate.Translator,
+ regex_automata.meta.regex.Regex.search_half,
+ regex_automata.util.search.HalfMatch.offset,
+ regex_automata.util.search.Input.new,
+ regex_automata.util.search.Input.span,
+ regex_automata.util.search.Span.Insts.CoreConvertFromRangeUsize.from]
+-/
+#guard_msgs in
+#print axioms RegexMatcher.shortest_match_at_spec
+
+/--
+info: 'grep_regex.matcher.RegexMatcher.non_matching_bytes_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ ByteSet,
+ LineTerminator,
+ regex_automata.meta.regex.Regex]
+-/
+#guard_msgs in
+#print axioms RegexMatcher.non_matching_bytes_spec
+
+/--
+info: 'grep_regex.matcher.RegexMatcher.line_terminator_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ ByteSet,
+ LineTerminator,
+ regex_automata.meta.regex.Regex]
+-/
+#guard_msgs in
+#print axioms RegexMatcher.line_terminator_spec
+
+/--
+info: 'grep_regex.matcher.RegexMatcher.find_candidate_line_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ ByteSet,
+ LineTerminator,
+ Match,
+ NoError,
+ LineTerminator.as_byte,
+ LineTerminator.is_crlf,
+ regex_syntax.hir.Hir,
+ Slice.Insts.CoreConvertAsRefSlice.as_ref,
+ regex_automata.meta.regex.Regex,
+ regex_automata.util.captures.Captures,
+ regex_automata.util.search.HalfMatch,
+ regex_automata.util.search.Input,
+ regex_syntax.ast.parse.Parser,
+ regex_syntax.hir.literal.Seq,
+ regex_syntax.hir.translate.Translator,
+ regex_automata.meta.regex.Regex.search_half,
+ regex_automata.util.search.HalfMatch.offset,
+ regex_automata.util.search.Input.new,
+ regex_automata.util.search.Input.span,
+ regex_automata.util.search.Span.Insts.CoreConvertFromRangeUsize.from]
+-/
+#guard_msgs in
+#print axioms RegexMatcher.find_candidate_line_spec
+
+-- === End axiom guards ===
+
 end Specs.GrepRegex.Matcher
