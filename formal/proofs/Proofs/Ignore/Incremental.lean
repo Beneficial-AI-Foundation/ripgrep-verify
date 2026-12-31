@@ -1,6 +1,10 @@
 import Aeneas
 import Ripgrep.Extraction.Ignore.Ignore
 import Specs.Defs.Ignore
+import Proofs.Ignore.Lib
+import Proofs.Ignore.Gitignore
+import Proofs.Ignore.Overrides
+import Proofs.Ignore.Types
 
 open Aeneas Aeneas.Std Result
 open ignore ignore.incremental
@@ -14,58 +18,91 @@ namespace ignore.incremental
 -- ============================================================================
 
 /-- **Spec theorem for `IncrementalIgnore::root`**
-Claim: `conditional` on `h_ext` (`PathBuf::deref`). -/
+
+Forwards to `<PathBuf as Deref>::deref` on `self.root`.
+Claim: `conditional`, `opaque-passthrough` (external callee:
+`std::path::PathBuf::deref`; assumed clause: `PathBufDerefClause`). -/
 @[step]
-theorem IncrementalIgnore.root_spec (self : IncrementalIgnore)
-    (h_ext : IgnoreExtContract) :
-    IncrementalIgnore.impl.root self ⦃ (_ : FsPath) => True ⦄ := by
+theorem IncrementalIgnore.root_spec (env : IgnoreEnv) (self : IncrementalIgnore)
+    (h_deref : PathBufDerefClause env) :
+    IncrementalIgnore.impl.root self ⦃ (result : FsPath) =>
+      env.pathBytes result = env.pathBufBytes self.root ⦄ := by
   sorry
 
 /-- **Spec theorem for `IncrementalIgnore::normalize`**
 
-Normalizes `path` relative to `self.root` (lexical component cleanup and
-prefix check), returning `none` if `path` lies outside `self.root`.
+Lexically normalizes `path` relative to `self.root` (resolving `.` and `..`,
+handling `"-"` stdin sentinel, and stripping `self.root`), returning `none` if
+the normalized path lies outside `self.root`.
+Note: the extracted `OnceLock::get_or_init` for `self.normalized_root` does not
+thread an updated cache state back out of `self` (Aeneas interior-mutability
+erasure), so cache-population persistence across calls is not observable in the
+extracted signature.
 Claim: `conditional` on `h_asref` and `h_ext`. -/
 @[step]
-theorem IncrementalIgnore.normalize_spec {P : Type _}
+theorem IncrementalIgnore.normalize_spec {P : Type} (env : IgnoreEnv)
     (asRefInst : AsRef P FsPath) (self : IncrementalIgnore) (path : P)
-    (h_asref : asRefPathOk asRefInst path) (h_ext : IgnoreExtContract) :
+    (p : FsPath)
+    (h_asref : asRefReturns asRefInst path p)
+    (h_ext : IgnoreExtBundle env) :
     IncrementalIgnore.normalize asRefInst self path
-      ⦃ (_ : Option FsPathBuf) => True ⦄ := by
+      ⦃ (result : Option FsPathBuf) =>
+        result.map env.pathBufBytes =
+          normalizePathPure (env.pathBufBytes self.root) (env.pathBytes p) ⦄ := by
   sorry
 
 /-- **Spec theorem for `IncrementalIgnore::matched_with_errors`**
 
 Evaluates incremental directory-cached ignore, override, type, hidden, depth,
-and filesize rules for `path`, returning both the `IncrementalMatch` and any
-partial error encountered while loading ignore files.
-Claim: `conditional` on `h_asref`, `h_inc`, `h_dir`, `h_gi`, `h_ty`, and `h_ext`. -/
+and filesize rules for a root-relative path without `..` components, returning
+`(IncrementalMatch, Option IgnoreError)` and updated cache `inc'`. Preserves
+`incrementalInvariant`, reuses already-cached directories in `self.dirs`,
+retains valid rules when partial ignore-file errors are reported, and sets
+`should_descend = false` on ignored entries or non-directories.
+Note: faithful to upstream code, out-of-depth files (below `min_depth` or
+above `max_depth`) produce `is_within_depth = false` despite rustdoc stating
+`true` for non-directories.
+Claim: `conditional` on `h_inv`, `h_asref`, `h_inc`, `h_dir`, `h_gi`, `h_ty`,
+and `h_ext`. -/
 @[step]
-theorem IncrementalIgnore.matched_with_errors_spec {P : Type _}
+theorem IncrementalIgnore.matched_with_errors_spec {P : Type} (env : IgnoreEnv)
     (asRefInst : AsRef P FsPath) (self : IncrementalIgnore) (path : P)
-    (is_dir : Bool) (h_asref : asRefPathOk asRefInst path)
-    (h_inc : IgnoreIncrementalOpaqueContract) (h_dir : IgnoreDirOpaqueContract)
-    (h_gi : IgnoreGitignoreOpaqueContract) (h_ty : IgnoreTypesOpaqueContract)
-    (h_ext : IgnoreExtContract) :
+    (p : FsPath) (is_dir : Bool)
+    (h_inv : incrementalInvariant env self)
+    (h_asref : asRefReturns asRefInst path p)
+    (h_inc : IgnoreIncrementalOpaqueBundle env)
+    (h_dir : IgnoreDirOpaqueBundle env)
+    (h_gi : IgnoreGitignoreOpaqueBundle env)
+    (h_ty : IgnoreTypesOpaqueBundle env)
+    (h_ext : IgnoreExtBundle env) :
     IncrementalIgnore.matched_with_errors asRefInst self path is_dir
-      ⦃ (_ : IncrementalMatch × Option IgnoreError) (_ : IncrementalIgnore) =>
-        True ⦄ := by
+      ⦃ (pair : IncrementalMatch × Option IgnoreError)
+        (inc' : IncrementalIgnore) =>
+        incrementalMatchRel env self (env.pathBytes p) is_dir pair.1 pair.2 inc' ⦄ := by
   sorry
 
 /-- **Spec theorem for `IncrementalIgnore::matched`**
 
 Convenience wrapper over `matched_with_errors` that logs any partial load error
-and returns the `IncrementalMatch`.
-Claim: `conditional` on `h_asref`, `h_inc`, `h_dir`, `h_gi`, `h_ty`, and `h_ext`. -/
+via `log_load_err` and returns the same `IncrementalMatch` and updated cache
+state `inc'`.
+Claim: `conditional` on `h_inv`, `h_asref`, `h_inc`, `h_dir`, `h_gi`, `h_ty`,
+and `h_ext`. -/
 @[step]
-theorem IncrementalIgnore.matched_spec {P : Type _}
+theorem IncrementalIgnore.matched_spec {P : Type} (env : IgnoreEnv)
     (asRefInst : AsRef P FsPath) (self : IncrementalIgnore) (path : P)
-    (is_dir : Bool) (h_asref : asRefPathOk asRefInst path)
-    (h_inc : IgnoreIncrementalOpaqueContract) (h_dir : IgnoreDirOpaqueContract)
-    (h_gi : IgnoreGitignoreOpaqueContract) (h_ty : IgnoreTypesOpaqueContract)
-    (h_ext : IgnoreExtContract) :
+    (p : FsPath) (is_dir : Bool)
+    (h_inv : incrementalInvariant env self)
+    (h_asref : asRefReturns asRefInst path p)
+    (h_inc : IgnoreIncrementalOpaqueBundle env)
+    (h_dir : IgnoreDirOpaqueBundle env)
+    (h_gi : IgnoreGitignoreOpaqueBundle env)
+    (h_ty : IgnoreTypesOpaqueBundle env)
+    (h_ext : IgnoreExtBundle env) :
     IncrementalIgnore.matched asRefInst self path is_dir
-      ⦃ (_ : IncrementalMatch) (_ : IncrementalIgnore) => True ⦄ := by
+      ⦃ (m : IncrementalMatch) (inc' : IncrementalIgnore) =>
+        ∃ err : Option IgnoreError,
+          incrementalMatchRel env self (env.pathBytes p) is_dir m err inc' ⦄ := by
   sorry
 
 -- ============================================================================
@@ -77,9 +114,7 @@ Claim: `exact`. -/
 @[step]
 theorem IncrementalMatch.is_none_spec (self : IncrementalMatch) :
     IncrementalMatch.is_none self ⦃ (result : Bool) =>
-      match self.mat with
-      | .None => result = true
-      | .Ignore _ | .Whitelist _ => result = false ⦄ := by
+      result = matchIsNone self.mat ⦄ := by
   sorry
 
 /-- **Spec theorem for `IncrementalMatch::is_ignore`**
@@ -87,9 +122,7 @@ Claim: `exact`. -/
 @[step]
 theorem IncrementalMatch.is_ignore_spec (self : IncrementalMatch) :
     IncrementalMatch.is_ignore self ⦃ (result : Bool) =>
-      match self.mat with
-      | .Ignore _ => result = true
-      | .None | .Whitelist _ => result = false ⦄ := by
+      result = matchIsIgnore self.mat ⦄ := by
   sorry
 
 /-- **Spec theorem for `IncrementalMatch::is_whitelist`**
@@ -97,9 +130,7 @@ Claim: `exact`. -/
 @[step]
 theorem IncrementalMatch.is_whitelist_spec (self : IncrementalMatch) :
     IncrementalMatch.is_whitelist self ⦃ (result : Bool) =>
-      match self.mat with
-      | .Whitelist _ => result = true
-      | .None | .Ignore _ => result = false ⦄ := by
+      result = matchIsWhitelist self.mat ⦄ := by
   sorry
 
 /-- **Spec theorem for `IncrementalMatch::should_descend`**

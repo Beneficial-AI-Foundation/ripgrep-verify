@@ -48,9 +48,14 @@ theorem Error.io_error_spec (self : IgnoreError) :
 /-- **Spec theorem for `ignore::Error::into_io_error`**
 
 Owned variant of `Error::io_error`, extracting the same `Option IoError`.
-Claim: `exact`. -/
+On singleton `Error::Partial`, calls axiomatic `alloc::vec::Vec::remove` at
+index `0` (hence conditional on `VecRemoveSingletonClause`). Note: source
+transfer assumes non-panicking `Drop` for discarded errors on multi-element
+`Partial`.
+Claim: `conditional` on `h_rem` (`VecRemoveSingletonClause`). -/
 @[step]
-theorem Error.into_io_error_spec (self : IgnoreError) :
+theorem Error.into_io_error_spec (self : IgnoreError)
+    (h_rem : VecRemoveSingletonClause) :
     Error.into_io_error self ⦃ (result : Option IoError) =>
       result = errorIoError self ⦄ := by
   sorry
@@ -85,9 +90,7 @@ Claim: `exact`. -/
 @[step]
 theorem Match.is_none_spec {T : Type _} (self : Match T) :
     Match.is_none self ⦃ (result : Bool) =>
-      match self with
-      | .None => result = true
-      | .Ignore _ | .Whitelist _ => result = false ⦄ := by
+      result = matchIsNone self ⦄ := by
   sorry
 
 /-- **Spec theorem for `ignore::Match::is_ignore`**
@@ -95,9 +98,7 @@ Claim: `exact`. -/
 @[step]
 theorem Match.is_ignore_spec {T : Type _} (self : Match T) :
     Match.is_ignore self ⦃ (result : Bool) =>
-      match self with
-      | .Ignore _ => result = true
-      | .None | .Whitelist _ => result = false ⦄ := by
+      result = matchIsIgnore self ⦄ := by
   sorry
 
 /-- **Spec theorem for `ignore::Match::is_whitelist`**
@@ -105,9 +106,7 @@ Claim: `exact`. -/
 @[step]
 theorem Match.is_whitelist_spec {T : Type _} (self : Match T) :
     Match.is_whitelist self ⦃ (result : Bool) =>
-      match self with
-      | .Whitelist _ => result = true
-      | .None | .Ignore _ => result = false ⦄ := by
+      result = matchIsWhitelist self ⦄ := by
   sorry
 
 /-- **Spec theorem for `ignore::Match::invert`**
@@ -132,12 +131,18 @@ theorem Match.inner_spec {T : Type _} (self : Match T) :
 
 /-- **Spec theorem for `ignore::Match::map`**
 
-Preserves the `Match` variant, transforming the inner payload via `f`.
-Claim: `conditional` on `h_f` (`f` terminating on the inner payload). -/
+Preserves the `Match` variant, invoking `f` only on a present payload (`Ignore t`
+or `Whitelist t`). On `Match::None`, `f` is never called and need not return on
+any input. Note: source transfer assumes non-panicking `Drop` on the unused
+closure when `self = Match::None`.
+Claim: `conditional` on `h_f` (payload-scoped `f` termination). -/
 @[step]
 theorem Match.map_spec {T U F : Type _} (fnInst : FnOnceTy F T U)
     (self : Match T) (f : F)
-    (h_f : ∀ t : T, ∃ u : U, fnInst.call_once f t ⦃ (r : U) => r = u ⦄) :
+    (h_f : match self with
+      | .None => True
+      | .Ignore t | .Whitelist t =>
+        ∃ u : U, fnInst.call_once f t ⦃ (r : U) => r = u ⦄) :
     Match.map fnInst self f ⦃ (result : Match U) =>
       match self with
       | .None => result = .None
@@ -149,6 +154,8 @@ theorem Match.map_spec {T U F : Type _} (fnInst : FnOnceTy F T U)
 /-- **Spec theorem for `ignore::Match::or`**
 
 Returns `other` when `self = Match::None`, and `self` otherwise.
+Note: source transfer assumes non-panicking, terminating `Drop` for the
+discarded `Match` payload.
 Claim: `exact`. -/
 @[step]
 theorem Match.or_spec {T : Type _} (self other : Match T) :

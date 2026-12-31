@@ -1,6 +1,7 @@
 import Aeneas
 import Ripgrep.Extraction.Ignore.Ignore
 import Specs.Defs.Ignore
+import Proofs.Ignore.Lib
 
 open Aeneas Aeneas.Std Result
 open ignore ignore.gitignore
@@ -14,25 +15,39 @@ namespace ignore.gitignore
 -- ============================================================================
 
 /-- **Spec theorem for `gitignore::Glob::from`**
-Claim: `conditional` on `h_ext` (`PathBuf::deref`). -/
+
+Returns `some p` with the same path bytes as `self.«from»` when present, or
+`none` when the glob was added without a source file path.
+Claim: `conditional` on `h_aspath` (`PathBufAsPathClause`). -/
 @[step]
-theorem Glob.from_spec (self : GiGlob) (h_ext : IgnoreExtContract) :
+theorem Glob.from_spec (env : IgnoreEnv) (self : GiGlob)
+    (h_aspath : PathBufAsPathClause env) :
     Glob.impl.from self ⦃ (result : Option FsPath) =>
-      result.isSome = self.«from».isSome ⦄ := by
+      result.map env.pathBytes = self.«from».map env.pathBufBytes ⦄ := by
   sorry
 
 /-- **Spec theorem for `gitignore::Glob::original`**
-Claim: `conditional` on `h_ext` (`String::deref`). -/
+
+Forwards to `<String as Deref>::deref` on `self.original`.
+Claim: `conditional`, `opaque-passthrough` (external callee:
+`alloc::string::String::deref`; assumed clause: `StringDerefClause`). -/
 @[step]
-theorem Glob.original_spec (self : GiGlob) (h_ext : IgnoreExtContract) :
-    Glob.impl.original self ⦃ (_ : Str) => True ⦄ := by
+theorem Glob.original_spec (env : IgnoreEnv) (self : GiGlob)
+    (h_deref : StringDerefClause env) :
+    Glob.impl.original self ⦃ (result : Str) =>
+      env.strText result = self.original ⦄ := by
   sorry
 
 /-- **Spec theorem for `gitignore::Glob::actual`**
-Claim: `conditional` on `h_ext` (`String::deref`). -/
+
+Forwards to `<String as Deref>::deref` on `self.actual`.
+Claim: `conditional`, `opaque-passthrough` (external callee:
+`alloc::string::String::deref`; assumed clause: `StringDerefClause`). -/
 @[step]
-theorem Glob.actual_spec (self : GiGlob) (h_ext : IgnoreExtContract) :
-    Glob.impl.actual self ⦃ (_ : Str) => True ⦄ := by
+theorem Glob.actual_spec (env : IgnoreEnv) (self : GiGlob)
+    (h_deref : StringDerefClause env) :
+    Glob.impl.actual self ⦃ (result : Str) =>
+      env.strText result = self.actual ⦄ := by
   sorry
 
 /-- **Spec theorem for `gitignore::Glob::is_whitelist`**
@@ -52,17 +67,22 @@ theorem Glob.is_only_dir_spec (self : GiGlob) :
   sorry
 
 -- ============================================================================
--- gitignore::Gitignore (10)
+-- gitignore::Gitignore (11 = 10 + rooted-path assertion panic companion)
 -- ============================================================================
 
 /-- **Spec theorem for `gitignore::Gitignore::empty`**
 
-Constructs an empty `Gitignore` with 0 globs, 0 ignores, and 0 whitelists.
-Claim: `conditional` on `h_gi` and `h_ext`. -/
+Constructs an empty `Gitignore` rooted at `""` satisfying `gitignoreInvariant`,
+with 0 globs, 0 ignores, 0 whitelists, and an empty compiled `GlobSet`.
+Claim: `conditional` on `h_pool`, `h_gs`, and `h_std`. -/
 @[step]
-theorem Gitignore.empty_spec
-    (h_gi : IgnoreGitignoreOpaqueContract) (h_ext : IgnoreExtContract) :
+theorem Gitignore.empty_spec (env : IgnoreEnv)
+    (h_pool : GitignoreMatchesPoolContract env)
+    (h_gs : IgnoreGlobsetExtContract env)
+    (h_std : IgnoreStdExtContract env) :
     Gitignore.empty ⦃ (result : Gitignore) =>
+      gitignoreInvariant env result ∧
+      env.pathBufBytes result.root = [] ∧
       result.globs.val = [] ∧
       result.num_ignores = 0#u64 ∧
       result.num_whitelists = 0#u64 ⦄ := by
@@ -70,47 +90,99 @@ theorem Gitignore.empty_spec
 
 /-- **Spec theorem for `gitignore::Gitignore::new`**
 
-Builds a `Gitignore` rooted at `gitignore_path.parent()` (or `""`) and adds
-the rules from `gitignore_path`, returning the matcher alongside any partial
-parse/I/O error.
-Claim: `conditional` on `h_asref`, `h_gi`, and `h_ext`. -/
+Builds a `Gitignore` rooted at `gitignore_path.parent()` (falling back to `"/"`
+when `parent()` is `none`), loads rules from `gitignore_path` via
+`GitignoreBuilder::add` (stopping early on non-`InvalidData` I/O errors),
+compiles the matcher (falling back to `Gitignore::empty` if compilation fails),
+and suppresses exclusively I/O errors (`!errorIsIo`) in the returned
+`Option IgnoreError`.
+Claim: `conditional` on `h_asref`, `h_cap`, `h_gi`, and `h_ext`. -/
 @[step]
-theorem Gitignore.new_spec {P : Type _} (asRefInst : AsRef P FsPath)
-    (gitignore_path : P) (h_asref : asRefPathOk asRefInst gitignore_path)
-    (h_gi : IgnoreGitignoreOpaqueContract) (h_ext : IgnoreExtContract) :
+theorem Gitignore.new_spec {P : Type} (env : IgnoreEnv)
+    (asRefInst : AsRef P FsPath) (gitignore_path : P) (gp : FsPath)
+    (h_asref : asRefReturns asRefInst gitignore_path gp)
+    (h_cap : match env.fileLines (env.pathBytes gp) with
+      | none => True
+      | some ls => ls.length < Usize.max)
+    (h_gi : IgnoreGitignoreOpaqueBundle env) (h_ext : IgnoreExtBundle env) :
     Gitignore.new asRefInst gitignore_path
-      ⦃ (_ : Gitignore) (_ : Option IgnoreError) => True ⦄ := by
+      ⦃ (gi : Gitignore) (err : Option IgnoreError) =>
+        gitignoreInvariant env gi ∧
+        (∀ e, err = some e → errorIsIo e = false) ∧
+        (match env.fileLines (env.pathBytes gp) with
+         | none => gi.globs.val = [] ∧ err = none
+         | some ls =>
+           let summary := foldFileLines ls
+           gi.globs.length ≤ summary.addedRules.length ∧
+           (gi.globs.length > 0 →
+             env.pathBufBytes gi.root =
+               (parentBytes (env.pathBytes gp)).getD (asciiBytes "/"))) ⦄ := by
   sorry
 
 /-- **Spec theorem for `gitignore::Gitignore::global`**
 
-Loads global gitignore rules from git config `core.excludesFile` or XDG default.
-Claim: `conditional` on `h_gi` and `h_ext`. -/
+Resolves the process current working directory (`std::env::current_dir`) and
+delegates to `GitignoreBuilder::build_global`. When `current_dir` fails,
+returns an empty `Gitignore` and `some (Error::Io ...)`.
+Claim: `conditional` on `h_cap`, `h_gi`, and `h_ext`. -/
 @[step]
-theorem Gitignore.global_spec
-    (h_gi : IgnoreGitignoreOpaqueContract) (h_ext : IgnoreExtContract) :
-    Gitignore.global ⦃ (_ : Gitignore) (_ : Option IgnoreError) => True ⦄ := by
+theorem Gitignore.global_spec (env : IgnoreEnv)
+    (h_cap : match resolveGitconfigExcludesPure env with
+      | none => True
+      | some gp =>
+        match env.fileLines gp with
+        | none => True
+        | some ls => ls.length < Usize.max)
+    (h_gi : IgnoreGitignoreOpaqueBundle env) (h_ext : IgnoreExtBundle env) :
+    Gitignore.global ⦃ (gi : Gitignore) (err : Option IgnoreError) =>
+      gitignoreInvariant env gi ∧
+      (match env.currentDir with
+       | none => gi.globs.val = [] ∧ ∃ e, err = some e ∧ errorIsIo e = true
+       | some cwd =>
+         env.pathBufBytes gi.root = cwd ∧
+         (match resolveGitconfigExcludesPure env with
+          | none => gi.globs.val = [] ∧ err = none
+          | some gp =>
+            if !env.isFilePath gp then gi.globs.val = [] ∧ err = none
+            else True)) ⦄ := by
   sorry
 
 /-- **Spec theorem for `gitignore::Gitignore::path`**
-Claim: `conditional` on `h_ext` (`PathBuf::deref`). -/
+
+Forwards to `<PathBuf as Deref>::deref` on `self.root`.
+Claim: `conditional`, `opaque-passthrough` (external callee:
+`std::path::PathBuf::deref`; assumed clause: `PathBufDerefClause`). -/
 @[step]
-theorem Gitignore.path_spec (self : Gitignore) (h_ext : IgnoreExtContract) :
-    Gitignore.path self ⦃ (_ : FsPath) => True ⦄ := by
+theorem Gitignore.path_spec (env : IgnoreEnv) (self : Gitignore)
+    (h_deref : PathBufDerefClause env) :
+    Gitignore.path self ⦃ (result : FsPath) =>
+      env.pathBytes result = env.pathBufBytes self.root ⦄ := by
   sorry
 
 /-- **Spec theorem for `gitignore::Gitignore::is_empty`**
-Claim: `conditional` on `h_ext` (`GlobSet::is_empty`). -/
+
+Forwards to `globset::GlobSet::is_empty` on `self.set`. Under
+`gitignoreInvariant env self`, agrees with `self.globs.val.isEmpty`.
+Claim: `conditional`, `opaque-passthrough` (external callee:
+`globset::GlobSet::is_empty`; assumed clause: `GlobSetQueryClause`). -/
 @[step]
-theorem Gitignore.is_empty_spec (self : Gitignore) (h_ext : IgnoreExtContract) :
-    Gitignore.is_empty self ⦃ (_ : Bool) => True ⦄ := by
+theorem Gitignore.is_empty_spec (env : IgnoreEnv) (self : Gitignore)
+    (h_gs : GlobSetQueryClause env) :
+    Gitignore.is_empty self ⦃ (result : Bool) =>
+      result = (env.globSetPatterns self.set).isEmpty ⦄ := by
   sorry
 
 /-- **Spec theorem for `gitignore::Gitignore::len`**
-Claim: `conditional` on `h_ext` (`GlobSet::len`). -/
+
+Forwards to `globset::GlobSet::len` on `self.set`. Under
+`gitignoreInvariant env self`, agrees with `self.globs.length`.
+Claim: `conditional`, `opaque-passthrough` (external callee:
+`globset::GlobSet::len`; assumed clause: `GlobSetQueryClause`). -/
 @[step]
-theorem Gitignore.len_spec (self : Gitignore) (h_ext : IgnoreExtContract) :
-    Gitignore.len self ⦃ (_ : Usize) => True ⦄ := by
+theorem Gitignore.len_spec (env : IgnoreEnv) (self : Gitignore)
+    (h_gs : GlobSetQueryClause env) :
+    Gitignore.len self ⦃ (result : Usize) =>
+      result.val = (env.globSetPatterns self.set).length ⦄ := by
   sorry
 
 /-- **Spec theorem for `gitignore::Gitignore::num_ignores`**
@@ -131,38 +203,71 @@ theorem Gitignore.num_whitelists_spec (self : Gitignore) :
 
 /-- **Spec theorem for `gitignore::Gitignore::matched`**
 
-Matches `path` (stripping `self.root` if present) against the compiled glob set;
-returns `Match::None` if empty or no glob matches, `Match::Whitelist g` if the
-last matching glob is a whitelist, and `Match::Ignore g` otherwise.
-Claim: `conditional` on `h_asref`, `h_gi`, and `h_ext`. -/
+Under `gitignoreInvariant env self`, short-circuits to `Match::None` when empty,
+strips `self.root` if present, and returns the last eligible matching rule
+(`giDirectMatch`, respecting `is_only_dir`, precedence, and polarity).
+Claim: `conditional` on `h_inv`, `h_asref`, `h_pool`, `h_gs`, `h_std`, and `h_sh0`. -/
 @[step]
-theorem Gitignore.matched_spec {P : Type _} (asRefInst : AsRef P FsPath)
-    (self : Gitignore) (path : P) (is_dir : Bool)
-    (h_asref : asRefPathOk asRefInst path)
-    (h_gi : IgnoreGitignoreOpaqueContract) (h_ext : IgnoreExtContract) :
+theorem Gitignore.matched_spec {P : Type} (env : IgnoreEnv)
+    (asRefInst : AsRef P FsPath) (self : Gitignore) (path : P) (p : FsPath)
+    (is_dir : Bool)
+    (h_inv : gitignoreInvariant env self)
+    (h_asref : asRefReturns asRefInst path p)
+    (h_pool : GitignoreMatchesPoolContract env)
+    (h_gs : IgnoreGlobsetExtContract env)
+    (h_std : IgnoreStdExtContract env)
+    (h_sh0 : IgnoreShared0TExtContract) :
     Gitignore.matched asRefInst self path is_dir ⦃ (result : Match GiGlob) =>
-      match result with
-      | .None => True
-      | .Whitelist g => g.is_whitelist = true
-      | .Ignore g => g.is_whitelist = false ⦄ := by
+      result = giDirectMatch env self (env.pathBytes p) is_dir ∧
+      matchPolarityValid result ⦄ := by
   sorry
 
 /-- **Spec theorem for `gitignore::Gitignore::matched_path_or_any_parents`**
 
-Checks `path` (with `is_dir`) and, if `Match::None`, walks upward through parent
-directories (with `is_dir = true`) stopping at the first non-`None` match or root.
-Claim: `conditional` on `h_asref`, `h_gi`, and `h_ext`. -/
+On valid inputs (either `self` is empty, which short-circuits before the root
+assertion, or stripping `self.root` produces a relative path without a leading
+`/`), checks `path` directly (returning any immediate direct ignore or
+whitelist) and, on `Match::None`, ascends terminating `parentChainBytes` with
+`is_dir = true` to the nearest matching ancestor.
+Claim: `conditional` on `h_inv`, `h_asref`, `h_unrooted`, `h_pool`, `h_gs`,
+`h_std`, and `h_sh0`. -/
 @[step]
-theorem Gitignore.matched_path_or_any_parents_spec {P : Type _}
-    (asRefInst : AsRef P FsPath) (self : Gitignore) (path : P) (is_dir : Bool)
-    (h_asref : asRefPathOk asRefInst path)
-    (h_gi : IgnoreGitignoreOpaqueContract) (h_ext : IgnoreExtContract) :
+theorem Gitignore.matched_path_or_any_parents_spec {P : Type} (env : IgnoreEnv)
+    (asRefInst : AsRef P FsPath) (self : Gitignore) (path : P) (p : FsPath)
+    (is_dir : Bool)
+    (h_inv : gitignoreInvariant env self)
+    (h_asref : asRefReturns asRefInst path p)
+    (h_unrooted : (giGlobs self).isEmpty ∨
+      bytesHasRoot (giStrippedBytes env self (env.pathBytes p)) = false)
+    (h_pool : GitignoreMatchesPoolContract env)
+    (h_gs : IgnoreGlobsetExtContract env)
+    (h_std : IgnoreStdExtContract env)
+    (h_sh0 : IgnoreShared0TExtContract) :
     Gitignore.matched_path_or_any_parents asRefInst self path is_dir
       ⦃ (result : Match GiGlob) =>
-        match result with
-        | .None => True
-        | .Whitelist g => g.is_whitelist = true
-        | .Ignore g => g.is_whitelist = false ⦄ := by
+        result = giMatchOrParents env self (env.pathBytes p) is_dir ∧
+        matchPolarityValid result ⦄ := by
+  sorry
+
+/-- **Assertion-panic companion for `gitignore::Gitignore::matched_path_or_any_parents`**
+
+When `self` is non-empty and stripping `self.root` still leaves a rooted path
+(e.g. matcher rooted at `/repo` queried with `/outside/file`), Rust asserts
+`!path.has_root()` and the extracted `massert` fails with `fail .panic`.
+Claim: `conditional` on `h_inv`, `h_nonempty`, `h_rooted`, `h_asref`, `h_gs`,
+`h_std`, and `h_sh0`. -/
+theorem Gitignore.matched_path_or_any_parents_rooted_panic {P : Type}
+    (env : IgnoreEnv) (asRefInst : AsRef P FsPath) (self : Gitignore)
+    (path : P) (p : FsPath) (is_dir : Bool)
+    (h_inv : gitignoreInvariant env self)
+    (h_nonempty : ¬ (giGlobs self).isEmpty)
+    (h_rooted : bytesHasRoot (giStrippedBytes env self (env.pathBytes p)) = true)
+    (h_asref : asRefReturns asRefInst path p)
+    (h_gs : IgnoreGlobsetExtContract env)
+    (h_std : IgnoreStdExtContract env)
+    (h_sh0 : IgnoreShared0TExtContract) :
+    Gitignore.matched_path_or_any_parents asRefInst self path is_dir =
+      fail .panic := by
   sorry
 
 -- ============================================================================
@@ -171,14 +276,21 @@ theorem Gitignore.matched_path_or_any_parents_spec {P : Type _}
 
 /-- **Spec theorem for `gitignore::GitignoreBuilder::new`**
 
-Creates a builder rooted at `root` with `case_insensitive = false`,
-`allow_unclosed_class = true`, and an empty glob list.
-Claim: `conditional` on `h_asref` and `h_ext`. -/
+Creates a builder rooted at normalized `root` (stripping any leading `"./"`)
+with an empty `GlobSetBuilder`, empty `globs`, `case_insensitive = false`, and
+`allow_unclosed_class = true`.
+Claim: `conditional` on `h_asref`, `h_gs`, `h_std`, and `h_str`. -/
 @[step]
-theorem GitignoreBuilder.new_spec {P : Type _} (asRefInst : AsRef P FsPath)
-    (root : P) (h_asref : asRefPathOk asRefInst root)
-    (h_ext : IgnoreExtContract) :
+theorem GitignoreBuilder.new_spec {P : Type} (env : IgnoreEnv)
+    (asRefInst : AsRef P FsPath) (root : P) (rp : FsPath)
+    (h_asref : asRefReturns asRefInst root rp)
+    (h_gs : IgnoreGlobsetExtContract env)
+    (h_std : IgnoreStdExtContract env)
+    (h_str : IgnoreStrExtContract env) :
     GitignoreBuilder.new asRefInst root ⦃ (result : GitignoreBuilder) =>
+      gitignoreBuilderInvariant env result ∧
+      env.pathBufBytes result.root =
+        (stripPathPrefixBytes (asciiBytes "./") (env.pathBytes rp)).getD (env.pathBytes rp) ∧
       result.globs.val = [] ∧
       result.case_insensitive = false ∧
       result.allow_unclosed_class = true ⦄ := by
@@ -186,76 +298,149 @@ theorem GitignoreBuilder.new_spec {P : Type _} (asRefInst : AsRef P FsPath)
 
 /-- **Spec theorem for `gitignore::GitignoreBuilder::build`**
 
-Compiles all added globs into a `Gitignore`, counting ignore vs whitelist rules
-so `num_ignores + num_whitelists = self.globs.val.length`.
-Claim: `conditional` on `h_gi` and `h_ext`. -/
+Compiles all added globs into a `Gitignore`. Always succeeds for an empty
+builder (preserving `self.root` and producing 0 globs); on any `Ok gi`,
+establishes `gitignoreInvariant env gi`, preserves `self.root` and exact
+ordered `self.globs`, and counts ignore vs whitelist rules individually.
+Claim: `conditional` on `h_inv`, `h_pool`, `h_gs`, `h_std`, `h_vec`, and `h_core`. -/
 @[step]
-theorem GitignoreBuilder.build_spec (self : GitignoreBuilder)
-    (h_gi : IgnoreGitignoreOpaqueContract) (h_ext : IgnoreExtContract) :
+theorem GitignoreBuilder.build_spec (env : IgnoreEnv) (self : GitignoreBuilder)
+    (h_inv : gitignoreBuilderInvariant env self)
+    (h_pool : GitignoreMatchesPoolContract env)
+    (h_gs : IgnoreGlobsetExtContract env)
+    (h_std : IgnoreStdExtContract env)
+    (h_vec : IgnoreSharedAVecExtContract)
+    (h_core : IgnoreCoreExtContract env) :
     GitignoreBuilder.build self
       ⦃ (res : core.result.Result Gitignore IgnoreError) =>
         match res with
         | .Ok gi =>
-          gi.num_ignores.val + gi.num_whitelists.val = vecLen self.globs
-        | .Err _ => True ⦄ := by
+          gitignoreInvariant env gi ∧
+          env.pathBufBytes gi.root = env.pathBufBytes self.root ∧
+          gi.globs.val = self.globs.val
+        | .Err _ => ¬ (gbGlobs self).isEmpty ⦄ := by
   sorry
 
 /-- **Spec theorem for `gitignore::GitignoreBuilder::build_global`**
 
-Reads the user's global gitignore file (if configured/present) and builds a
-`Gitignore` plus any non-fatal error.
-Claim: `conditional` on `h_gi` and `h_ext`. -/
+Resolves the global gitignore path via `gitconfig_excludes_path` (using the
+upstream `or_else` fallback chain across `$GIT_CONFIG_GLOBAL`, `~/.gitconfig`,
+XDG config, `/etc/gitconfig`, and XDG default ignore). If no path is resolved
+or the path is not an existing file, builds `self` with no error; otherwise
+loads rules from that file via `add` and builds.
+Claim: `conditional` on `h_inv`, `h_cap`, `h_gi`, and `h_ext`. -/
 @[step]
-theorem GitignoreBuilder.build_global_spec (self : GitignoreBuilder)
-    (h_gi : IgnoreGitignoreOpaqueContract) (h_ext : IgnoreExtContract) :
+theorem GitignoreBuilder.build_global_spec (env : IgnoreEnv)
+    (self : GitignoreBuilder) (h_inv : gitignoreBuilderInvariant env self)
+    (h_cap : match resolveGitconfigExcludesPure env with
+      | none => True
+      | some gp =>
+        match env.fileLines gp with
+        | none => True
+        | some ls => self.globs.length + ls.length < Usize.max)
+    (h_gi : IgnoreGitignoreOpaqueBundle env) (h_ext : IgnoreExtBundle env) :
     GitignoreBuilder.build_global self
-      ⦃ (_ : Gitignore) (_ : Option IgnoreError) => True ⦄ := by
+      ⦃ (gi : Gitignore) (err : Option IgnoreError) =>
+        gitignoreInvariant env gi ∧
+        env.pathBufBytes gi.root = env.pathBufBytes self.root ∧
+        (match resolveGitconfigExcludesPure env with
+         | none => gi.globs.val = self.globs.val ∧ err = none
+         | some gp =>
+           if !env.isFilePath gp then gi.globs.val = self.globs.val ∧ err = none
+           else True) ⦄ := by
   sorry
 
 /-- **Spec theorem for `gitignore::GitignoreBuilder::add`**
 
-Opens and parses every line of the gitignore file at `path`, collecting any
-parse or I/O errors into `Option IgnoreError`.
-Claim: `conditional` on `h_asref`, `h_gi`, and `h_ext`. -/
+Opens `path` and reads lines sequentially via finite `file_io::next_line`,
+stripping UTF-8 BOM on line 1, continuing after `InvalidData` read errors,
+stopping early on fatal non-`InvalidData` I/O errors, retaining all valid
+rules parsed before any fatal error, and collecting tagged errors in
+`Option IgnoreError`. When opening fails, leaves `self` unchanged and returns
+`some (Error::WithPath _ (Error::Io _))`.
+Note: capacity premise bounds the extracted `Usize` element count; Rust
+allocations additionally enforce `isize::MAX` byte size.
+Claim: `conditional` on `h_inv`, `h_asref`, `h_cap`, `h_gi`, and `h_ext`. -/
 @[step]
-theorem GitignoreBuilder.add_spec {P : Type _} (asRefInst : AsRef P FsPath)
-    (self : GitignoreBuilder) (path : P)
-    (h_asref : asRefPathOk asRefInst path)
-    (h_gi : IgnoreGitignoreOpaqueContract) (h_ext : IgnoreExtContract) :
+theorem GitignoreBuilder.add_spec {P : Type} (env : IgnoreEnv)
+    (asRefInst : AsRef P FsPath) (self : GitignoreBuilder) (path : P) (p : FsPath)
+    (h_inv : gitignoreBuilderInvariant env self)
+    (h_asref : asRefReturns asRefInst path p)
+    (h_cap : match env.fileLines (env.pathBytes p) with
+      | none => True
+      | some ls => self.globs.length + ls.length < Usize.max)
+    (h_gi : IgnoreGitignoreOpaqueBundle env) (h_ext : IgnoreExtBundle env) :
     GitignoreBuilder.add asRefInst self path
-      ⦃ (_ : Option IgnoreError) (_ : GitignoreBuilder) => True ⦄ := by
+      ⦃ (err : Option IgnoreError) (b : GitignoreBuilder) =>
+        gitignoreBuilderInvariant env b ∧
+        env.pathBufBytes b.root = env.pathBufBytes self.root ∧
+        (gbGlobs b).take self.globs.length = gbGlobs self ∧
+        (match env.fileLines (env.pathBytes p) with
+         | none => b = self ∧ ∃ e, err = some e ∧ errorIsIo e = true
+         | some ls =>
+           let summary := foldFileLines ls
+           b.globs.length ≤ self.globs.length + summary.addedRules.length ∧
+           (summary.errorCount > 0 → err.isSome = true)) ⦄ := by
   sorry
 
 /-- **Spec theorem for `gitignore::GitignoreBuilder::add_line`**
 
-Translates a single gitignore(5) rule line (handling comments, escapes,
-leading `!`/`/`, trailing `/`, and `**/` auto-prefix) and appends at most one
-glob on `Ok`, or returns `Err (Error::Glob ...)` on invalid syntax.
-Claim: `conditional` on `h_ext`. -/
+Parses a single gitignore(5) line according to `parseGitignoreLinePure`:
+- Comments (`#`), blank/whitespace-only lines, and bare `!` skip cleanly,
+  returning `Ok self` unchanged.
+- Non-skipped rules compile via `GlobBuilder` and append exactly one glob
+  preserving the prefix `self.globs` (or return `Err (Error::Glob ...)` on
+  invalid glob syntax, leaving `self` unchanged).
+- Backward write-back returns `gb` on `Ok gb` and restores `self` on `Err _`.
+Note: capacity premise bounds the extracted `Usize` element count; Rust
+allocations additionally enforce `isize::MAX` byte size.
+Claim: `conditional` on `h_inv`, `h_cap`, and `h_ext`. -/
 @[step]
-theorem GitignoreBuilder.add_line_spec (self : GitignoreBuilder)
-    (srcPath : Option FsPathBuf) (line : Str) (h_ext : IgnoreExtContract) :
+theorem GitignoreBuilder.add_line_spec (env : IgnoreEnv)
+    (self : GitignoreBuilder) (srcPath : Option FsPathBuf) (line : Str)
+    (h_inv : gitignoreBuilderInvariant env self)
+    (h_cap : self.globs.length < Usize.max)
+    (h_ext : IgnoreExtBundle env) :
     GitignoreBuilder.add_line self srcPath line
       ⦃ (res : core.result.Result GitignoreBuilder IgnoreError)
-        (_ : core.result.Result GitignoreBuilder IgnoreError → GitignoreBuilder) =>
-        match res with
-        | .Ok b =>
-          vecLen b.globs = vecLen self.globs ∨
-          vecLen b.globs = vecLen self.globs + 1
-        | .Err _ => True ⦄ := by
+        (back : core.result.Result GitignoreBuilder IgnoreError → GitignoreBuilder) =>
+        (∀ gb, back (.Ok gb) = gb) ∧
+        (∀ e, back (.Err e) = self) ∧
+        match parseGitignoreLinePure (env.strText line), res with
+        | .skip, .Ok b =>
+          b = self ∧ gitignoreBuilderInvariant env b
+        | .skip, .Err _ => False
+        | .rule r, .Ok b =>
+          gitignoreBuilderInvariant env b ∧
+          b.root = self.root ∧
+          (gbGlobs b).take self.globs.length = gbGlobs self ∧
+          b.globs.length = self.globs.length + 1 ∧
+          ∃ g, (gbGlobs b).getLast? = some g ∧
+            g.is_whitelist = r.isWhitelist ∧ g.is_only_dir = r.isOnlyDir
+        | .rule _, .Err e =>
+          match e with | .Glob _ _ => True | _ => False
+        | .invalid, .Ok _ => False
+        | .invalid, .Err e =>
+          match e with | .Glob _ _ => True | _ => False ⦄ := by
   sorry
 
 /-- **Spec theorem for `gitignore::GitignoreBuilder::case_insensitive`**
 
-Always succeeds (`Ok b`) with `b.case_insensitive = yes`.
+Always succeeds (`Ok { self with case_insensitive := yes }`), never returning
+`Err`, with backward write-back returning `gb` on `Ok gb` and
+`{ self with case_insensitive := yes }` on `Err _`.
 Claim: `exact`. -/
 @[step]
 theorem GitignoreBuilder.case_insensitive_spec
     (self : GitignoreBuilder) (yes : Bool) :
     GitignoreBuilder.impl.case_insensitive self yes
       ⦃ (res : core.result.Result GitignoreBuilder IgnoreError)
-        (_ : core.result.Result GitignoreBuilder IgnoreError → GitignoreBuilder) =>
-        res = .Ok { self with case_insensitive := yes } ⦄ := by
+        (back : core.result.Result GitignoreBuilder IgnoreError → GitignoreBuilder) =>
+        (match res with
+         | .Ok b => b = { self with case_insensitive := yes }
+         | .Err _ => False) ∧
+        (∀ gb, back (.Ok gb) = gb) ∧
+        (∀ e, back (.Err e) = { self with case_insensitive := yes }) ⦄ := by
   sorry
 
 /-- **Spec theorem for `gitignore::GitignoreBuilder::allow_unclosed_class`**
@@ -272,13 +457,18 @@ theorem GitignoreBuilder.allow_unclosed_class_spec
 
 /-- **Spec theorem for `gitignore::gitconfig_excludes_path`**
 
-Resolves the global gitignore path from `$GIT_CONFIG_GLOBAL` / `~/.gitconfig`
-(`core.excludesFile`) or the XDG default location.
-Claim: `conditional` on `h_gi` and `h_ext`. -/
+Resolves the global gitignore path via `resolveGitconfigExcludesPure`:
+`$GIT_CONFIG_GLOBAL`, `$HOME/.gitconfig`, `$XDG_CONFIG_HOME/git/config`
+(or `$HOME/.config/git/config`), `/etc/gitconfig`, and finally the XDG default
+`git/ignore`. Note: upstream uses `Option::or_else` fallback rather than
+replacement, so an existing `$GIT_CONFIG_GLOBAL` file lacking `excludesFile`
+falls through to user/XDG/system configs.
+Claim: `conditional` on `h_fio` and `h_ext`. -/
 @[step]
-theorem gitconfig_excludes_path_spec
-    (h_gi : IgnoreGitignoreOpaqueContract) (h_ext : IgnoreExtContract) :
-    gitconfig_excludes_path ⦃ (_ : Option FsPathBuf) => True ⦄ := by
+theorem gitconfig_excludes_path_spec (env : IgnoreEnv)
+    (h_fio : GitignoreFileIoContract env) (h_ext : IgnoreExtBundle env) :
+    gitconfig_excludes_path ⦃ (result : Option FsPathBuf) =>
+      result.map env.pathBufBytes = resolveGitconfigExcludesPure env ⦄ := by
   sorry
 
 end ignore.gitignore

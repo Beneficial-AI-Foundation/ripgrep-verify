@@ -18,7 +18,8 @@ recall Error.io_error_spec (self : IgnoreError) :
     Error.io_error self ⦃ (result : Option IoError) =>
       result = errorIoError self ⦄
 
-recall Error.into_io_error_spec (self : IgnoreError) :
+recall Error.into_io_error_spec (self : IgnoreError)
+    (h_rem : VecRemoveSingletonClause) :
     Error.into_io_error self ⦃ (result : Option IoError) =>
       result = errorIoError self ⦄
 
@@ -32,21 +33,15 @@ recall Error.from_io_error_spec (err : IoError) :
 
 recall Match.is_none_spec {T : Type _} (self : Match T) :
     Match.is_none self ⦃ (result : Bool) =>
-      match self with
-      | .None => result = true
-      | .Ignore _ | .Whitelist _ => result = false ⦄
+      result = matchIsNone self ⦄
 
 recall Match.is_ignore_spec {T : Type _} (self : Match T) :
     Match.is_ignore self ⦃ (result : Bool) =>
-      match self with
-      | .Ignore _ => result = true
-      | .None | .Whitelist _ => result = false ⦄
+      result = matchIsIgnore self ⦄
 
 recall Match.is_whitelist_spec {T : Type _} (self : Match T) :
     Match.is_whitelist self ⦃ (result : Bool) =>
-      match self with
-      | .Whitelist _ => result = true
-      | .None | .Ignore _ => result = false ⦄
+      result = matchIsWhitelist self ⦄
 
 recall Match.invert_spec {T : Type _} (self : Match T) :
     Match.invert self ⦃ (result : Match T) =>
@@ -58,7 +53,10 @@ recall Match.inner_spec {T : Type _} (self : Match T) :
 
 recall Match.map_spec {T U F : Type _} (fnInst : FnOnceTy F T U)
     (self : Match T) (f : F)
-    (h_f : ∀ t : T, ∃ u : U, fnInst.call_once f t ⦃ (r : U) => r = u ⦄) :
+    (h_f : match self with
+      | .None => True
+      | .Ignore t | .Whitelist t =>
+        ∃ u : U, fnInst.call_once f t ⦃ (r : U) => r = u ⦄) :
     Match.map fnInst self f ⦃ (result : Match U) =>
       match self with
       | .None => result = .None
