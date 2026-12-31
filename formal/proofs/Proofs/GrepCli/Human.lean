@@ -11,7 +11,7 @@ Covers the public API of `crates/cli/src/human.rs`:
 -/
 
 open Aeneas Aeneas.Std Result
-open Specs.GrepCli
+open Specs.Utf8 Specs.GrepCli
 
 namespace grep_cli
 

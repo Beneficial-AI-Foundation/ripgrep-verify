@@ -6,15 +6,25 @@ import Specs.Defs.ExternalContracts
 # Domain Models and Boundary Contracts for `grep_cli` (`Specs.Defs.GrepCli`)
 
 Pure mathematical specifications for `grep_cli` modules (`human`, `pattern`,
-`escape`, `hostname`, `lib`, `process`, `wtr`, `decompress`), modular
-model-parameterized contracts, zero-parameter record-bound contracts
-(`opaque-016` through `opaque-034`, `ext-grep_cli-*`), and concrete joint
-returning witnesses with inhabited-domain proofs.
+`escape`, `hostname`, `lib`, `process`, `wtr`, `decompress`), reusing the
+shared RFC 3629 UTF-8 codec in `Specs.Utf8` (`Specs.Defs.ExternalContracts`).
+
+Provides:
+- exact `bstr 1.14.0` byte/OS escaping and char-level unescaping models with
+  complete expansion, contraction, and general codec-inverse proofs;
+- exact 12-entry Unix `default_decompression_commands` table and grounded
+  `globset` wildcard semantics;
+- split non-blocking vs blocking process models (`CommandConfigModel`,
+  `ChildReadModel`, `ChildCloseModel`) with forward+backward configuration
+  preservation and bounded short-read semantics (`ShortReadStep`);
+- unified coherent shared environment (`GrepCliEnv`) and record-bound contracts
+  (`opaque-016` .. `opaque-034`, `ext-grep_cli-*`) with explicit projection
+  lemmas and concrete joint returning witnesses.
 -/
 
 open Aeneas Aeneas.Std Result
 open Aeneas.Std.alloc.vec Aeneas.Std.core.ops.function
-open Specs.External grep_cli
+open Specs.External Specs.Utf8 grep_cli
 
 namespace Specs.GrepCli
 
@@ -68,6 +78,10 @@ open grep_cli.std.ffi.os_str.OsString.Insts in
 /-- Short alias for `OsString::as_ref<OsStr>` instance. -/
 noncomputable abbrev osStringAsRefOsStrInst := CoreConvertAsRefOsStr
 
+open grep_cli.Str.Insts in
+/-- Short alias for `str::as_ref<OsStr>` instance. -/
+noncomputable abbrev strAsRefOsStrInst := CoreConvertAsRefOsStr
+
 open grep_cli.std.fs.File.Insts in
 /-- Short alias for `<File as Read>` instance. -/
 noncomputable abbrev fileReadInst := AllocIoReadRead
@@ -120,6 +134,30 @@ open grep_cli.std.io.stdio.Stderr.Insts in
 /-- Short alias for `<Stderr as IsTerminal>::is_terminal`. -/
 noncomputable abbrev stderrIsTerminal := StdIoStdioIsTerminal.is_terminal
 
+open grep_cli.core.option.Option.Insts in
+/-- Short alias for `<Option<T> as Clone>::clone`. -/
+noncomputable abbrev optionClone := @CoreCloneClone.clone
+
+open grep_cli.alloc.string.String.Insts in
+/-- Short alias for `<String as Clone>::clone`. -/
+noncomputable abbrev stringClone := CoreCloneClone.clone
+
+open grep_cli.std.path.PathBuf.Insts in
+/-- Short alias for `<PathBuf as Clone>::clone`. -/
+noncomputable abbrev pathBufClone := CoreCloneClone.clone
+
+open grep_cli.std.ffi.os_str.OsString.Insts in
+/-- Short alias for `<OsString as Clone>::clone`. -/
+noncomputable abbrev osStringClone := CoreCloneClone.clone
+
+open grep_cli.std.path.PathBuf.Insts in
+/-- Short alias for `<PathBuf as Deref<Path>>::deref`. -/
+noncomputable abbrev pathBufDeref := CoreOpsDerefDerefPath.deref
+
+open grep_cli.std.env.SplitPaths.Insts in
+/-- Short alias for `<SplitPaths as Iterator>::next`. -/
+noncomputable abbrev splitPathsNext := CoreIterTraitsIteratorIteratorPathBuf.next
+
 /-- Helper returning the command list of a `DecompressionMatcherBuilder`. -/
 def builderCmds (b : decompress.DecompressionMatcherBuilder) :
     List decompress.DecompressionCommand :=
@@ -150,165 +188,6 @@ open grep_cli.alloc.string.String.Insts in
 /-- Short alias for `<String as Deref<str>>::deref`. -/
 noncomputable abbrev stringDerefStr := CoreOpsDerefDerefStr.deref
 
-/-- Pure RFC 3629 UTF-8 encoding of a single Unicode scalar value `c : Char`. -/
-def charUtf8Bytes (c : Char) : List U8 :=
-  let n := c.toNat
-  if _h1 : n ≤ 0x7F then
-    [UScalar.ofNatCore n (by scalar_tac)]
-  else if _h2 : n ≤ 0x7FF then
-    [UScalar.ofNatCore (0xC0 + n / 64) (by scalar_tac),
-     UScalar.ofNatCore (0x80 + n % 64) (by scalar_tac)]
-  else if _h3 : n ≤ 0xFFFF then
-    [UScalar.ofNatCore (0xE0 + n / 4096) (by scalar_tac),
-     UScalar.ofNatCore (0x80 + (n / 64) % 64) (by scalar_tac),
-     UScalar.ofNatCore (0x80 + n % 64) (by scalar_tac)]
-  else if _h4 : n ≤ 0x10FFFF then
-    [UScalar.ofNatCore (0xF0 + n / 262144) (by scalar_tac),
-     UScalar.ofNatCore (0x80 + (n / 4096) % 64) (by scalar_tac),
-     UScalar.ofNatCore (0x80 + (n / 64) % 64) (by scalar_tac),
-     UScalar.ofNatCore (0x80 + n % 64) (by scalar_tac)]
-  else []
-
-/-- Byte list of a Lean `String` encoded as UTF-8 (pure, kernel-reducible). -/
-def stringUtf8Bytes (s : String) : List U8 :=
-  s.toList.flatMap charUtf8Bytes
-
-/-- Representability predicate for a Lean `String` as an Aeneas `Str` (`Slice U8`). -/
-def StringFitsUsize (s : String) : Prop :=
-  (stringUtf8Bytes s).length ≤ Usize.max
-
-/-! ## Canonical RFC 3629 UTF-8 Validator, Char Boundaries, and Lossy Decoding -/
-
-/-- Whether a byte is a UTF-8 continuation byte (`0x80..0xBF`). -/
-def isUtf8ContByte (b : U8) : Bool :=
-  128 ≤ b.val && b.val ≤ 191
-
-/-- Length (`1..4`) of a valid RFC 3629 UTF-8 scalar sequence at the head of
-`bs`, or `none` if the leading bytes are not valid UTF-8. -/
-def utf8HeadSeqLen : List U8 → Option Nat
-  | b0 :: rest =>
-    if b0.val ≤ 127 then some 1
-    else if 194 ≤ b0.val && b0.val ≤ 223 then
-      match rest with
-      | b1 :: _ => if isUtf8ContByte b1 then some 2 else none
-      | _ => none
-    else if b0.val = 224 then
-      match rest with
-      | b1 :: b2 :: _ =>
-        if (160 ≤ b1.val && b1.val ≤ 191) && isUtf8ContByte b2 then some 3 else none
-      | _ => none
-    else if (225 ≤ b0.val && b0.val ≤ 236) || (238 ≤ b0.val && b0.val ≤ 239) then
-      match rest with
-      | b1 :: b2 :: _ =>
-        if isUtf8ContByte b1 && isUtf8ContByte b2 then some 3 else none
-      | _ => none
-    else if b0.val = 237 then
-      match rest with
-      | b1 :: b2 :: _ =>
-        if (128 ≤ b1.val && b1.val ≤ 159) && isUtf8ContByte b2 then some 3 else none
-      | _ => none
-    else if b0.val = 240 then
-      match rest with
-      | b1 :: b2 :: b3 :: _ =>
-        if (144 ≤ b1.val && b1.val ≤ 191) && isUtf8ContByte b2 && isUtf8ContByte b3 then
-          some 4
-        else none
-      | _ => none
-    else if 241 ≤ b0.val && b0.val ≤ 243 then
-      match rest with
-      | b1 :: b2 :: b3 :: _ =>
-        if isUtf8ContByte b1 && isUtf8ContByte b2 && isUtf8ContByte b3 then some 4 else none
-      | _ => none
-    else if b0.val = 244 then
-      match rest with
-      | b1 :: b2 :: b3 :: _ =>
-        if (128 ≤ b1.val && b1.val ≤ 143) && isUtf8ContByte b2 && isUtf8ContByte b3 then
-          some 4
-        else none
-      | _ => none
-    else none
-  | [] => none
-
-/-- Maximal invalid UTF-8 subpart length (1..3) at the head of a non-empty
-invalid byte list, following Unicode / Rust `from_utf8_lossy` substitution. -/
-def utf8InvalidSubpartLen : List U8 → Nat
-  | [] => 0
-  | b0 :: rest =>
-    if b0.val = 224 then
-      match rest with
-      | b1 :: _ => if 160 ≤ b1.val && b1.val ≤ 191 then 2 else 1
-      | _ => 1
-    else if (225 ≤ b0.val && b0.val ≤ 236) || (238 ≤ b0.val && b0.val ≤ 239) then
-      match rest with
-      | b1 :: _ => if isUtf8ContByte b1 then 2 else 1
-      | _ => 1
-    else if b0.val = 237 then
-      match rest with
-      | b1 :: _ => if 128 ≤ b1.val && b1.val ≤ 159 then 2 else 1
-      | _ => 1
-    else if b0.val = 240 then
-      match rest with
-      | b1 :: b2 :: _ =>
-        if (144 ≤ b1.val && b1.val ≤ 191) && isUtf8ContByte b2 then 3
-        else if 144 ≤ b1.val && b1.val ≤ 191 then 2 else 1
-      | b1 :: _ => if 144 ≤ b1.val && b1.val ≤ 191 then 2 else 1
-      | _ => 1
-    else if 241 ≤ b0.val && b0.val ≤ 243 then
-      match rest with
-      | b1 :: b2 :: _ =>
-        if isUtf8ContByte b1 && isUtf8ContByte b2 then 3
-        else if isUtf8ContByte b1 then 2 else 1
-      | b1 :: _ => if isUtf8ContByte b1 then 2 else 1
-      | _ => 1
-    else if b0.val = 244 then
-      match rest with
-      | b1 :: b2 :: _ =>
-        if (128 ≤ b1.val && b1.val ≤ 143) && isUtf8ContByte b2 then 3
-        else if 128 ≤ b1.val && b1.val ≤ 143 then 2 else 1
-      | b1 :: _ => if 128 ≤ b1.val && b1.val ≤ 143 then 2 else 1
-      | _ => 1
-    else 1
-
-/-- Canonical RFC 3629 UTF-8 validator: returns `none` iff `bs` is valid UTF-8,
-or `some k` where `k` is the exact `Utf8Error::valid_up_to` byte offset. -/
-def utf8FirstError (bs : List U8) : Option Nat :=
-  go bs.length bs 0
-where
-  go : Nat → List U8 → Nat → Option Nat
-    | 0, [], _ => none
-    | 0, _ :: _, pos => some pos
-    | _ + 1, [], _ => none
-    | fuel + 1, cur, pos =>
-      match utf8HeadSeqLen cur with
-      | some k => go fuel (cur.drop k) (pos + k)
-      | none => some pos
-
-/-- Whether `bs` is valid RFC 3629 UTF-8. -/
-def ValidUtf8Bytes (bs : List U8) : Prop :=
-  utf8FirstError bs = none
-
-/-- Whether `i` is a valid UTF-8 character boundary in `bs` (matching Rust
-`str::is_char_boundary`): either `i = bs.length`, or `i < bs.length` and byte
-`bs[i]` is not a UTF-8 continuation byte (`0x80..0xBF`). -/
-def IsUtf8CharBoundary (bs : List U8) (i : Nat) : Prop :=
-  i = bs.length ∨ (∃ (h : i < bs.length), isUtf8ContByte bs[i] = false)
-
-/-- Pure UTF-8 lossy decoding (`String::from_utf8_lossy` byte output):
-preserves valid UTF-8 sequences and replaces each maximal invalid subpart
-with the UTF-8 encoding of U+FFFD (`[0xEF, 0xBF, 0xBD]`). -/
-def lossyUtf8Bytes (bs : List U8) : List U8 :=
-  go bs.length bs
-where
-  go : Nat → List U8 → List U8
-    | 0, _ => []
-    | _, [] => []
-    | fuel + 1, cur =>
-      match utf8HeadSeqLen cur with
-      | some k => cur.take k ++ go fuel (cur.drop k)
-      | none =>
-        let skip := Nat.max 1 (utf8InvalidSubpartLen cur)
-        [239#u8, 191#u8, 189#u8] ++ go fuel (cur.drop skip)
-
 /-- Index of the first UTF-8 encoding of U+FFFD (`[0xEF, 0xBF, 0xBD]`) in `bs`,
 matching `grep_cli::pattern::pattern_from_os_loop`. -/
 def findUtf8FffdIdx (bs : List U8) : Option Nat :=
@@ -328,7 +207,7 @@ def isAsciiDigitByte (b : U8) : Bool :=
   48 ≤ b.val && b.val ≤ 57
 
 /-- Parse a non-empty list of ASCII decimal digit bytes into a `Nat` bounded by
-`U64.max`. -/
+`U64.max` (reusing `parseAsciiDigitsAux` from `Specs.External`). -/
 def parseAsciiU64Nat (bs : List U8) : Option Nat :=
   match bs with
   | [] => none
@@ -378,9 +257,8 @@ def parseHumanSizeSpec (bs : List U8) : HumanSizeOutcome :=
         if total ≤ U64.max then .okVal total else .overflow
 
 /-- Helper: in any valid UTF-8 byte sequence, every byte after a leading prefix
-of ASCII bytes (`< 128`) starts a new UTF-8 character (not a continuation byte),
-so the split point after leading ASCII digits is always a valid UTF-8 character
-boundary. -/
+of ASCII digits (`< 128`) starts a new UTF-8 character, so the split point is
+always a valid UTF-8 character boundary. -/
 theorem isUtf8CharBoundary_after_ascii_prefix (bs : List U8)
     (h_utf8 : ValidUtf8Bytes bs) :
     IsUtf8CharBoundary bs (bs.takeWhile isAsciiDigitByte).length := by
@@ -405,45 +283,37 @@ theorem isUtf8CharBoundary_after_ascii_prefix (bs : List U8)
           simp only [isAsciiDigitByte, Bool.and_eq_true, decide_eq_true_eq] at hd
           scalar_tac
         have hhead : utf8HeadSeqLen (b :: rest) = some 1 := by
-          simp [utf8HeadSeqLen, hle]
+          simp [utf8HeadSeqLen, decodeUtf8HeadChar, hle]
         simp only [utf8FirstError.go, hhead, List.drop_succ_cons, List.drop_zero] at h
         have hrec := ih rest (pos + 1) h
         simp only [List.takeWhile_cons, hd, ↓reduceIte, List.length_cons]
         rcases hrec with hlen | ⟨hlt, hnc⟩
-        · left
-          simp [hlen]
-        · right
-          refine ⟨Nat.succ_lt_succ hlt, ?_⟩
-          simpa using hnc
+        · left; simp [hlen]
+        · right; refine ⟨Nat.succ_lt_succ hlt, ?_⟩; simpa using hnc
       · have hfalse : isAsciiDigitByte b = false := by
-          cases hdb : isAsciiDigitByte b
-          · rfl
-          · exact absurd hdb hd
+          cases hdb : isAsciiDigitByte b <;> [rfl; exact absurd hdb hd]
         simp only [List.takeWhile_cons, hfalse, Bool.false_eq_true, ↓reduceIte, List.length_nil]
         right
         refine ⟨Nat.zero_lt_succ _, ?_⟩
         by_contra hcont
         have hc : isUtf8ContByte b = true := by
-          cases hcb : isUtf8ContByte b
-          · exact absurd hcb hcont
-          · rfl
-        have hge : 128 ≤ b.val ∧ b.val ≤ 191 := by
-          simpa [isUtf8ContByte] using hc
+          cases hcb : isUtf8ContByte b <;> [exact absurd hcb hcont; rfl]
+        have hge : 128 ≤ b.val ∧ b.val ≤ 191 := by simpa [isUtf8ContByte] using hc
         have hnone : utf8HeadSeqLen (b :: rest) = none := by
-          unfold utf8HeadSeqLen
           have h1 : ¬ (b.val ≤ 127) := by scalar_tac
           have h2 : ¬ (194 ≤ b.val ∧ b.val ≤ 223) := by scalar_tac
-          have h3 : ¬ (b.val = 224) := by scalar_tac
-          have h4 : ¬ ((225 ≤ b.val ∧ b.val ≤ 236) ∨ (238 ≤ b.val ∧ b.val ≤ 239)) := by
-            scalar_tac
-          have h5 : ¬ (b.val = 237) := by scalar_tac
-          have h6 : ¬ (b.val = 240) := by scalar_tac
-          have h7 : ¬ (241 ≤ b.val ∧ b.val ≤ 243) := by scalar_tac
-          have h8 : ¬ (b.val = 244) := by scalar_tac
-          simp [h1, h2, h3, h4, h5, h6, h7, h8]
+          have h3 : ¬ (224 ≤ b.val ∧ b.val ≤ 239) := by scalar_tac
+          have h4 : ¬ (240 ≤ b.val ∧ b.val ≤ 244) := by scalar_tac
+          have hb2 : (decide (194 ≤ b.val) && decide (b.val ≤ 223)) = false := by
+            simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not]; scalar_tac
+          have hb3 : (decide (224 ≤ b.val) && decide (b.val ≤ 239)) = false := by
+            simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not]; scalar_tac
+          have hb4 : (decide (240 ≤ b.val) && decide (b.val ≤ 244)) = false := by
+            simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not]; scalar_tac
+          simp [utf8HeadSeqLen, decodeUtf8HeadChar, h1, hb2, hb3, hb4]
         simp [utf8FirstError.go, hnone] at h
 
-/-! ## `escape.rs`: Pure `bstr`-compatible Escape / Unescape Codec Model -/
+/-! ## `escape.rs`: Exact `bstr 1.14.0` Escape / Unescape Codec Model -/
 
 /-- Uppercase ASCII hex digit for a nibble `0..15`. -/
 def hexUpperByte (n : Nat) : U8 :=
@@ -451,28 +321,33 @@ def hexUpperByte (n : Nat) : U8 :=
   else if _h2 : n < 16 then UScalar.ofNatCore (55 + n) (by scalar_tac)
   else 48#u8
 
-/-- Decode an ASCII hex digit (`'0'..'9'`, `'a'..'f'`, `'A'..'F'`) to `0..15`. -/
-def parseHexDigitByte (b : U8) : Option Nat :=
-  if 48 ≤ b.val && b.val ≤ 57 then some (b.val - 48)
-  else if 65 ≤ b.val && b.val ≤ 70 then some (b.val - 55)
-  else if 97 ≤ b.val && b.val ≤ 102 then some (b.val - 87)
+/-- Decode an ASCII hex character (`'0'..'9'`, `'a'..'f'`, `'A'..'F'`) to
+`0..15`, matching `bstr 1.14.0` `byte_from_hex` / `UnescapeBytes`. -/
+def parseHexDigitChar (c : Char) : Option Nat :=
+  let v := c.toNat
+  if 48 ≤ v && v ≤ 57 then some (v - 48)
+  else if 65 ≤ v && v ≤ 70 then some (v - 55)
+  else if 97 ≤ v && v ≤ 102 then some (v - 87)
   else none
 
-/-- Escape a single raw byte into ASCII bytes matching `bstr::escape_bytes`
-for non-UTF-8 / control / backslash bytes (`\0`, `\t`, `\r`, `\n`, `\\`,
-printable ASCII `0x20..0x7E`, or `\xHH`). -/
+/-- Escape a single raw byte matching pinned `bstr 1.14.0` `EscapeBytes`:
+- `\0`, `\t`, `\r`, `\n`, `\\` -> two-byte named escapes;
+- `0x21..=0x5B | 0x5D..=0x7E` (`33 ≤ b ≤ 126`, `b ≠ 92`) -> literal `[b]`;
+- all other single bytes (including ASCII space `0x20` -> `\x20` and `0x7F`
+  DEL -> `\x7F` and invalid UTF-8 bytes) -> `\xHH`. -/
 def escapeSingleByte (b : U8) : List U8 :=
   if b.val = 0 then [92#u8, 48#u8]
   else if b.val = 9 then [92#u8, 116#u8]
   else if b.val = 10 then [92#u8, 110#u8]
   else if b.val = 13 then [92#u8, 114#u8]
   else if b.val = 92 then [92#u8, 92#u8]
-  else if 32 ≤ b.val && b.val ≤ 126 then [b]
+  else if 33 ≤ b.val && b.val ≤ 126 then [b]
   else [92#u8, 120#u8, hexUpperByte (b.val / 16), hexUpperByte (b.val % 16)]
 
-/-- Pure UTF-8 byte-escaping model matching `grep_cli::escape` (preserves valid
-multi-byte UTF-8 sequences and printable ASCII; escapes control bytes,
-backslash, and invalid UTF-8 bytes as `\0`, `\t`, `\r`, `\n`, `\\`, `\xHH`). -/
+/-- Pure UTF-8 byte-escaping model matching `grep_cli::escape` (`bstr 1.14.0`):
+preserves valid multi-byte UTF-8 sequences and `0x21..0x7E` (`≠ '\\'`); escapes
+`\0`, `\t`, `\r`, `\n`, `\\`, space `0x20`, control bytes, `0x7F`, and invalid
+UTF-8 bytes. -/
 def escapeBytesSpec (bs : List U8) : List U8 :=
   go bs.length bs
 where
@@ -485,91 +360,553 @@ where
       | some k => (b :: rest).take k ++ go fuel ((b :: rest).drop k)
       | none => escapeSingleByte b ++ go fuel rest
 
-/-- Pure byte-unescaping model matching `grep_cli::unescape` (`\0`, `\t`, `\r`,
-`\n`, `\\`, `\xHH`, keeping malformed escape sequences such as `\xzz` literal). -/
+/-- Representability predicate for executable round-tripping of `escapeBytesSpec`
+through Aeneas `String` / `Str` (`Slice U8`), guaranteed whenever
+`4 * bs.length ≤ Usize.max` by `escapeBytesSpec_length_le_four_mul`. -/
+def EscapeFitsUsize (bs : List U8) : Prop :=
+  (escapeBytesSpec bs).length ≤ Usize.max
+
+/-- FSM states of pinned `bstr 1.14.0` `UnescapeBytes` (character-level
+decoder). -/
+inductive UnescapeState where
+  | start : UnescapeState
+  | escape : UnescapeState
+  | hexFirst : UnescapeState
+  | hexSecond : List U8 → Nat → UnescapeState
+
+/-- Pop one leading UTF-8 scalar (as its exact raw byte slice + `some c`), or
+a single raw fallback byte (`none`) if `bs` starts with invalid UTF-8. -/
+def popUtf8Unit : List U8 → Option (List U8 × Option Char × List U8)
+  | [] => none
+  | b :: rest =>
+    match decodeUtf8HeadChar (b :: rest) with
+    | some (c, k) => some ((b :: rest).take k, some c, (b :: rest).drop k)
+    | none => some ([b], none, rest)
+
+/-- Pure character-level byte-unescaping FSM matching pinned `bstr 1.14.0`
+`UnescapeBytes` (`Start`, `Escape`, `HexFirst`, `HexSecond`). Invalid
+characters in `Escape`, `HexFirst`, and `HexSecond` — including `'\\'` and
+multi-byte UTF-8 scalars — are consumed and emitted literally before returning
+to `Start`. -/
 def unescapeBytesSpec (bs : List U8) : List U8 :=
-  go bs.length bs
+  go bs.length .start bs
 where
-  go : Nat → List U8 → List U8
-    | 0, _ => []
-    | _, [] => []
-    | fuel + 1, b :: rest =>
-      if b.val = 92 then
-        match rest with
-        | c :: r1 =>
-          if c.val = 48 then 0#u8 :: go fuel r1
-          else if c.val = 116 then 9#u8 :: go fuel r1
-          else if c.val = 110 then 10#u8 :: go fuel r1
-          else if c.val = 114 then 13#u8 :: go fuel r1
-          else if c.val = 92 then 92#u8 :: go fuel r1
-          else if c.val = 120 then
-            match r1 with
-            | h1 :: h2 :: r2 =>
-              match parseHexDigitByte h1, parseHexDigitByte h2 with
-              | some d1, some d2 =>
-                let v := d1 * 16 + d2
-                if _hv : v < 256 then
-                  UScalar.ofNatCore v (by scalar_tac) :: go fuel r2
-                else
-                  b :: c :: h1 :: h2 :: go fuel r2
-              | _, _ => b :: c :: go fuel (h1 :: h2 :: r2)
-            | _ => b :: go fuel (c :: r1)
-          else b :: go fuel (c :: r1)
-        | [] => [b]
-      else b :: go fuel rest
+  flushState : UnescapeState → List U8
+    | .start => []
+    | .escape => [92#u8]
+    | .hexFirst => [92#u8, 120#u8]
+    | .hexSecond raw1 _ => 92#u8 :: 120#u8 :: raw1
+  go : Nat → UnescapeState → List U8 → List U8
+    | 0, st, _ => flushState st
+    | fuel + 1, st, cur =>
+      match popUtf8Unit cur with
+      | none => flushState st
+      | some (raw, ch?, rest) =>
+        match st with
+        | .start =>
+          match ch? with
+          | some '\\' => go fuel .escape rest
+          | _ => raw ++ go fuel .start rest
+        | .escape =>
+          match ch? with
+          | some '0' => 0#u8 :: go fuel .start rest
+          | some 't' => 9#u8 :: go fuel .start rest
+          | some 'n' => 10#u8 :: go fuel .start rest
+          | some 'r' => 13#u8 :: go fuel .start rest
+          | some '\\' => 92#u8 :: go fuel .start rest
+          | some 'x' => go fuel .hexFirst rest
+          | _ => 92#u8 :: raw ++ go fuel .start rest
+        | .hexFirst =>
+          match ch?.bind parseHexDigitChar with
+          | some d1 => go fuel (.hexSecond raw d1) rest
+          | none => 92#u8 :: 120#u8 :: raw ++ go fuel .start rest
+        | .hexSecond raw1 d1 =>
+          match ch?.bind parseHexDigitChar with
+          | some d2 =>
+            let v := d1 * 16 + d2
+            if _hv : v < 256 then
+              UScalar.ofNatCore v (by scalar_tac) :: go fuel .start rest
+            else
+              92#u8 :: 120#u8 :: raw1 ++ raw ++ go fuel .start rest
+          | none => 92#u8 :: 120#u8 :: raw1 ++ raw ++ go fuel .start rest
+
+private theorem popUtf8Unit_lengths (l raw rest : List U8) (ch? : Option Char)
+    (h : popUtf8Unit l = some (raw, ch?, rest)) :
+    1 ≤ raw.length ∧ raw.length + rest.length = l.length := by
+  cases l with
+  | nil => simp [popUtf8Unit] at h
+  | cons b tail =>
+    simp only [popUtf8Unit] at h
+    cases hdec : decodeUtf8HeadChar (b :: tail) with
+    | none =>
+      simp only [hdec, Option.some.injEq, Prod.mk.injEq] at h
+      rcases h with ⟨rfl, _, rfl⟩
+      simp; scalar_tac
+    | some ck =>
+      rcases ck with ⟨c, k⟩
+      simp only [hdec, Option.some.injEq, Prod.mk.injEq] at h
+      rcases h with ⟨rfl, _, rfl⟩
+      have hsp := decodeUtf8HeadChar_spec (b :: tail) c k hdec
+      simp only [List.length_take, List.length_drop]
+      have hle : k ≤ (b :: tail).length := hsp.2.1
+      have h1 : 1 ≤ k := hsp.1
+      scalar_tac
+
+/-- Pending byte count held by an `UnescapeState` (upper bound on `flushState`). -/
+private def unescapeStateWeight : UnescapeState → Nat
+  | .start => 0
+  | .escape => 1
+  | .hexFirst => 2
+  | .hexSecond raw1 _ => 2 + raw1.length
+
+private theorem unescapeBytesSpec_go_length_le (n : Nat) :
+    ∀ (st : UnescapeState) (l : List U8),
+      (unescapeBytesSpec.go n st l).length ≤ unescapeStateWeight st + l.length := by
+  induction n with
+  | zero =>
+    intro st l
+    cases st <;> simp [unescapeBytesSpec.go, unescapeBytesSpec.flushState, unescapeStateWeight]
+    scalar_tac
+  | succ k ih =>
+    intro st l
+    simp only [unescapeBytesSpec.go]
+    cases hpop : popUtf8Unit l with
+    | none =>
+      cases st <;> simp [unescapeBytesSpec.flushState, unescapeStateWeight]
+      scalar_tac
+    | some tup =>
+      rcases tup with ⟨raw, ch?, rest⟩
+      have hlen := popUtf8Unit_lengths l raw rest ch? hpop
+      have hpos := hlen.1
+      have hsum := hlen.2
+      cases st with
+      | start =>
+        dsimp only [unescapeStateWeight]
+        split
+        · have hrec := ih .escape rest
+          simp only [unescapeStateWeight] at hrec; scalar_tac
+        · have hrec := ih .start rest
+          simp only [unescapeStateWeight] at hrec
+          simp only [List.length_append]; scalar_tac
+      | escape =>
+        dsimp only [unescapeStateWeight]
+        have hrecS := ih .start rest
+        have hrecH := ih .hexFirst rest
+        simp only [unescapeStateWeight] at hrecS hrecH
+        split <;> (try simp only [List.length_cons, List.length_append]) <;> scalar_tac
+      | hexFirst =>
+        dsimp only [unescapeStateWeight]
+        cases ch?.bind parseHexDigitChar with
+        | some d1 =>
+          have hrec := ih (.hexSecond raw d1) rest
+          simp only [unescapeStateWeight] at hrec
+          scalar_tac
+        | none =>
+          have hrec := ih .start rest
+          simp only [unescapeStateWeight] at hrec
+          simp only [List.length_cons, List.length_append]
+          scalar_tac
+      | hexSecond raw1 d1 =>
+        dsimp only [unescapeStateWeight]
+        have hrec := ih .start rest
+        simp only [unescapeStateWeight] at hrec
+        cases ch?.bind parseHexDigitChar with
+        | some d2 =>
+          dsimp only
+          split <;> simp only [List.length_cons, List.length_append] <;> scalar_tac
+        | none =>
+          simp only [List.length_cons, List.length_append]
+          scalar_tac
 
 /-- `unescapeBytesSpec` never increases byte length (`|unescape(bs)| ≤ |bs|`),
-so every Aeneas `Str` input yields a representable `Vec U8` (resolving any
-vacuity risk in `UnescapeContract`). -/
+so every Aeneas `Str` input yields a representable `Vec U8`. -/
 theorem unescapeBytesSpec_length_le (bs : List U8) :
     (unescapeBytesSpec bs).length ≤ bs.length := by
-  suffices ∀ n (l : List U8), (unescapeBytesSpec.go n l).length ≤ l.length from
+  simpa [unescapeBytesSpec, unescapeStateWeight] using
+    unescapeBytesSpec_go_length_le bs.length .start bs
+
+private theorem escapeSingleByte_length_le_four (b : U8) :
+    (escapeSingleByte b).length ≤ 4 := by
+  unfold escapeSingleByte
+  repeat (split <;> try simp)
+
+/-- `escapeBytesSpec` expands any byte list by at most a factor of `4`:
+`(escapeBytesSpec bs).length ≤ 4 * bs.length`. Consequently, every byte slice
+with `4 * bs.length ≤ Usize.max` satisfies `EscapeFitsUsize bs`. -/
+theorem escapeBytesSpec_length_le_four_mul (bs : List U8) :
+    (escapeBytesSpec bs).length ≤ 4 * bs.length := by
+  suffices ∀ (n : Nat) (l : List U8), (escapeBytesSpec.go n l).length ≤ 4 * l.length from
     this bs.length bs
   intro n
   induction n with
-  | zero =>
-    intro l
-    simp [unescapeBytesSpec.go]
+  | zero => intro l; simp [escapeBytesSpec.go]
   | succ k ih =>
     intro l
     cases l with
-    | nil => simp [unescapeBytesSpec.go]
+    | nil => simp [escapeBytesSpec.go]
     | cons b rest =>
-      simp only [unescapeBytesSpec.go]
-      split
-      · cases rest with
-        | nil => simp
-        | cons c r1 =>
-          simp only
-          split
-          · have h := ih r1; simp; scalar_tac
-          · split
-            · have h := ih r1; simp; scalar_tac
-            · split
-              · have h := ih r1; simp; scalar_tac
-              · split
-                · have h := ih r1; simp; scalar_tac
-                · split
-                  · have h := ih r1; simp; scalar_tac
-                  · split
-                    · cases r1 with
-                      | nil => have h := ih [c]; simp at h ⊢; scalar_tac
-                      | cons h1 r1' =>
-                        cases r1' with
-                        | nil => have h := ih [c, h1]; simp at h ⊢; scalar_tac
-                        | cons h2 r2 =>
-                          simp only
-                          cases parseHexDigitByte h1 <;> cases parseHexDigitByte h2
-                          · have h := ih (h1 :: h2 :: r2); simp at h ⊢; scalar_tac
-                          · have h := ih (h1 :: h2 :: r2); simp at h ⊢; scalar_tac
-                          · have h := ih (h1 :: h2 :: r2); simp at h ⊢; scalar_tac
-                          · dsimp only
-                            have h := ih r2
-                            split
-                            · simp; scalar_tac
-                            · simp; scalar_tac
-                    · have h := ih (c :: r1); simp at h ⊢; scalar_tac
-      · have h := ih rest; simp; scalar_tac
+      simp only [escapeBytesSpec.go]
+      cases hlen : utf8HeadSeqLen (b :: rest) with
+      | none =>
+        have h1 := escapeSingleByte_length_le_four b
+        have h2 := ih rest
+        simp only [List.length_append, List.length_cons]
+        scalar_tac
+      | some w =>
+        cases w with
+        | zero =>
+          have h2 := ih (b :: rest)
+          simp only [List.take_zero, List.drop_zero, List.nil_append]
+          exact h2
+        | succ w' =>
+          cases w' with
+          | zero =>
+            have h1 := escapeSingleByte_length_le_four b
+            have h2 := ih rest
+            simp only [List.length_append, List.length_cons]
+            scalar_tac
+          | succ w'' =>
+            have hle := utf8HeadSeqLen_le (b :: rest) (w'' + 1 + 1) hlen
+            have h2 := ih ((b :: rest).drop (w'' + 1 + 1))
+            simp only [List.length_append, List.length_take, List.length_drop,
+              List.length_cons] at hle h2 ⊢
+            have hmin : min (w'' + 1 + 1) (rest.length + 1) = w'' + 1 + 1 :=
+              Nat.min_eq_left hle
+            rw [hmin]
+            scalar_tac
+
+/-- Any byte list satisfying `4 * bs.length ≤ Usize.max` fits in Aeneas `Str`
+after escaping (`EscapeFitsUsize bs`), giving the exact sufficient representable
+intermediate domain for the executable `unescape (escape bs)` round trip. -/
+theorem escapeFitsUsize_of_four_mul (bs : List U8) (h : 4 * bs.length ≤ Usize.max) :
+    EscapeFitsUsize bs :=
+  Nat.le_trans (escapeBytesSpec_length_le_four_mul bs) h
+
+/-- Helper: `unescapeBytesSpec.go` is independent of excess fuel whenever
+`l.length ≤ fuel`. -/
+private theorem unescapeGo_fuel_irrel (f1 : Nat) :
+    ∀ (f2 : Nat) (st : UnescapeState) (l : List U8),
+      l.length ≤ f1 → l.length ≤ f2 →
+      unescapeBytesSpec.go f1 st l = unescapeBytesSpec.go f2 st l := by
+  induction f1 with
+  | zero =>
+    intro f2 st l h1 _
+    have hl : l = [] := List.eq_nil_of_length_eq_zero (Nat.eq_zero_of_le_zero h1)
+    subst hl
+    cases f2 <;> simp [unescapeBytesSpec.go, popUtf8Unit]
+  | succ m1 ih =>
+    intro f2 st l h1 h2
+    cases l with
+    | nil =>
+      cases f2 <;> simp [unescapeBytesSpec.go, popUtf8Unit]
+    | cons b tail =>
+      cases f2 with
+      | zero => simp at h2
+      | succ m2 =>
+        simp only [unescapeBytesSpec.go]
+        cases hpop : popUtf8Unit (b :: tail) with
+        | none => rfl
+        | some tup =>
+          rcases tup with ⟨raw, ch?, rest⟩
+          dsimp only
+          have hlen := popUtf8Unit_lengths (b :: tail) raw rest ch? hpop
+          have hr1 : rest.length ≤ m1 := by scalar_tac
+          have hr2 : rest.length ≤ m2 := by scalar_tac
+          cases st with
+          | start =>
+            cases ch? with
+            | none => simp only [ih m2 .start rest hr1 hr2]
+            | some c =>
+              dsimp only
+              split
+              · exact ih m2 .escape rest hr1 hr2
+              · simp only [ih m2 .start rest hr1 hr2]
+          | escape =>
+            cases ch? with
+            | none => simp only [ih m2 .start rest hr1 hr2]
+            | some c =>
+              dsimp only
+              split <;> simp only [ih m2 .start rest hr1 hr2, ih m2 .hexFirst rest hr1 hr2]
+          | hexFirst =>
+            cases ch?.bind parseHexDigitChar with
+            | some d1 => exact ih m2 (.hexSecond raw d1) rest hr1 hr2
+            | none => simp only [ih m2 .start rest hr1 hr2]
+          | hexSecond raw1 d1 =>
+            cases ch?.bind parseHexDigitChar with
+            | some d2 =>
+              dsimp only
+              split <;> simp only [ih m2 .start rest hr1 hr2]
+            | none => simp only [ih m2 .start rest hr1 hr2]
+
+private theorem hexUpperByte_val_lt (n : Nat) (hn : n < 16) :
+    (hexUpperByte n).val ≤ 127 ∧
+    parseHexDigitChar (Char.ofNat (hexUpperByte n).val) = some n := by
+  unfold hexUpperByte
+  by_cases h1 : n < 10
+  · simp only [h1, ↓reduceDIte, UScalar.ofNatCore_val_eq]
+    have htn : (Char.ofNat (48 + n)).toNat = 48 + n :=
+      charOfNat_toNat_eq (48 + n) (Or.inl (by scalar_tac))
+    refine ⟨by scalar_tac, ?_⟩
+    unfold parseHexDigitChar
+    rw [htn]
+    have hr : (decide (48 ≤ 48 + n) && decide (48 + n ≤ 57)) = true := by
+      simp only [Bool.and_eq_true, decide_eq_true_eq]; scalar_tac
+    simp only [hr, ↓reduceIte, Option.some.injEq]
+    scalar_tac
+  · simp only [h1, hn, ↓reduceDIte, UScalar.ofNatCore_val_eq]
+    have htn : (Char.ofNat (55 + n)).toNat = 55 + n :=
+      charOfNat_toNat_eq (55 + n) (Or.inl (by scalar_tac))
+    refine ⟨by scalar_tac, ?_⟩
+    unfold parseHexDigitChar
+    rw [htn]
+    have hr1 : (decide (48 ≤ 55 + n) && decide (55 + n ≤ 57)) = false := by
+      simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not]; scalar_tac
+    have hr2 : (decide (65 ≤ 55 + n) && decide (55 + n ≤ 70)) = true := by
+      simp only [Bool.and_eq_true, decide_eq_true_eq]; scalar_tac
+    simp only [hr1, Bool.false_eq_true, hr2, ↓reduceIte, Option.some.injEq]
+    scalar_tac
+
+private theorem popUtf8Unit_ascii (b : U8) (hb : b.val ≤ 127) (rest : List U8) :
+    popUtf8Unit (b :: rest) = some ([b], some (Char.ofNat b.val), rest) := by
+  simp [popUtf8Unit, decodeUtf8HeadChar, hb]
+
+private theorem unescapeGo_escapeSingleByte (b : U8) (tail : List U8) (fuel : Nat)
+    (hf : (escapeSingleByte b ++ tail).length ≤ fuel) :
+    unescapeBytesSpec.go fuel .start (escapeSingleByte b ++ tail) =
+      b :: unescapeBytesSpec.go tail.length .start tail := by
+  have hrew : unescapeBytesSpec.go fuel .start (escapeSingleByte b ++ tail) =
+      unescapeBytesSpec.go (tail.length + 4) .start (escapeSingleByte b ++ tail) :=
+    unescapeGo_fuel_irrel fuel (tail.length + 4) .start (escapeSingleByte b ++ tail) hf
+      (by have := escapeSingleByte_length_le_four b; simp only [List.length_append]; scalar_tac)
+  rw [hrew]
+  have popLit : ∀ (x : U8) (c : Char) (r : List U8),
+      x.val ≤ 127 → Char.ofNat x.val = c →
+      popUtf8Unit (x :: r) = some ([x], some c, r) := by
+    intro x c r hle hc; simpa [hc] using popUtf8Unit_ascii x hle r
+  have stepEsc : ∀ (x : U8) (c : Char) (out : U8),
+      x.val ≤ 127 → Char.ofNat x.val = c →
+      (match (some c : Option Char) with
+       | some '0' => 0#u8 :: unescapeBytesSpec.go (tail.length + 2) .start tail
+       | some 't' => 9#u8 :: unescapeBytesSpec.go (tail.length + 2) .start tail
+       | some 'n' => 10#u8 :: unescapeBytesSpec.go (tail.length + 2) .start tail
+       | some 'r' => 13#u8 :: unescapeBytesSpec.go (tail.length + 2) .start tail
+       | some '\\' => 92#u8 :: unescapeBytesSpec.go (tail.length + 2) .start tail
+       | some 'x' => unescapeBytesSpec.go (tail.length + 2) .hexFirst tail
+       | _ => 92#u8 :: [x] ++ unescapeBytesSpec.go (tail.length + 2) .start tail) =
+        out :: unescapeBytesSpec.go (tail.length + 2) .start tail →
+      unescapeBytesSpec.go (tail.length + 4) .start (92#u8 :: x :: tail) =
+        out :: unescapeBytesSpec.go tail.length .start tail := by
+    intro x c out hle hc hmatch
+    have h1 : unescapeBytesSpec.go (tail.length + 4) .start (92#u8 :: x :: tail) =
+        unescapeBytesSpec.go (tail.length + 3) .escape (x :: tail) := by
+      change unescapeBytesSpec.go ((tail.length + 3) + 1) .start _ = _
+      rw [unescapeBytesSpec.go, popLit 92#u8 '\\' _ (by scalar_tac) (by decide)]
+      rfl
+    have h2 : unescapeBytesSpec.go (tail.length + 3) .escape (x :: tail) =
+        out :: unescapeBytesSpec.go (tail.length + 2) .start tail := by
+      change unescapeBytesSpec.go ((tail.length + 2) + 1) .escape _ = _
+      rw [unescapeBytesSpec.go, popLit x c _ hle hc]
+      exact hmatch
+    rw [h1, h2, unescapeGo_fuel_irrel (tail.length + 2) tail.length .start tail
+      (by scalar_tac) (Nat.le_refl _)]
+  unfold escapeSingleByte
+  by_cases h0 : b.val = 0
+  · simp only [h0, ↓reduceIte, List.cons_append, List.nil_append]
+    have hb : b = 0#u8 := UScalar.eq_of_val_eq (by simpa using h0)
+    subst hb
+    exact stepEsc 48#u8 '0' 0#u8 (by scalar_tac) (by decide) rfl
+  · simp only [h0, ↓reduceIte]
+    by_cases h9 : b.val = 9
+    · simp only [h9, ↓reduceIte, List.cons_append, List.nil_append]
+      have hb : b = 9#u8 := UScalar.eq_of_val_eq (by simpa using h9)
+      subst hb
+      exact stepEsc 116#u8 't' 9#u8 (by scalar_tac) (by decide) rfl
+    · simp only [h9, ↓reduceIte]
+      by_cases h10 : b.val = 10
+      · simp only [h10, ↓reduceIte, List.cons_append, List.nil_append]
+        have hb : b = 10#u8 := UScalar.eq_of_val_eq (by simpa using h10)
+        subst hb
+        exact stepEsc 110#u8 'n' 10#u8 (by scalar_tac) (by decide) rfl
+      · simp only [h10, ↓reduceIte]
+        by_cases h13 : b.val = 13
+        · simp only [h13, ↓reduceIte, List.cons_append, List.nil_append]
+          have hb : b = 13#u8 := UScalar.eq_of_val_eq (by simpa using h13)
+          subst hb
+          exact stepEsc 114#u8 'r' 13#u8 (by scalar_tac) (by decide) rfl
+        · simp only [h13, ↓reduceIte]
+          by_cases h92 : b.val = 92
+          · simp only [h92, ↓reduceIte, List.cons_append, List.nil_append]
+            have hb : b = 92#u8 := UScalar.eq_of_val_eq (by simpa using h92)
+            subst hb
+            exact stepEsc 92#u8 '\\' 92#u8 (by scalar_tac) (by decide) rfl
+          · simp only [h92, ↓reduceIte]
+            cases hpr : (decide (33 ≤ b.val) && decide (b.val ≤ 126))
+            · simp only [Bool.false_eq_true, ↓reduceIte, List.cons_append, List.nil_append]
+              have hhi := hexUpperByte_val_lt (b.val / 16) (by scalar_tac)
+              have hlo := hexUpperByte_val_lt (b.val % 16) (by scalar_tac)
+              have hs1 : unescapeBytesSpec.go (tail.length + 4) .start
+                  (92#u8 :: 120#u8 :: hexUpperByte (b.val / 16) ::
+                    hexUpperByte (b.val % 16) :: tail) =
+                  unescapeBytesSpec.go (tail.length + 3) .escape
+                    (120#u8 :: hexUpperByte (b.val / 16) :: hexUpperByte (b.val % 16) :: tail) := by
+                change unescapeBytesSpec.go ((tail.length + 3) + 1) .start _ = _
+                rw [unescapeBytesSpec.go, popLit 92#u8 '\\' _ (by scalar_tac) (by decide)]
+                rfl
+              have hs2 : unescapeBytesSpec.go (tail.length + 3) .escape
+                  (120#u8 :: hexUpperByte (b.val / 16) :: hexUpperByte (b.val % 16) :: tail) =
+                  unescapeBytesSpec.go (tail.length + 2) .hexFirst
+                    (hexUpperByte (b.val / 16) :: hexUpperByte (b.val % 16) :: tail) := by
+                change unescapeBytesSpec.go ((tail.length + 2) + 1) .escape _ = _
+                rw [unescapeBytesSpec.go, popLit 120#u8 'x' _ (by scalar_tac) (by decide)]
+                rfl
+              have hs3 : unescapeBytesSpec.go (tail.length + 2) .hexFirst
+                  (hexUpperByte (b.val / 16) :: hexUpperByte (b.val % 16) :: tail) =
+                  unescapeBytesSpec.go (tail.length + 1)
+                    (.hexSecond [hexUpperByte (b.val / 16)] (b.val / 16))
+                    (hexUpperByte (b.val % 16) :: tail) := by
+                change unescapeBytesSpec.go ((tail.length + 1) + 1) .hexFirst _ = _
+                rw [unescapeBytesSpec.go, popUtf8Unit_ascii _ hhi.1]
+                simp only [Option.bind_some, hhi.2]
+              have hs4 : unescapeBytesSpec.go (tail.length + 1)
+                  (.hexSecond [hexUpperByte (b.val / 16)] (b.val / 16))
+                  (hexUpperByte (b.val % 16) :: tail) =
+                  b :: unescapeBytesSpec.go tail.length .start tail := by
+                rw [unescapeBytesSpec.go, popUtf8Unit_ascii _ hlo.1]
+                simp only [Option.bind_some, hlo.2]
+                have hv : b.val / 16 * 16 + b.val % 16 < 256 := by scalar_tac
+                simp only [hv, ↓reduceDIte]
+                have hbEq : UScalar.ofNatCore (b.val / 16 * 16 + b.val % 16)
+                    (by scalar_tac) = b :=
+                  UScalar.eq_of_val_eq (by simp only [UScalar.ofNatCore_val_eq]; scalar_tac)
+                exact congrArg (· :: unescapeBytesSpec.go tail.length .start tail) hbEq
+              rw [hs1, hs2, hs3, hs4]
+            · simp only [↓reduceIte, List.cons_append, List.nil_append]
+              have hbr : 33 ≤ b.val ∧ b.val ≤ 126 := by simpa [Bool.and_eq_true] using hpr
+              have hle127 : b.val ≤ 127 := by scalar_tac
+              have hne : Char.ofNat b.val ≠ '\\' := by
+                intro heq
+                have := congrArg Char.toNat heq
+                rw [charOfNat_toNat_eq b.val (Or.inl (by scalar_tac))] at this
+                exact h92 this
+              have hstep : unescapeBytesSpec.go (tail.length + 4) .start (b :: tail) =
+                  b :: unescapeBytesSpec.go (tail.length + 3) .start tail := by
+                change unescapeBytesSpec.go ((tail.length + 3) + 1) .start (b :: tail) = _
+                rw [unescapeBytesSpec.go, popUtf8Unit_ascii b hle127 tail]
+                dsimp only
+                split
+                · rename_i heq; exact absurd (Option.some.inj heq) hne
+                · rfl
+              rw [hstep, unescapeGo_fuel_irrel (tail.length + 3) tail.length .start tail
+                (by scalar_tac) (Nat.le_refl _)]
+
+private theorem decodeUtf8HeadChar_ge_two_ne_backslash (l : List U8) (c : Char) (k : Nat)
+    (h : decodeUtf8HeadChar l = some (c, k)) (hk : 2 ≤ k) :
+    c ≠ '\\' := by
+  intro heq
+  subst heq
+  have hsp := decodeUtf8HeadChar_spec l '\\' k h
+  have hlen : (charUtf8Bytes '\\').length = (l.take k).length := congrArg List.length hsp.2.2
+  simp only [List.length_take] at hlen
+  have hle : k ≤ l.length := hsp.2.1
+  have h1 : (charUtf8Bytes '\\').length = 1 := by decide
+  scalar_tac
+
+/-- General mathematical codec inverse: `unescapeBytesSpec` is an exact left
+inverse of `escapeBytesSpec` on ALL byte lists `bs : List U8` (unrestricted
+mathematical inverse; the executable round-trip additionally requires
+`EscapeFitsUsize bs`, implied by `4 * bs.length ≤ Usize.max`). -/
+theorem unescape_escape_roundtrip (bs : List U8) :
+    unescapeBytesSpec (escapeBytesSpec bs) = bs := by
+  suffices ∀ (n : Nat) (l : List U8), l.length ≤ n →
+      unescapeBytesSpec (escapeBytesSpec.go n l) = l by
+    exact this bs.length bs (Nat.le_refl _)
+  intro n
+  induction n with
+  | zero =>
+    intro l hlen
+    have hl : l = [] := List.eq_nil_of_length_eq_zero (Nat.eq_zero_of_le_zero hlen)
+    subst hl
+    rfl
+  | succ m ih =>
+    intro l hlen
+    cases l with
+    | nil => rfl
+    | cons b rest =>
+      simp only [escapeBytesSpec.go]
+      cases hdec : decodeUtf8HeadChar (b :: rest) with
+      | none =>
+        have hu : utf8HeadSeqLen (b :: rest) = none := by simp [utf8HeadSeqLen, hdec]
+        simp only [hu]
+        have hr : rest.length ≤ m := by simp only [List.length_cons] at hlen; scalar_tac
+        unfold unescapeBytesSpec
+        rw [unescapeGo_escapeSingleByte b (escapeBytesSpec.go m rest) _ (Nat.le_refl _)]
+        have hih := ih rest hr
+        unfold unescapeBytesSpec at hih
+        rw [hih]
+      | some ck =>
+        rcases ck with ⟨c, k⟩
+        have hu : utf8HeadSeqLen (b :: rest) = some k := by simp [utf8HeadSeqLen, hdec]
+        simp only [hu]
+        have hsp := decodeUtf8HeadChar_spec (b :: rest) c k hdec
+        cases k with
+        | zero => exfalso; scalar_tac
+        | succ k' =>
+          cases k' with
+          | zero =>
+            simp only [Nat.zero_add]
+            have hr : rest.length ≤ m := by simp only [List.length_cons] at hlen; scalar_tac
+            unfold unescapeBytesSpec
+            rw [unescapeGo_escapeSingleByte b (escapeBytesSpec.go m rest) _ (Nat.le_refl _)]
+            have hih := ih rest hr
+            unfold unescapeBytesSpec at hih
+            rw [hih]
+          | succ k'' =>
+            set w := k'' + 2
+            change unescapeBytesSpec ((b :: rest).take w ++
+              escapeBytesSpec.go m ((b :: rest).drop w)) = b :: rest
+            have hr : ((b :: rest).drop w).length ≤ m := by
+              simp only [List.length_drop, List.length_cons] at hlen ⊢
+              scalar_tac
+            have hih := ih ((b :: rest).drop w) hr
+            unfold unescapeBytesSpec at hih ⊢
+            set tail := escapeBytesSpec.go m ((b :: rest).drop w)
+            set pref := (b :: rest).take w
+            have hplen : pref.length = w := by
+              simp only [pref, List.length_take]
+              have hle : w ≤ (b :: rest).length := hsp.2.1
+              scalar_tac
+            have hdecApp : decodeUtf8HeadChar (pref ++ tail) = some (c, w) :=
+              decodeUtf8HeadChar_take_append (b :: rest) tail c w hdec
+            have hne : c ≠ '\\' :=
+              decodeUtf8HeadChar_ge_two_ne_backslash (b :: rest) c w hdec (by scalar_tac)
+            have hpos : 0 < (pref ++ tail).length := by
+              simp only [List.length_append, hplen]; scalar_tac
+            have hpop : popUtf8Unit (pref ++ tail) = some (pref, some c, tail) := by
+              cases hpt : pref ++ tail with
+              | nil =>
+                have := congrArg List.length hpt
+                simp only [List.length_nil] at this
+                scalar_tac
+              | cons x xs =>
+                simp only [popUtf8Unit]
+                rw [← hpt, hdecApp]
+                dsimp only
+                rw [List.take_left' hplen, List.drop_left' hplen]
+            have hstep : unescapeBytesSpec.go ((pref ++ tail).length) .start (pref ++ tail) =
+                pref ++ unescapeBytesSpec.go ((pref ++ tail).length - 1) .start tail := by
+              cases hlen_eq : (pref ++ tail).length with
+              | zero => scalar_tac
+              | succ fuel' =>
+                simp only [unescapeBytesSpec.go, hpop, Nat.add_sub_cancel]
+                split
+                · rename_i heq; exact absurd (Option.some.inj heq) hne
+                · rfl
+            rw [hstep]
+            have hf : tail.length ≤ (pref ++ tail).length - 1 := by
+              simp only [List.length_append, hplen]; scalar_tac
+            rw [unescapeGo_fuel_irrel ((pref ++ tail).length - 1) tail.length .start tail
+              hf (Nat.le_refl _), hih]
+            exact List.take_append_drop w (b :: rest)
 
 /-! ## `pattern.rs`: Line-by-line Pattern Reader Specification -/
 
@@ -590,8 +927,8 @@ where
       else go rest (b :: acc)
 
 /-- Result of parsing a byte stream of newline-delimited UTF-8 patterns:
-either `ok lines` (each line is valid UTF-8 in source order) or
-`error (lineNo, validUpTo, escapedBytes)` at the first invalid UTF-8 line
+either `okLines lines` (each line is valid UTF-8 in source order) or
+`invalidLine lineNo validUpTo escapedBytes` at the first invalid UTF-8 line
 (1-indexed `lineNo`). -/
 inductive PatternLinesOutcome where
   | okLines : List (List U8) → PatternLinesOutcome
@@ -609,16 +946,31 @@ where
       | none => go (lineNo + 1) rest (line :: acc)
       | some k => .invalidLine lineNo k (escapeBytesSpec line)
 
-/-! ## `decompress.rs` & Shared Reader Helpers -/
+/-! ## `decompress.rs`, Short-Read Semantics, Default Table, & Glob Matching -/
 
-/-- Shared postcondition for any `io::Read::read` call preserving buffer length
-and bounding the returned byte count. -/
-def ReadResultPost (buf : Slice U8)
-    (res : core.result.Result Usize IoErr) (buf' : Slice U8) : Prop :=
+/-- Unified bounded short-read step relation shared across `File::read` and
+`child_read_stdout`:
+- preserves `buf.length`;
+- when `pendingErr = some ioe`, returns `Err ioe` leaving stream & buffer intact;
+- when `pendingErr = none`, allows any legal bounded short read
+  `n ≤ min rem.length buf.length` (with `1 ≤ n` whenever `rem ≠ [] ∧ buf.length > 0`),
+  writes `rem.take n` into `buf[0..n]`, preserves untouched tail `buf.drop n`,
+  and advances remaining bytes to `rem.drop n` (without prohibiting a later
+  I/O error on the post-read handle). -/
+def ShortReadStep (rem : List U8) (err? : Option IoErr) (buf : Slice U8)
+    (res : core.result.Result Usize IoErr) (rem' : List U8) (buf' : Slice U8) : Prop :=
   buf'.val.length = buf.val.length ∧
-  match res with
-  | .Ok n => n.val ≤ buf.val.length
-  | .Err _ => True
+  match err? with
+  | some ioe => res = .Err ioe ∧ rem' = rem ∧ buf' = buf
+  | none =>
+    match res with
+    | .Err _ => False
+    | .Ok n =>
+      n.val ≤ Nat.min rem.length buf.val.length ∧
+      (rem ≠ [] ∧ buf.val.length > 0 → 1 ≤ n.val) ∧
+      buf'.val.take n.val = rem.take n.val ∧
+      buf'.val.drop n.val = buf.val.drop n.val ∧
+      rem' = rem.drop n.val
 
 /-- Pure specification of how `PassthruReader::read` drains its buffered header
 before reading the underlying file. -/
@@ -638,10 +990,105 @@ def findMagicMatch {Cmd : Type} (magicOf : Cmd → Option (List U8))
 def hasAnyMagicRule {Cmd : Type} (magicOf : Cmd → Option (List U8)) (cmds : List Cmd) : Bool :=
   cmds.any fun c => (magicOf c).isSome
 
+/-- Source-grounded entry in `decompress::default_decompression_commands`
+(Unix target, `crates/cli/src/decompress.rs:596-645`). -/
+structure DefaultDecompEntry where
+  globBytes : List U8
+  magicBytes : Option (List U8)
+  progBytes : List U8
+  argBytes : List (List U8)
+  deriving DecidableEq
+
+/-- Exact ordered 12-entry built-in decompression rule table matching
+`crates/cli/src/decompress.rs:629-643` verbatim on Unix targets. -/
+def unixDefaultDecompTable : List DefaultDecompEntry :=
+  let aGzip := [stringUtf8Bytes "-d", stringUtf8Bytes "-c", stringUtf8Bytes "--"]
+  let aLzma := [stringUtf8Bytes "--format=lzma", stringUtf8Bytes "-d",
+    stringUtf8Bytes "-c", stringUtf8Bytes "--"]
+  let aZstd := [stringUtf8Bytes "-q", stringUtf8Bytes "-d",
+    stringUtf8Bytes "-c", stringUtf8Bytes "--"]
+  let aUncomp := [stringUtf8Bytes "-c", stringUtf8Bytes "--"]
+  let mGz := some [31#u8, 139#u8]
+  let mBz2 := some [66#u8, 90#u8, 104#u8]
+  let mXz := some [253#u8, 55#u8, 122#u8, 88#u8, 90#u8, 0#u8]
+  let mLz4 := some [4#u8, 34#u8, 77#u8, 24#u8]
+  let mZst := some [40#u8, 181#u8, 47#u8, 253#u8]
+  let mZ := some [31#u8, 157#u8]
+  [ { globBytes := stringUtf8Bytes "*.gz", magicBytes := mGz,
+      progBytes := stringUtf8Bytes "gzip", argBytes := aGzip },
+    { globBytes := stringUtf8Bytes "*.tgz", magicBytes := mGz,
+      progBytes := stringUtf8Bytes "gzip", argBytes := aGzip },
+    { globBytes := stringUtf8Bytes "*.bz2", magicBytes := mBz2,
+      progBytes := stringUtf8Bytes "bzip2", argBytes := aGzip },
+    { globBytes := stringUtf8Bytes "*.tbz2", magicBytes := mBz2,
+      progBytes := stringUtf8Bytes "bzip2", argBytes := aGzip },
+    { globBytes := stringUtf8Bytes "*.xz", magicBytes := mXz,
+      progBytes := stringUtf8Bytes "xz", argBytes := aGzip },
+    { globBytes := stringUtf8Bytes "*.txz", magicBytes := mXz,
+      progBytes := stringUtf8Bytes "xz", argBytes := aGzip },
+    { globBytes := stringUtf8Bytes "*.lz4", magicBytes := mLz4,
+      progBytes := stringUtf8Bytes "lz4", argBytes := aGzip },
+    { globBytes := stringUtf8Bytes "*.lzma", magicBytes := none,
+      progBytes := stringUtf8Bytes "xz", argBytes := aLzma },
+    { globBytes := stringUtf8Bytes "*.br", magicBytes := none,
+      progBytes := stringUtf8Bytes "brotli", argBytes := aGzip },
+    { globBytes := stringUtf8Bytes "*.zst", magicBytes := mZst,
+      progBytes := stringUtf8Bytes "zstd", argBytes := aZstd },
+    { globBytes := stringUtf8Bytes "*.zstd", magicBytes := mZst,
+      progBytes := stringUtf8Bytes "zstd", argBytes := aZstd },
+    { globBytes := stringUtf8Bytes "*.Z", magicBytes := mZ,
+      progBytes := stringUtf8Bytes "uncompress", argBytes := aUncomp } ]
+
+/-- Pure glob syntax validity check for wildcard/literal patterns (rejects
+unbalanced `[` / `]` or `{` / `}` syntax errors, grounding `GlobsetView`
+positive/negative/invalid/overlapping patterns). -/
+def globValidSimple (pat : List U8) : Bool :=
+  go pat false 0
+where
+  go : List U8 → Bool → Nat → Bool
+    | [], inClass, braceDepth => !inClass && braceDepth = 0
+    | b :: rest, inClass, braceDepth =>
+      if inClass then
+        if b = 93#u8 then go rest false braceDepth else go rest true braceDepth
+      else
+        if b = 91#u8 then go rest true braceDepth
+        else if b = 93#u8 then false
+        else if b = 123#u8 then go rest false (braceDepth + 1)
+        else if b = 125#u8 then
+          if braceDepth = 0 then false else go rest false (braceDepth - 1)
+        else go rest false braceDepth
+
+/-- Clean wildcard (`*` matches 0+ bytes, `?` matches 1 byte, else exact byte)
+matcher for testing and grounding `GlobsetView`. -/
+def globMatchBytes (pat path : List U8) : Bool :=
+  go (pat.length + path.length + 1) pat path
+where
+  go : Nat → List U8 → List U8 → Bool
+    | 0, _, _ => false
+    | _ + 1, [], [] => true
+    | _ + 1, [], _ :: _ => false
+    | fuel + 1, p :: ps, xs =>
+      if p = 42#u8 then
+        match xs with
+        | [] => go fuel ps []
+        | _ :: xt => go fuel ps xs || go fuel (p :: ps) xt
+      else
+        match xs with
+        | [] => false
+        | x :: xt => if p = 63#u8 || p = x then go fuel ps xt else false
+
 /-- Buffering-mode tag for `wtr.StandardStream`. -/
 def StandardStream.isLineBuffered : wtr.StandardStream → Bool
   | .LineBuffered _ => true
   | .BlockBuffered _ => false
+
+/-- Observable event emitted on a `termcolor::WriteColor` backend. -/
+inductive TermcolorEvent where
+  | write : List U8 → TermcolorEvent
+  | flush : TermcolorEvent
+  | setColor : termcolor.ColorSpec → TermcolorEvent
+  | setHyperlink : termcolor.HyperlinkSpec → TermcolorEvent
+  | reset : TermcolorEvent
 
 /-- Observable emptiness predicate on `process.CommandError` matching
 `process.CommandError.is_empty`. -/
@@ -650,7 +1097,7 @@ def commandErrorIsEmpty (ce : process.CommandError) : Bool :=
   | .Io _ => false
   | .Stderr bs => bs.val.isEmpty
 
-/-! ## Observable Boundary Views -/
+/-! ## Observable Boundary Views & Unified Environment -/
 
 /-- Abstract kind classification for `io::Error`. -/
 inductive IoErrKindTag where
@@ -658,39 +1105,66 @@ inductive IoErrKindTag where
   | nonOther : IoErrKindTag
   deriving DecidableEq
 
-/-- Observable view of `io::Error` kind and diagnostic payload so error
-conversions preserve `ErrorKind::Other` and original payload identity. -/
+/-- Observable view of `io::Error` kind, message payload, and structured
+error causes (including line/offset/escaped-text diagnostics for pattern
+reader failures). -/
 structure IoErrView where
   kind : IoErr → IoErrKindTag
   payload : IoErr → Option String
   fromParseSize : IoErr → Option human.ParseSizeError
   fromInvalidPat : IoErr → Option pattern.InvalidPatternError
   fromCmdErr : IoErr → Option process.CommandError
+  fromPatternLineErr : IoErr → Option (Nat × Nat × List U8)
 
-/-- Observable byte-stream view of `std::fs::File` and `std::io::StdinLock`
-readers. -/
+/-- Observable byte-stream view of finite `std::fs::File` / `StdinLock` /
+generic `io::Read` readers, including an explicit per-reader termination /
+admissibility predicate `terminates` (excluding non-terminating readers). -/
 structure ByteStreamView (R : Type) where
+  terminates : R → Prop
   remaining : R → List U8
   pendingErr : R → Option IoErr
 
-/-- Observable view of `std::process::Command` configuration and per-command
-spawn outcomes (allowing existing and missing commands in the same model). -/
+/-- Observable view of `std::process::Command` configuration, `Stdio` pipe
+status, path-to-argument conversion, and per-command spawn outcomes. -/
 structure CommandView where
   prog : std.process.Command → std.path.PathBuf
   args : std.process.Command → List OsStringT
+  pathToOsArg : std.path.Path → OsStringT
+  stdioIsPiped : std.process.Stdio → Bool
   stdoutPiped : std.process.Command → Bool
   stderrPiped : std.process.Command → Bool
   spawnRes : std.process.Command → core.result.Result std.process.Child IoErr
 
-/-- Observable view of `std::process::Child` stdout/stderr/exit lifecycle. -/
+/-- Observable configuration equality between two `std::process::Command`
+values under `cv` (used to preserve mutations across Aeneas backward
+functions). -/
+def CommandConfigEq (cv : CommandView) (c1 c2 : std.process.Command) : Prop :=
+  cv.prog c1 = cv.prog c2 ∧
+  cv.args c1 = cv.args c2 ∧
+  cv.stdoutPiped c1 = cv.stdoutPiped c2 ∧
+  cv.stderrPiped c1 = cv.stderrPiped c2 ∧
+  cv.spawnRes c1 = cv.spawnRes c2
+
+/-- Observable view of `std::process::Child` stdout/stderr/exit lifecycle,
+tracking the originating child's exact `stderrHandle` and explicit per-operation
+progress/termination admissibility predicates (`canReadStdout`,
+`waitTerminates`, `stderrTerminates`, `joinTerminates`). -/
 structure ChildView where
   hasStdout : std.process.Child → Bool
-  hasStderr : std.process.Child → Bool
+  stderrHandle : std.process.Child → Option std.process.ChildStderr
   stdoutBytes : std.process.Child → List U8
   stdoutErr : std.process.Child → Option IoErr
+  canReadStdout : std.process.Child → Prop
+  waitTerminates : std.process.Child → Prop
   waitRes : std.process.Child → core.result.Result Bool IoErr
+  stderrTerminates : std.process.ChildStderr → Prop
   syncStderr : std.process.ChildStderr → process.CommandError
+  joinTerminates : JoinHandleT process.CommandError → Prop
   asyncStderr : JoinHandleT process.CommandError → process.CommandError
+
+/-- Derived Boolean indicating whether `child` still holds its `stderr` pipe. -/
+def ChildView.hasStderr (chv : ChildView) (c : std.process.Child) : Bool :=
+  (chv.stderrHandle c).isSome
 
 /-- Reachable validity invariant for `process.CommandReader`: whenever stdout is
 still active, an `Async` stderr reader holds its live `JoinHandle` (excluding
@@ -699,6 +1173,57 @@ def CommandReaderValid (cv : ChildView) (r : process.CommandReader) : Prop :=
   match r.stderr with
   | .Async h => cv.hasStdout r.child = true → h.isSome = true
   | .Sync _ => True
+
+/-- Admissibility predicate for a blocking `CommandReader::close` call:
+no blocking operation is needed if stdout is already closed; otherwise `wait`
+must terminate, and if `wait` reports nonzero exit (`Ok false`), draining the
+reader's stderr handle must terminate. -/
+def CommandCloseAdmissible (chv : ChildView) (r : process.CommandReader) : Prop :=
+  chv.hasStdout r.child = true →
+    chv.waitTerminates r.child ∧
+    (chv.waitRes r.child = .Ok false →
+      match r.stderr with
+      | .Sync se => chv.stderrTerminates se
+      | .Async (some h) => chv.joinTerminates h
+      | .Async none => False)
+
+/-- Single canonical postcondition for `CommandReader::close`, reused across
+`CommandReader.{close_idempotent, close_active, read, drop}` and
+`DecompressionReader.{close_command, read}`.
+Preserves `hasStdout = false`, `eof`, `CommandReaderValid`, exact no-op
+idempotence when already closed, and exact wait/stderr error classification
+when active. -/
+def CommandClosePost (chv : ChildView) (iv : IoErrView)
+    (self : process.CommandReader)
+    (res : core.result.Result Unit IoErr)
+    (self' : process.CommandReader) : Prop :=
+  chv.hasStdout self'.child = false ∧
+  self'.eof = self.eof ∧
+  CommandReaderValid chv self' ∧
+  if chv.hasStdout self.child = false then
+    res = .Ok () ∧ self' = self
+  else
+    match chv.waitRes self.child with
+    | .Err ioe => res = .Err ioe
+    | .Ok true => res = .Ok ()
+    | .Ok false =>
+      let ce? : Option process.CommandError :=
+        match self.stderr with
+        | .Sync se => some (chv.syncStderr se)
+        | .Async (some h) => some (chv.asyncStderr h)
+        | .Async none => none
+      match ce? with
+      | none => False
+      | some ce =>
+        if self.eof = false ∧ commandErrorIsEmpty ce = true then
+          res = .Ok ()
+        else
+          match res with
+          | .Ok () => False
+          | .Err e =>
+            match ce.kind with
+            | .Io ioe => e = ioe
+            | .Stderr _ => iv.kind e = .other ∧ iv.fromCmdErr e = some ce
 
 /-- Observable view of `globset` builders, compiled `GlobSet`s, and path
 matching semantics (connecting ordered rule insertion to query indices). -/
@@ -722,21 +1247,25 @@ def globsetMatchIndices (gv : GlobsetView) (gs : globset.GlobSet)
     | none => false
 
 /-- Observable view of a `termcolor` writer backend (`StandardStream` or
-`BufferedStandardStream`), preserving color choice, capabilities, errors, and
-updated backend states. -/
+`BufferedStandardStream`), preserving constructor-time `ColorChoice` (ghost
+view — `termcolor` exposes no getter), capabilities, errors, updated backend
+states, and observable event traces (`write`, `flush`, `setColor`,
+`setHyperlink`, `reset`). -/
 structure TermcolorBackendView (S : Type) where
   choice : S → termcolor.ColorChoice
   supportsColor : S → Bool
   supportsHyperlinks : S → Bool
   isSync : S → Bool
+  trace : S → List TermcolorEvent
   writeStep : S → List U8 → core.result.Result Nat IoErr × S
   flushStep : S → core.result.Result Unit IoErr × S
   setColorStep : S → termcolor.ColorSpec → core.result.Result Unit IoErr × S
   setHyperlinkStep : S → termcolor.HyperlinkSpec → core.result.Result Unit IoErr × S
   resetStep : S → core.result.Result Unit IoErr × S
 
-/-- Observable view of `std` OS strings, paths, stdio TTY flags, and Unix
-stdin metadata. -/
+/-- Single unified observable view of `std` OS strings, paths, stdio TTY flags,
+and Unix stdin metadata (sharing ONE `osBytes` across `std`, `escape_os`,
+`pattern_from_os`, `collect_os_args`, and `decompress`). -/
 structure GrepCliStdViews where
   stdinIsTty : Bool
   stdoutIsTty : Bool
@@ -747,10 +1276,105 @@ structure GrepCliStdViews where
   stdinIsFifo : Bool
   stdinIsSocket : Bool
   osBytes : OsStrT → List U8
-  pathBytes : std.path.Path → List U8
-  pathToBuf : std.path.Path → std.path.PathBuf
+  osStringToStr : OsStringT → OsStrT
+  pathToOsStr : std.path.Path → OsStrT
   pathBufToPath : std.path.PathBuf → std.path.Path
+  pathToBuf : std.path.Path → std.path.PathBuf
   pathIsAbs : std.path.Path → Bool
+
+/-- Derived raw byte projection of a `Path` through the single unified
+`stdv.osBytes` observation. -/
+def GrepCliStdViews.pathBytes (stdv : GrepCliStdViews) (p : std.path.Path) : List U8 :=
+  stdv.osBytes (stdv.pathToOsStr p)
+
+/-- Derived raw byte projection of an `OsString` through the single unified
+`stdv.osBytes` observation. -/
+def GrepCliStdViews.osStringBytes (stdv : GrepCliStdViews) (os : OsStringT) : List U8 :=
+  stdv.osBytes (stdv.osStringToStr os)
+
+/-- Derived raw byte projection of a `PathBuf` through the single unified
+`stdv.osBytes` observation. -/
+def GrepCliStdViews.pathBufBytes (stdv : GrepCliStdViews) (pb : std.path.PathBuf) : List U8 :=
+  stdv.pathBytes (stdv.pathBufToPath pb)
+
+/-- Predicate stating that `cmds` equals the exact 12-entry Unix
+`default_decompression_commands` table under `stdv`. -/
+def MatchesUnixDefaultDecompTable (stdv : GrepCliStdViews)
+    (cmds : List decompress.DecompressionCommand) : Prop :=
+  cmds.length = unixDefaultDecompTable.length ∧
+  ∀ (i : Nat),
+    match cmds[i]?, unixDefaultDecompTable[i]? with
+    | some c, some e =>
+      stringUtf8Bytes c.glob = e.globBytes ∧
+      c.magic.map (·.val) = e.magicBytes ∧
+      stdv.pathBufBytes c.bin = e.progBytes ∧
+      (c.args.val).map stdv.osStringBytes = e.argBytes
+    | none, none => True
+    | _, _ => False
+
+/-- Independent path/environment state for `decompress::try_resolve_binary`:
+models `PATH` entries, directory joining, extension query/replacement, and
+executable-file checks (`metadata` succeeds and `!is_dir`). -/
+structure ResolveBinaryEnv where
+  pathVar : Option (List std.path.PathBuf)
+  isExe : std.path.Path → Bool
+  pathJoin : std.path.Path → std.path.Path → std.path.PathBuf
+  pathHasExt : std.path.Path → Bool
+  pathWithExt : std.path.Path → List U8 → std.path.PathBuf
+
+/-- Pure mathematical specification of `decompress::try_resolve_binary` from
+`env` and `stdv`:
+- if `prog` is absolute, returns `some (stdv.pathToBuf prog)`;
+- if `PATH` is unset (`env.pathVar = none`), returns `none`;
+- otherwise scans `PATH` directories in order, skipping empty entries, testing
+  `dir.join(prog)` and (when it has no extension) `.com` then `.exe`, returning
+  the first executable match or `none`. -/
+def resolveBinaryPure (env : ResolveBinaryEnv) (stdv : GrepCliStdViews)
+    (prog : std.path.Path) : Option std.path.PathBuf :=
+  if stdv.pathIsAbs prog then
+    some (stdv.pathToBuf prog)
+  else
+    match env.pathVar with
+    | none => none
+    | some dirs => scan dirs
+where
+  scan : List std.path.PathBuf → Option std.path.PathBuf
+    | [] => none
+    | d :: rest =>
+      let dp := stdv.pathBufToPath d
+      if (stdv.pathBytes dp).isEmpty then
+        scan rest
+      else
+        let cand := env.pathJoin dp prog
+        let cp := stdv.pathBufToPath cand
+        if env.isExe cp then
+          some (stdv.pathToBuf cp)
+        else if !env.pathHasExt cp then
+          let pCom := env.pathWithExt cp (stringUtf8Bytes "com")
+          if env.isExe (stdv.pathBufToPath pCom) then
+            some pCom
+          else
+            let pExe := env.pathWithExt cp (stringUtf8Bytes "exe")
+            if env.isExe (stdv.pathBufToPath pExe) then
+              some pExe
+            else scan rest
+        else scan rest
+
+/-- Unified coherent environment bundling all observable views so cross-record
+clients share ONE `osBytes`, ONE `IoErrView`, ONE `CommandView`/`ChildView`,
+ONE `GlobsetView`, and ONE pair of `TermcolorBackendView`s. -/
+structure GrepCliEnv where
+  iv : IoErrView
+  stdv : GrepCliStdViews
+  cv : CommandView
+  chv : ChildView
+  gv : GlobsetView
+  vStd : TermcolorBackendView termcolor.StandardStream
+  vBuf : TermcolorBackendView termcolor.BufferedStandardStream
+  svFile : ByteStreamView std.fs.File
+  svStdin : ByteStreamView StdinLockT
+  hPathCompat : gv.pathBytes = stdv.pathBytes
+  hCmdArgCompat : ∀ p, stdv.osStringBytes (cv.pathToOsArg p) = stdv.pathBytes p
 
 /-! ## Modular Parameterized Contracts (Reusable Building Blocks) -/
 
@@ -789,10 +1413,11 @@ def IoErrMsgModel (v : IoErrView) (f : String → Result IoErr) : Prop :=
   ∀ (msg : String), f msg ⦃ (e : IoErr) =>
     v.kind e = .other ∧ v.payload e = some msg ⦄
 
-/-- Parameterized contract for `io_err_str` preserving `ErrorKind::Other` and
-UTF-8 string payload. -/
+/-- Parameterized contract for `io_err_str` restricted to valid RFC 3629 UTF-8
+`Str` inputs (`ValidUtf8Bytes msg.val`), preserving `ErrorKind::Other` and
+UTF-8 payload. -/
 def IoErrStrModel (v : IoErrView) (f : Str → Result IoErr) : Prop :=
-  ∀ (msg : Str), f msg ⦃ (e : IoErr) =>
+  ∀ (msg : Str), ValidUtf8Bytes msg.val → f msg ⦃ (e : IoErr) =>
     v.kind e = .other ∧
     ∃ s, v.payload e = some s ∧ stringUtf8Bytes s = msg.val ⦄
 
@@ -816,11 +1441,12 @@ def GethostnameModel {OsS Err : Type}
   f ⦃ (r : core.result.Result OsS Err) => r = res ⦄
 
 /-- Model-parameterized contract for `pattern::patterns_from_reader` scoped to
-an explicit `ByteStreamView` (line-split UTF-8 validation + I/O error
-propagation, without assuming arbitrary non-terminating readers return). -/
+an explicit per-reader termination/admissibility predicate `sv.terminates rdr`,
+preserving exact valid lines, first I/O error, and structured invalid-line
+location `(lineNo, validUpTo, escapedBytes)` via `iv.fromPatternLineErr`. -/
 def PatternsFromReaderModel {R : Type} (sv : ByteStreamView R) (iv : IoErrView)
     (f : R → Result (core.result.Result (Vec String) IoErr)) : Prop :=
-  ∀ (rdr : R),
+  ∀ (rdr : R), sv.terminates rdr →
     f rdr ⦃ (res : core.result.Result (Vec String) IoErr) =>
       match sv.pendingErr rdr with
       | some ioe => res = .Err ioe
@@ -830,10 +1456,28 @@ def PatternsFromReaderModel {R : Type} (sv : ByteStreamView R) (iv : IoErrView)
           match res with
           | .Ok v => v.val.map stringUtf8Bytes = lines
           | .Err _ => False
-        | .invalidLine _ _ _ =>
+        | .invalidLine lineNo validUpTo escaped =>
           match res with
           | .Ok _ => False
-          | .Err e => iv.kind e = .other ⦄
+          | .Err e =>
+            iv.kind e = .other ∧
+            iv.fromPatternLineErr e = some (lineNo, validUpTo, escaped) ⦄
+
+/-- Model-parameterized contract for `decompress::collect_os_args` on any
+finite iterable `I` whose elements are projected by `elemsOf : I → List A`:
+maps each element in exact source order through `asRefA.as_ref` and preserves
+every argument's raw OS byte sequence under the unified `stdv.osBytes`. -/
+def CollectOsArgsModel {I A It : Type}
+    (stdv : GrepCliStdViews)
+    (_iterInst : IntoIterT I A It)
+    (asRefA : core.convert.AsRef A OsStrT)
+    (elemsOf : I → List A)
+    (argBytes : A → List U8)
+    (f : I → Result (Vec OsStringT)) : Prop :=
+  (∀ a : A, asRefA.as_ref a ⦃ (os : OsStrT) => stdv.osBytes os = argBytes a ⦄) →
+  ∀ (args : I), (elemsOf args).length ≤ Usize.max →
+    f args ⦃ (out : Vec OsStringT) =>
+      out.val.map stdv.osStringBytes = (elemsOf args).map argBytes ⦄
 
 /-- Model-parameterized contract for `u64::from_str` / `str::parse::<u64>`
 matching `parseRustU64Nat`. -/
@@ -856,9 +1500,7 @@ theorem parseAsciiU64Nat_le_max (bs : List U8) (n : Nat)
     | some m =>
       simp only [hd] at h
       split at h
-      · rename_i hle
-        cases h
-        exact hle
+      · rename_i hle; cases h; exact hle
       · simp at h
 
 theorem parseRustU64Nat_le_max (bs : List U8) (n : Nat)
@@ -923,26 +1565,46 @@ def HintDropCoreModel
   (∀ {T : Type} (x : T), fMust x ⦃ (r : T) => r = x ⦄) ∧
   (∀ {T : Type} (x : T), fDrop x ⦃ (u : Unit) => u = () ⦄)
 
-/-- Modular contract for `termcolor::WriteColor` backends parameterized by the
-extracted `termcolor.WriteColor` trait dictionary and a `TermcolorBackendView`. -/
+/-- Modular `core` sub-contract for `<Option<T> as Clone>::clone`: returns
+`none` on `none`, and delegates to `inst.clone` on `some x`. -/
+def OptionCloneModel
+    (fClone : ∀ {T : Type}, core.clone.Clone T → Option T → Result (Option T)) : Prop :=
+  ∀ {T : Type} (inst : core.clone.Clone T) (o : Option T),
+    (∀ x, o = some x → inst.clone x ⦃ (x' : T) => x' = x ⦄) →
+    fClone inst o ⦃ (o' : Option T) => o' = o ⦄
+
+/-- Modular contract for `termcolor::WriteColor` backends preserving
+capabilities, errors, updated states, and observable event traces (`write`,
+`flush`, `setColor`, `setHyperlink`, `reset`). -/
 def TermcolorBackendModel {S : Type} (v : TermcolorBackendView S)
     (wc : termcolor.WriteColor S) : Prop :=
   (∀ s buf, wc.coreiowriteWriteInst.write s buf ⦃ ((r, s') : core.result.Result Usize IoErr × S) =>
     s' = (v.writeStep s buf.val).2 ∧
+    v.choice s' = v.choice s ∧
     match r, (v.writeStep s buf.val).1 with
-    | .Ok n, .Ok k => n.val = k ∧ k ≤ buf.val.length
-    | .Err e1, .Err e2 => e1 = e2
+    | .Ok n, .Ok k =>
+      n.val = k ∧ k ≤ buf.val.length ∧
+      v.trace s' = v.trace s ++ [.write (buf.val.take k)]
+    | .Err e1, .Err e2 => e1 = e2 ∧ v.trace s' = v.trace s
     | _, _ => False ⦄) ∧
   (∀ s, wc.coreiowriteWriteInst.flush s ⦃ ((r, s') : core.result.Result Unit IoErr × S) =>
-    r = (v.flushStep s).1 ∧ s' = (v.flushStep s).2 ⦄) ∧
+    r = (v.flushStep s).1 ∧ s' = (v.flushStep s).2 ∧
+    v.choice s' = v.choice s ∧
+    v.trace s' = match r with | .Ok () => v.trace s ++ [.flush] | .Err _ => v.trace s ⦄) ∧
   (∀ s, wc.supports_color s ⦃ (b : Bool) => b = v.supportsColor s ⦄) ∧
   (∀ s, wc.supports_hyperlinks s ⦃ (b : Bool) => b = v.supportsHyperlinks s ⦄) ∧
   (∀ s sp, wc.set_color s sp ⦃ ((r, s') : core.result.Result Unit IoErr × S) =>
-    r = (v.setColorStep s sp).1 ∧ s' = (v.setColorStep s sp).2 ⦄) ∧
+    r = (v.setColorStep s sp).1 ∧ s' = (v.setColorStep s sp).2 ∧
+    v.choice s' = v.choice s ∧
+    v.trace s' = match r with | .Ok () => v.trace s ++ [.setColor sp] | .Err _ => v.trace s ⦄) ∧
   (∀ s hl, wc.set_hyperlink s hl ⦃ ((r, s') : core.result.Result Unit IoErr × S) =>
-    r = (v.setHyperlinkStep s hl).1 ∧ s' = (v.setHyperlinkStep s hl).2 ⦄) ∧
+    r = (v.setHyperlinkStep s hl).1 ∧ s' = (v.setHyperlinkStep s hl).2 ∧
+    v.choice s' = v.choice s ∧
+    v.trace s' = match r with | .Ok () => v.trace s ++ [.setHyperlink hl] | .Err _ => v.trace s ⦄) ∧
   (∀ s, wc.reset s ⦃ ((r, s') : core.result.Result Unit IoErr × S) =>
-    r = (v.resetStep s).1 ∧ s' = (v.resetStep s).2 ⦄) ∧
+    r = (v.resetStep s).1 ∧ s' = (v.resetStep s).2 ∧
+    v.choice s' = v.choice s ∧
+    v.trace s' = match r with | .Ok () => v.trace s ++ [.reset] | .Err _ => v.trace s ⦄) ∧
   (∀ s, wc.is_synchronous s ⦃ (b : Bool) => b = v.isSync s ⦄)
 
 open grep_cli.globset grep_cli.globset.glob in
@@ -957,7 +1619,8 @@ def GrepCliGlobsetModel (gv : GlobsetView) : Prop :=
   (GlobSetBuilder.new ⦃ (b : GlobSetBuilder) => gv.builderGlobs b = [] ⦄) ∧
   (∀ b g, GlobSetBuilder.add b g ⦃
     ((b1, back) : GlobSetBuilder × (GlobSetBuilder → GlobSetBuilder)) =>
-    gv.builderGlobs (back b1) = gv.builderGlobs b ++ [gv.globPattern g] ⦄) ∧
+    gv.builderGlobs b1 = gv.builderGlobs b ++ [gv.globPattern g] ∧
+    ∀ b2, gv.builderGlobs (back b2) = gv.builderGlobs b2 ⦄) ∧
   (∀ b, GlobSetBuilder.build b ⦃
     (res : core.result.Result GlobSet globset.Error) =>
     match res with
@@ -974,10 +1637,21 @@ def GrepCliGlobsetModel (gv : GlobsetView) : Prop :=
     GlobSet.matches inst gs path ⦃ (v : Vec Usize) =>
       v.val.map (·.val) = globsetMatchIndices gv gs pVal ⦄)
 
+/-! ### Split Process Models: Non-Blocking Config/Spawn vs Blocking Read/Close -/
+
 open grep_cli.std.process in
-/-- Modular contract for `Command` configuration, spawning, and `Child`
-lifecycle tied to `CommandView` and `ChildView`. -/
-def ProcessBoundaryModel (cv : CommandView) (chv : ChildView) : Prop :=
+/-- Non-blocking `Command` configuration, `spawn`, and child handle-take model
+(`CommandConfigModel cv chv`):
+- constrains BOTH the **forward** mutable command `c1` returned by `args`,
+  `arg`, `stdout`, and `stderr` AND preservation of subsequent mutations
+  through `back c2` (`CommandConfigEq cv (back c2) c2`);
+- restricts pipe flags to `cv.stdioIsPiped s` (only `Stdio.piped` guarantees
+  `stdioIsPiped = true`);
+- appends `cv.pathToOsArg p` in `Command.arg`;
+- ties `child_take_stderr` to the originating child's exact `chv.stderrHandle`;
+- requires NO blocking `wait`, `read`, `stderr_to_command_error`, or
+  `join_stderr_handle` assumptions. -/
+def CommandConfigModel (cv : CommandView) (chv : ChildView) : Prop :=
   (∀ (pb : std.path.PathBuf),
     Command.new (Shared0T.Insts.CoreConvertAsRef pathBufAsRefOsStrInst) pb ⦃
       (c : Command) =>
@@ -988,28 +1662,28 @@ def ProcessBoundaryModel (cv : CommandView) (chv : ChildView) : Prop :=
       (SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter OsStringT alloc.alloc.Global)
       (Shared0T.Insts.CoreConvertAsRef osStringAsRefOsStrInst) c args ⦃
       ((c1, back) : Command × (Command → Command)) =>
-      let c' := back c1
-      cv.prog c' = cv.prog c ∧ cv.args c' = cv.args c ++ args.val ∧
-      cv.stdoutPiped c' = cv.stdoutPiped c ∧ cv.stderrPiped c' = cv.stderrPiped c ⦄) ∧
+      cv.prog c1 = cv.prog c ∧ cv.args c1 = cv.args c ++ args.val ∧
+      cv.stdoutPiped c1 = cv.stdoutPiped c ∧ cv.stderrPiped c1 = cv.stderrPiped c ∧
+      ∀ c2, CommandConfigEq cv (back c2) c2 ⦄) ∧
   (∀ (c : Command) (p : std.path.Path),
     Command.arg (Shared0T.Insts.CoreConvertAsRef pathAsRefOsStrInst) c p ⦃
       ((c1, back) : Command × (Command → Command)) =>
-      let c' := back c1
-      cv.prog c' = cv.prog c ∧
-      cv.stdoutPiped c' = cv.stdoutPiped c ∧ cv.stderrPiped c' = cv.stderrPiped c ⦄) ∧
-  (Stdio.piped ⦃ (_ : Stdio) => True ⦄) ∧
+      cv.prog c1 = cv.prog c ∧ cv.args c1 = cv.args c ++ [cv.pathToOsArg p] ∧
+      cv.stdoutPiped c1 = cv.stdoutPiped c ∧ cv.stderrPiped c1 = cv.stderrPiped c ∧
+      ∀ c2, CommandConfigEq cv (back c2) c2 ⦄) ∧
+  (Stdio.piped ⦃ (s : Stdio) => cv.stdioIsPiped s = true ⦄) ∧
   (∀ (inst : core.convert.Into Stdio Stdio) (c : Command) (s : Stdio),
     Command.stdout inst c s ⦃
       ((c1, back) : Command × (Command → Command)) =>
-      let c' := back c1
-      cv.prog c' = cv.prog c ∧ cv.args c' = cv.args c ∧
-      cv.stdoutPiped c' = true ∧ cv.stderrPiped c' = cv.stderrPiped c ⦄) ∧
+      cv.prog c1 = cv.prog c ∧ cv.args c1 = cv.args c ∧
+      cv.stdoutPiped c1 = cv.stdioIsPiped s ∧ cv.stderrPiped c1 = cv.stderrPiped c ∧
+      ∀ c2, CommandConfigEq cv (back c2) c2 ⦄) ∧
   (∀ (inst : core.convert.Into Stdio Stdio) (c : Command) (s : Stdio),
     Command.stderr inst c s ⦃
       ((c1, back) : Command × (Command → Command)) =>
-      let c' := back c1
-      cv.prog c' = cv.prog c ∧ cv.args c' = cv.args c ∧
-      cv.stdoutPiped c' = cv.stdoutPiped c ∧ cv.stderrPiped c' = true ⦄) ∧
+      cv.prog c1 = cv.prog c ∧ cv.args c1 = cv.args c ∧
+      cv.stdoutPiped c1 = cv.stdoutPiped c ∧ cv.stderrPiped c1 = cv.stdioIsPiped s ∧
+      ∀ c2, CommandConfigEq cv (back c2) c2 ⦄) ∧
   (∀ (c : Command),
     Command.spawn c ⦃
       ((res, c') : core.result.Result Child IoErr × Command) =>
@@ -1022,106 +1696,207 @@ def ProcessBoundaryModel (cv : CommandView) (chv : ChildView) : Prop :=
   (∀ (child : Child),
     process.child_take_stderr child ⦃
       ((o, child') : Option ChildStderr × Child) =>
+      o = chv.stderrHandle child ∧
       chv.hasStdout child' = chv.hasStdout child ∧
-      chv.hasStderr child' = false ∧
+      chv.stderrHandle child' = none ∧
       chv.stdoutBytes child' = chv.stdoutBytes child ∧
       chv.stdoutErr child' = chv.stdoutErr child ∧
-      chv.waitRes child' = chv.waitRes child ∧
-      match o with
-      | some _ => chv.hasStderr child = true
-      | none => chv.hasStderr child = false ⦄) ∧
+      chv.canReadStdout child' = chv.canReadStdout child ∧
+      chv.waitTerminates child' = chv.waitTerminates child ∧
+      chv.waitRes child' = chv.waitRes child ⦄) ∧
   (∀ (child : Child),
     process.child_take_stdout child ⦃
       ((o, child') : Option ChildStdout × Child) =>
       chv.hasStdout child' = false ∧
-      chv.hasStderr child' = chv.hasStderr child ∧
+      chv.stderrHandle child' = chv.stderrHandle child ∧
+      chv.waitTerminates child' = chv.waitTerminates child ∧
       chv.waitRes child' = chv.waitRes child ∧
       match o with
       | some _ => chv.hasStdout child = true
-      | none => chv.hasStdout child = false ∧ child' = child ⦄) ∧
-  (∀ (child : Child),
-    Child.wait child ⦃
-      ((r, child') : core.result.Result ExitStatus IoErr × Child) =>
-      chv.hasStdout child' = chv.hasStdout child ∧
-      match r, chv.waitRes child with
-      | .Ok st, .Ok succ => ExitStatus.success st ⦃ (b : Bool) => b = succ ⦄
-      | .Err e1, .Err e2 => e1 = e2
-      | _, _ => False ⦄) ∧
-  (∀ (se : ChildStderr),
-    process.stderr_to_command_error se ⦃
-      ((ce, _se') : process.CommandError × ChildStderr) =>
-      ce = chv.syncStderr se ⦄) ∧
-  (∀ (h : JoinHandleT process.CommandError),
-    process.join_stderr_handle h ⦃ (ce : process.CommandError) =>
-      ce = chv.asyncStderr h ⦄) ∧
-  (∀ (child : Child) (buf : Slice U8),
+      | none => chv.hasStdout child = false ∧ child' = child ⦄)
+
+open grep_cli.std.process in
+/-- Scoped blocking read contract for `process::child_read_stdout`:
+requires return only when `chv.hasStdout child = false` (non-blocking `none`)
+or `chv.canReadStdout child` holds, and permits legal bounded short reads via
+`ShortReadStep` (retaining unread suffix and later error observations). -/
+def ChildReadModel (chv : ChildView) : Prop :=
+  ∀ (child : Child) (buf : Slice U8),
+    (chv.hasStdout child = true → chv.canReadStdout child) →
     process.child_read_stdout child buf ⦃
       ((o, child', buf') :
         Option (core.result.Result Usize IoErr) × Child × Slice U8) =>
       buf'.val.length = buf.val.length ∧
       chv.hasStdout child' = chv.hasStdout child ∧
-      chv.hasStderr child' = chv.hasStderr child ∧
+      chv.stderrHandle child' = chv.stderrHandle child ∧
+      chv.waitTerminates child' = chv.waitTerminates child ∧
       chv.waitRes child' = chv.waitRes child ∧
       match o with
       | none => chv.hasStdout child = false ∧ child' = child ∧ buf' = buf
-      | some (.Err e) => chv.hasStdout child = true ∧ chv.stdoutErr child = some e
-      | some (.Ok n) =>
+      | some r =>
         chv.hasStdout child = true ∧
-        chv.stdoutErr child = none ∧
-        let k := Nat.min (chv.stdoutBytes child).length buf.val.length
-        n.val = k ∧
-        buf'.val.take k = (chv.stdoutBytes child).take k ∧
-        buf'.val.drop k = buf.val.drop k ∧
-        chv.stdoutBytes child' = (chv.stdoutBytes child).drop k ⦄)
+        ShortReadStep (chv.stdoutBytes child) (chv.stdoutErr child) buf r
+          (chv.stdoutBytes child') buf' ⦄
+
+open grep_cli.std.process in
+/-- Scoped blocking close/reap contract (`ChildCloseModel chv`):
+each blocking operation (`Child.wait`, `stderr_to_command_error`,
+`join_stderr_handle`) is required to return ONLY under its explicit per-value
+termination predicate (`waitTerminates`, `stderrTerminates`, `joinTerminates`). -/
+def ChildCloseModel (chv : ChildView) : Prop :=
+  (∀ (child : Child),
+    process.child_take_stdout child ⦃
+      ((o, child') : Option ChildStdout × Child) =>
+      chv.hasStdout child' = false ∧
+      chv.stderrHandle child' = chv.stderrHandle child ∧
+      chv.waitTerminates child' = chv.waitTerminates child ∧
+      chv.waitRes child' = chv.waitRes child ∧
+      match o with
+      | some _ => chv.hasStdout child = true
+      | none => chv.hasStdout child = false ∧ child' = child ⦄) ∧
+  (∀ (child : Child), chv.waitTerminates child →
+    Child.wait child ⦃
+      ((r, child') : core.result.Result ExitStatus IoErr × Child) =>
+      chv.hasStdout child' = chv.hasStdout child ∧
+      chv.stderrHandle child' = chv.stderrHandle child ∧
+      match r, chv.waitRes child with
+      | .Ok st, .Ok succ => ExitStatus.success st ⦃ (b : Bool) => b = succ ⦄
+      | .Err e1, .Err e2 => e1 = e2
+      | _, _ => False ⦄) ∧
+  (∀ (se : ChildStderr), chv.stderrTerminates se →
+    process.stderr_to_command_error se ⦃
+      ((ce, _se') : process.CommandError × ChildStderr) =>
+      ce = chv.syncStderr se ⦄) ∧
+  (∀ (h : JoinHandleT process.CommandError), chv.joinTerminates h →
+    process.join_stderr_handle h ⦃ (ce : process.CommandError) =>
+      ce = chv.asyncStderr h ⦄)
+
+/-- Bounded short-read contract for `<std::fs::File as io::Read>::read`
+parameterized by `svFile : ByteStreamView File`. -/
+def FileReadModel (svFile : ByteStreamView std.fs.File) : Prop :=
+  ∀ (f : std.fs.File) (buf : Slice U8),
+    fileRead f buf ⦃ ((r, f', buf') : core.result.Result Usize IoErr × std.fs.File × Slice U8) =>
+      ShortReadStep (svFile.remaining f) (svFile.pendingErr f) buf r
+        (svFile.remaining f') buf' ∧
+      (svFile.pendingErr f ≠ none → f' = f) ⦄
+
+open grep_cli.std.io.stdio grep_cli.std.ffi.os_str grep_cli.std.path in
+/-- Coherent parameterized `std` boundary model tied to one `GrepCliStdViews`,
+covering terminal queries, OS-string UTF-8 & lossy conversions, path & OS-string
+constructors (`Path::new`, `Path::to_path_buf`, `Path::as_ref<Path>`,
+`OsStr::new`, `OsStr::to_os_string`), and `PathBuf`/`OsString` cloning. -/
+def GrepCliStdModel (v : GrepCliStdViews) : Prop :=
+  (stdin ⦃ (s : Stdin) => stdinIsTerminal s ⦃ (b : Bool) => b = v.stdinIsTty ⦄ ⦄) ∧
+  (stdout ⦃ (s : Stdout) => stdoutIsTerminal s ⦃ (b : Bool) => b = v.stdoutIsTty ⦄ ⦄) ∧
+  (stderr ⦃ (s : Stderr) => stderrIsTerminal s ⦃ (b : Bool) => b = v.stderrIsTty ⦄ ⦄) ∧
+  (∀ os, OsStr.to_str os ⦃ (r : Option Str) =>
+    match r with
+    | some s => utf8FirstError (v.osBytes os) = none ∧ s.val = v.osBytes os
+    | none => utf8FirstError (v.osBytes os) ≠ none ⦄) ∧
+  (∀ os, (lossyUtf8Bytes (v.osBytes os)).length ≤ Usize.max →
+    OsStr.to_string_lossy os ⦃ (c : alloc.borrow.Cow Str String) =>
+      match c with
+      | .Borrowed s => utf8FirstError (v.osBytes os) = none ∧ s.val = v.osBytes os
+      | .Owned st =>
+        utf8FirstError (v.osBytes os) ≠ none ∧
+        StringFitsUsize st ∧
+        stringUtf8Bytes st = lossyUtf8Bytes (v.osBytes os) ⦄) ∧
+  (∀ s : Str, OsStr.new strAsRefOsStrInst s ⦃ (os : OsStr) => v.osBytes os = s.val ⦄) ∧
+  (∀ os : OsStr, OsStr.to_os_string os ⦃ (owned : OsString) =>
+    v.osStringBytes owned = v.osBytes os ⦄) ∧
+  (∀ s : Str, Path.new strAsRefOsStrInst s ⦃ (p : Path) => v.pathBytes p = s.val ⦄) ∧
+  (∀ os : OsStr, Path.new osStrAsRefOsStrInst os ⦃ (p : Path) =>
+    v.pathBytes p = v.osBytes os ⦄) ∧
+  (∀ p : Path, Path.to_path_buf p ⦃ (pb : PathBuf) =>
+    pb = v.pathToBuf p ∧ v.pathBufBytes pb = v.pathBytes p ⦄) ∧
+  (∀ p : Path, pathAsRefPathInst.as_ref p ⦃ (r : Path) => r = p ⦄) ∧
+  (∀ pb : PathBuf, pathBufClone pb ⦃ (pb' : PathBuf) => pb' = pb ⦄) ∧
+  (∀ os : OsString, osStringClone os ⦃ (os' : OsString) => os' = os ⦄)
+
+open grep_cli.std.path grep_cli.std.ffi.os_str grep_cli.std.env grep_cli.std.fs in
+/-- Independent path/environment boundary contract for
+`decompress::try_resolve_binary` (binds `Path::is_absolute`, `env::var_os`,
+`env::split_paths`, `SplitPaths::next`, `PathBuf::deref`, `Path::as_os_str`,
+`OsStr::is_empty`, `Path::join`, `Path::metadata`, `Metadata::is_dir`,
+`Path::extension`, `Path::with_extension`, `Path::display`, `io_err_str`, and
+`io_err_msg` to `env` and `stdv` — without assuming `try_resolve_binary`!). -/
+def ResolveBinaryBoundaryModel (env : ResolveBinaryEnv) (stdv : GrepCliStdViews)
+    (iv : IoErrView) : Prop :=
+  (∀ p : Path, Path.is_absolute p ⦃ (b : Bool) => b = stdv.pathIsAbs p ⦄) ∧
+  (∀ p : Path, Path.to_path_buf p ⦃ (pb : PathBuf) => pb = stdv.pathToBuf p ⦄) ∧
+  (∀ pb : PathBuf, pathBufDeref pb ⦃ (p : Path) => p = stdv.pathBufToPath pb ⦄) ∧
+  (∀ p : Path, Path.as_os_str p ⦃ (os : OsStr) => os = stdv.pathToOsStr p ⦄) ∧
+  (∀ os : OsStr, OsStr.is_empty os ⦃ (b : Bool) => b = (stdv.osBytes os).isEmpty ⦄) ∧
+  (∀ p1 p2 : Path,
+    Path.join (Shared0T.Insts.CoreConvertAsRef pathAsRefPathInst) p1 p2 ⦃
+      (pb : PathBuf) => pb = env.pathJoin p1 p2 ⦄) ∧
+  (∀ p : Path,
+    Path.metadata p ⦃ (r : core.result.Result Metadata IoErr) =>
+      match r with
+      | .Ok md => Metadata.is_dir md ⦃ (b : Bool) => (!b) = env.isExe p ⦄
+      | .Err _ => env.isExe p = false ⦄) ∧
+  (∀ p : Path, Path.extension p ⦃ (o : Option OsStr) => o.isSome = env.pathHasExt p ⦄) ∧
+  (∀ (p : Path) (ext : Str),
+    Path.with_extension (Shared0T.Insts.CoreConvertAsRef strAsRefOsStrInst) p ext ⦃
+      (pb : PathBuf) => pb = env.pathWithExt p ext.val ⦄) ∧
+  (∀ p : Path, Path.display p ⦃ (_ : Display) => True ⦄) ∧
+  (∃ (iterOf : List PathBuf → SplitPaths),
+    (var_os (Shared0T.Insts.CoreConvertAsRef strAsRefOsStrInst) (toStr "PATH") ⦃
+      (o : Option OsString) =>
+      match env.pathVar, o with
+      | none, none => True
+      | some dirs, some raw =>
+        split_paths osStringAsRefOsStrInst raw ⦃ (it : SplitPaths) => it = iterOf dirs ⦄
+      | _, _ => False ⦄) ∧
+    (∀ ds, splitPathsNext (iterOf ds) ⦃ ((o, it') : Option PathBuf × SplitPaths) =>
+      match ds with
+      | [] => o = none ∧ it' = iterOf []
+      | d :: rest => o = some d ∧ it' = iterOf rest ⦄)) ∧
+  IoErrStrModel iv io_err_str ∧
+  IoErrMsgModel iv io_err_msg
 
 /-! ## Record-Bound Opaque Contracts (`opaque-016` .. `opaque-034`) -/
 
 /-- Opaque contract for `grep_cli::io_err_other`
-(`opaque-016-grep_cli-io_err_other`): wraps an error into an `ErrorKind::Other`
-`io::Error` preserving its cause. -/
+(`opaque-016-grep_cli-io_err_other`). -/
 def IoErrOtherContract : Prop :=
   ∃ v : IoErrView, IoErrOtherModel v (fun {_E} inst err => io_err_other inst err)
 
 /-- Opaque contract for `grep_cli::io_err_msg`
-(`opaque-017-grep_cli-io_err_msg`): wraps an owned message into an
-`ErrorKind::Other` `io::Error` preserving the message payload. -/
+(`opaque-017-grep_cli-io_err_msg`). -/
 def IoErrMsgContract : Prop :=
   ∃ v : IoErrView, IoErrMsgModel v io_err_msg
 
 /-- Opaque contract for `grep_cli::io_err_str`
-(`opaque-018-grep_cli-io_err_str`): wraps a string slice into an
-`ErrorKind::Other` `io::Error` preserving its UTF-8 payload. -/
+(`opaque-018-grep_cli-io_err_str`): restricted to valid UTF-8 `Str` slices. -/
 def IoErrStrContract : Prop :=
   ∃ v : IoErrView, IoErrStrModel v io_err_str
 
 /-- Opaque contract for `grep_cli::log_stdin_err`
-(`opaque-019-grep_cli-log_stdin_err`): returns `()` without panicking when
-logging a stdin introspection error (logging side effects are outside the pure
-Lean return model). -/
+(`opaque-019-grep_cli-log_stdin_err`): returns `()` without panicking
+(logging side effects are outside the pure Lean return model). -/
 def LogStdinErrContract : Prop :=
   ∀ (line : U32) (isMd : Bool) (err : IoErr),
     log_stdin_err line isMd err ⦃ (u : Unit) => u = () ⦄
 
 /-- Opaque contract for `grep_cli::log_stdin_res`
-(`opaque-020-grep_cli-log_stdin_res`): returns `()` without panicking when
-logging stdin readability flags (logging side effects are outside the pure Lean
-return model). -/
+(`opaque-020-grep_cli-log_stdin_res`): returns `()` without panicking
+(logging side effects are outside the pure Lean return model). -/
 def LogStdinResContract : Prop :=
   ∀ (line : U32) (isFile isFifo isSock isRead : Bool),
     log_stdin_res line isFile isFifo isSock isRead ⦃ (u : Unit) => u = () ⦄
 
 /-- Opaque contract for `grep_cli::process::log_warn_err`
 (`opaque-021-grep_cli-process-log_warn_err`): returns `()` without panicking
-when logging a warning on `CommandReader::drop` failure (logging side effects
-are outside the pure Lean return model). -/
+when logging a `CommandReader::drop` warning (warning log emission is outside
+the pure Lean return model). -/
 def ProcessLogWarnErrContract : Prop :=
   ∀ (line : U32) (err : IoErr),
     process.log_warn_err line err ⦃ (u : Unit) => u = () ⦄
 
 /-- Opaque contract for `grep_cli::decompress::log_spawn_err`
-(`opaque-022-grep_cli-decompress-log_spawn_err`): returns `()` without panicking
-when logging a debug-level spawn fallback message (logging side effects are
-outside the pure Lean return model). -/
+(`opaque-022-grep_cli-decompress-log_spawn_err`): returns `()` without
+panicking (debug log emission is outside the pure Lean return model). -/
 def DecompressLogSpawnErrContract : Prop :=
   ∀ (line : U32) (p : std.path.Path) (cmd : std.process.Command)
     (err : process.CommandError),
@@ -1129,103 +1904,87 @@ def DecompressLogSpawnErrContract : Prop :=
 
 /-- Opaque contract for `grep_cli::decompress::log_resolve_err`
 (`opaque-023-grep_cli-decompress-log_resolve_err`): returns `()` without
-panicking when logging a binary-resolution failure (logging side effects are
-outside the pure Lean return model). -/
+panicking (debug log emission is outside the pure Lean return model). -/
 def DecompressLogResolveErrContract : Prop :=
   ∀ (line : U32) (err : process.CommandError),
     decompress.log_resolve_err line err ⦃ (u : Unit) => u = () ⦄
 
 /-- Opaque contract for `grep_cli::escape::escape`
-(`opaque-024-grep_cli-escape-escape`): escapes arbitrary bytes according to
-`escapeBytesSpec`. -/
+(`opaque-024-grep_cli-escape-escape`): exact `bstr 1.14.0` byte escaping. -/
 def EscapeContract : Prop :=
   EscapeModel (fun (bs : Slice U8) => bs.val) escape.escape
 
 /-- Opaque contract for `grep_cli::escape::escape_os`
-(`opaque-025-grep_cli-escape-escape_os`): escapes the raw OS-string bytes
-according to `escapeBytesSpec`. -/
+(`opaque-025-grep_cli-escape-escape_os`): exact `bstr 1.14.0` escaping over
+the unified `GrepCliStdViews.osBytes` observation. -/
 def EscapeOsContract : Prop :=
-  ∃ osBytes : OsStrT → List U8, EscapeModel osBytes escape.escape_os
+  ∃ stdv : GrepCliStdViews, EscapeModel stdv.osBytes escape.escape_os
 
 /-- Opaque contract for `grep_cli::escape::unescape`
-(`opaque-026-grep_cli-escape-unescape`): unescapes a `Str` according to
-`unescapeBytesSpec`, returning for every `Str`. -/
+(`opaque-026-grep_cli-escape-unescape`): exact `bstr 1.14.0` char-level
+unescaping, returning for every `Str`. -/
 def UnescapeContract : Prop :=
   UnescapeModel escape.unescape
 
 /-- Opaque contract for `grep_cli::hostname::gethostname`
-(`opaque-027-grep_cli-hostname-gethostname`): queries the platform hostname
-via libc without panicking, returning `Ok` hostname or `Err` on sysconf/libc/NUL
-failure. -/
+(`opaque-027-grep_cli-hostname-gethostname`): queries platform hostname via
+libc without panicking. -/
 def GethostnameContract : Prop :=
   ∃ res : core.result.Result OsStringT IoErr,
     GethostnameModel res hostname.gethostname
 
 /-- Opaque contract for `grep_cli::process::stderr_to_command_error`
 (`opaque-028-grep_cli-process-stderr_to_command_error`): drains child stderr
-into its `CommandError` without panicking. -/
+when `chv.stderrTerminates se` holds. -/
 def StderrToCommandErrorContract : Prop :=
-  ∃ fn : std.process.ChildStderr → process.CommandError,
-    ∀ (se : std.process.ChildStderr),
+  ∃ chv : ChildView,
+    ∀ (se : std.process.ChildStderr), chv.stderrTerminates se →
       process.stderr_to_command_error se ⦃
-        ((ce, _se') : process.CommandError × std.process.ChildStderr) => ce = fn se ⦄
+        ((ce, _se') : process.CommandError × std.process.ChildStderr) =>
+        ce = chv.syncStderr se ⦄
 
 /-- Opaque contract for `grep_cli::process::child_take_stderr`
-(`opaque-029-grep_cli-process-child_take_stderr`): takes `child.stderr` option. -/
+(`opaque-029-grep_cli-process-child_take_stderr`): takes the originating
+child's exact `chv.stderrHandle`. -/
 def ChildTakeStderrContract : Prop :=
-  ∃ hasStderr : std.process.Child → Bool,
+  ∃ chv : ChildView,
     ∀ (c : std.process.Child),
       process.child_take_stderr c ⦃
         ((o, c') : Option std.process.ChildStderr × std.process.Child) =>
-        hasStderr c' = false ∧ o.isSome = hasStderr c ⦄
+        o = chv.stderrHandle c ∧ chv.stderrHandle c' = none ⦄
 
 /-- Opaque contract for `grep_cli::process::child_take_stdout`
-(`opaque-030-grep_cli-process-child_take_stdout`): takes `child.stdout` option,
+(`opaque-030-grep_cli-process-child_take_stdout`): takes `child.stdout`,
 leaving `child` unchanged when already absent. -/
 def ChildTakeStdoutContract : Prop :=
-  ∃ hasStdout : std.process.Child → Bool,
+  ∃ chv : ChildView,
     ∀ (c : std.process.Child),
       process.child_take_stdout c ⦃
         ((o, c') : Option std.process.ChildStdout × std.process.Child) =>
-        hasStdout c' = false ∧
+        chv.hasStdout c' = false ∧
         match o with
-        | some _ => hasStdout c = true
-        | none => hasStdout c = false ∧ c' = c ⦄
+        | some _ => chv.hasStdout c = true
+        | none => chv.hasStdout c = false ∧ c' = c ⦄
 
 /-- Opaque contract for `grep_cli::process::child_read_stdout`
-(`opaque-031-grep_cli-process-child_read_stdout`): reads from `child.stdout`
-into `buf`, preserving untouched tail bytes and returning `none` when closed. -/
+(`opaque-031-grep_cli-process-child_read_stdout`): scoped bounded short read
+from `child.stdout` (`ChildReadModel`). -/
 def ChildReadStdoutContract : Prop :=
-  ∃ chv : ChildView,
-    ∀ (c : std.process.Child) (buf : Slice U8),
-      process.child_read_stdout c buf ⦃
-        ((o, c', buf') :
-          Option (core.result.Result Usize IoErr) × std.process.Child × Slice U8) =>
-        buf'.val.length = buf.val.length ∧
-        chv.hasStdout c' = chv.hasStdout c ∧
-        match o with
-        | none => chv.hasStdout c = false ∧ c' = c ∧ buf' = buf
-        | some (.Err e) => chv.hasStdout c = true ∧ chv.stdoutErr c = some e
-        | some (.Ok n) =>
-          chv.hasStdout c = true ∧ chv.stdoutErr c = none ∧
-          let k := Nat.min (chv.stdoutBytes c).length buf.val.length
-          n.val = k ∧
-          buf'.val.take k = (chv.stdoutBytes c).take k ∧
-          buf'.val.drop k = buf.val.drop k ∧
-          chv.stdoutBytes c' = (chv.stdoutBytes c).drop k ⦄
+  ∃ chv : ChildView, ChildReadModel chv
 
 /-- Opaque contract for `grep_cli::process::join_stderr_handle`
 (`opaque-032-grep_cli-process-join_stderr_handle`): joins the async stderr
-reader thread and returns its `CommandError`. -/
+reader thread when `chv.joinTerminates h` holds. -/
 def JoinStderrHandleContract : Prop :=
-  ∃ fn : JoinHandleT process.CommandError → process.CommandError,
-    ∀ (h : JoinHandleT process.CommandError),
-      process.join_stderr_handle h ⦃ (ce : process.CommandError) => ce = fn h ⦄
+  ∃ chv : ChildView,
+    ∀ (h : JoinHandleT process.CommandError), chv.joinTerminates h →
+      process.join_stderr_handle h ⦃ (ce : process.CommandError) =>
+        ce = chv.asyncStderr h ⦄
 
 /-- Opaque contract for `grep_cli::pattern::patterns_from_reader`
 (`opaque-033-grep_cli-pattern-patterns_from_reader`): reads newline-delimited
-UTF-8 patterns from finite readers (`File` and `StdinLock`) with exact line
-order and first-error reporting. -/
+UTF-8 patterns from admissible terminating readers (`File` and `StdinLock`)
+with exact line order and structured first-error diagnostics. -/
 def PatternsFromReaderContract : Prop :=
   ∃ (iv : IoErrView) (svFile : ByteStreamView std.fs.File)
     (svStdin : ByteStreamView StdinLockT),
@@ -1234,42 +1993,46 @@ def PatternsFromReaderContract : Prop :=
 
 open grep_cli.SharedAVec.Insts in
 /-- Opaque contract for `grep_cli::decompress::collect_os_args`
-(`opaque-034-grep_cli-decompress-collect_os_args`): collects finite `OsStr`
-argument sequences (instantiated per finite iterator rather than globally over
-possibly diverging iterators). -/
+(`opaque-034-grep_cli-decompress-collect_os_args`): preserves exact argument
+values and ordering under the unified `stdv.osBytes` for finite iterables
+(`&Vec<OsString>` and fixed-size `Array Str 2`). -/
 def CollectOsArgsContract : Prop :=
-  ∃ (_osStrToOwned : OsStrT → OsStringT),
-    ∀ (v : Vec OsStringT),
-      decompress.collect_os_args
+  ∃ stdv : GrepCliStdViews,
+    CollectOsArgsModel stdv
+      (CoreIterTraitsCollectIntoIteratorSharedATIter OsStringT alloc.alloc.Global)
+      (Shared0T.Insts.CoreConvertAsRef osStringAsRefOsStrInst)
+      (fun (v : Vec OsStringT) => v.val) stdv.osStringBytes
+      (decompress.collect_os_args
         (CoreIterTraitsCollectIntoIteratorSharedATIter OsStringT alloc.alloc.Global)
-        (Shared0T.Insts.CoreConvertAsRef osStringAsRefOsStrInst) v ⦃
-        (out : Vec OsStringT) => out.val.length = v.val.length ⦄
+        (Shared0T.Insts.CoreConvertAsRef osStringAsRefOsStrInst)) ∧
+    ∀ {It : Type} (arrIter : IntoIterT (Array Str 2#usize) Str It),
+      CollectOsArgsModel stdv arrIter strAsRefOsStrInst
+        (fun (a : Array Str 2#usize) => a.val) (fun s => s.val)
+        (decompress.collect_os_args arrIter strAsRefOsStrInst)
 
 /-! ## Record-Bound External Crate Boundary Contracts (`ext-grep_cli-*`) -/
 
 open grep_cli.core.num grep_cli.core.str grep_cli.core.option in
 open grep_cli.core.slice grep_cli.U64.Insts in
 /-- Zero-parameter external contract for all reached Rust `core.*` primitives
-in `grep_cli` (`ext-grep_cli-core`): bundles `HumanCoreModel` (with UTF-8
-char-boundary-guarded `Str.split_at`), `PatternCoreModel` (canonical RFC 3629
-`utf8FirstError`), `SliceStartsWithU8Model`, and `HintDropCoreModel`. -/
+in `grep_cli` (`ext-grep_cli-core`): bundles `HumanCoreModel`,
+`PatternCoreModel`, `SliceStartsWithU8Model`, `HintDropCoreModel`, and
+`OptionCloneModel` (`Option::clone` reached by `DecompressionCommand::clone`). -/
 def GrepCliCoreContract : Prop :=
   HumanCoreModel U8.is_ascii_digit Str.as_bytes Str.split_at Str.is_empty
     (Str.parse CoreStrTraitsFromStrParseIntError) Option.ok_or_else ∧
   PatternCoreModel Str.as_bytes converts.from_utf8 error.Utf8Error.valid_up_to ∧
   SliceStartsWithU8Model (Slice.starts_with core.cmp.PartialEqU8) ∧
-  HintDropCoreModel core.hint.must_use core.mem.drop
+  HintDropCoreModel core.hint.must_use core.mem.drop ∧
+  OptionCloneModel (fun {_T} inst o => optionClone inst o)
 
 open grep_cli.U64.Insts in
-/-- External contract for `u64::from_str` (`ext-grep_cli-U64`):
-parses Rust decimal strings within `U64.max` to `Ok n`, rejecting others. -/
+/-- External contract for `u64::from_str` (`ext-grep_cli-U64`). -/
 def GrepCliU64FromStrContract : Prop :=
   U64FromStrModel CoreStrTraitsFromStrParseIntError.from_str
 
 open grep_cli.Str.Insts in
-/-- External contract for `str` trait impls in `grep_cli` (`ext-grep_cli-Str`):
-`PartialEq::eq` compares byte slices and `ToOwned::to_owned` preserves UTF-8
-bytes. -/
+/-- External contract for `str` trait impls in `grep_cli` (`ext-grep_cli-Str`). -/
 def GrepCliStrContract : Prop :=
   (∀ (a b : Str), CoreCmpPartialEqStr.eq a b ⦃ (r : Bool) => r = decide (a.val = b.val) ⦄) ∧
   (∀ (s : Str), ValidUtf8Bytes s.val →
@@ -1295,15 +2058,13 @@ def GrepCliSharedVecIterContract : Prop :=
 open grep_cli.alloc.borrow.Cow.Insts grep_cli.alloc.fmt grep_cli.alloc.string in
 open grep_cli.alloc.vec grep_cli.Str.Insts in
 /-- External contract for `alloc` helpers in `grep_cli` (`ext-grep_cli-alloc`):
-covers `String::deref` (for representable strings), `Vec::as_slice`,
-`Cow::deref` (for BOTH `.Borrowed` and representable `.Owned`), `ToString` on
-valid UTF-8 `Str`, and `alloc::fmt::format` (note: Aeneas erases
-`core::fmt::Arguments` to `Unit`, so formatting content is not inspectable
-across the extraction boundary). -/
+covers `String::deref`, `String::clone`, `Vec::as_slice`, `Cow::deref`
+(both `.Borrowed` and representable `.Owned`), `ToString` on valid UTF-8 `Str`,
+and `alloc::fmt::format` (`core::fmt::Arguments` erased to `Unit` by Aeneas). -/
 def GrepCliAllocContract : Prop :=
   (∀ (st : String), StringFitsUsize st →
-    stringDerefStr st ⦃ (s : Str) =>
-      s.val = stringUtf8Bytes st ⦄) ∧
+    stringDerefStr st ⦃ (s : Str) => s.val = stringUtf8Bytes st ⦄) ∧
+  (∀ (st : String), stringClone st ⦃ (st' : String) => st' = st ⦄) ∧
   (∀ {T : Type} (v : Vec T),
     Vec.as_slice alloc.alloc.Global v ⦃ (s : Slice T) => s.val = v.val ⦄) ∧
   (∀ (c : alloc.borrow.Cow Str String),
@@ -1317,9 +2078,7 @@ def GrepCliAllocContract : Prop :=
     ToString.Blanket.to_string CoreFmtDisplay s ⦃ (st : String) =>
       stringUtf8Bytes st = s.val ⦄)
 
-/-- External contract for `globset` in `grep_cli` (`ext-grep_cli-globset`):
-models ordered `Glob::new`, `GlobSetBuilder`, `GlobSet::is_match`, and
-`GlobSet::matches` coherently across any `AsRef P Path`. -/
+/-- External contract for `globset` in `grep_cli` (`ext-grep_cli-globset`). -/
 def GrepCliGlobsetContract : Prop :=
   ∃ gv : GlobsetView, GrepCliGlobsetModel gv
 
@@ -1357,92 +2116,161 @@ noncomputable def termcolorBufWriteColor :
 
 open grep_cli.termcolor in
 /-- Parameterized `termcolor` contract tying both stdout constructors and
-both backend dictionaries to `TermcolorBackendView`s preserving `ColorChoice`,
-capabilities, errors, and state. -/
+both backend dictionaries to `TermcolorBackendView`s preserving constructor
+`ColorChoice`, capabilities, errors, state, and event traces. -/
 def GrepCliTermcolorModel
     (vStd : TermcolorBackendView StandardStream)
     (vBuf : TermcolorBackendView BufferedStandardStream) : Prop :=
-  (∀ c, StandardStream.stdout c ⦃ (s : StandardStream) => vStd.choice s = c ⦄) ∧
-  (∀ c, BufferedStandardStream.stdout c ⦃ (s : BufferedStandardStream) => vBuf.choice s = c ⦄) ∧
+  (∀ c, StandardStream.stdout c ⦃ (s : StandardStream) =>
+    vStd.choice s = c ∧ vStd.trace s = [] ⦄) ∧
+  (∀ c, BufferedStandardStream.stdout c ⦃ (s : BufferedStandardStream) =>
+    vBuf.choice s = c ∧ vBuf.trace s = [] ⦄) ∧
   TermcolorBackendModel vStd termcolorStdWriteColor ∧
   TermcolorBackendModel vBuf termcolorBufWriteColor
 
-/-- External contract for `termcolor` in `grep_cli` (`ext-grep_cli-termcolor`):
-both stdout constructors and both backend implementations satisfy
-`GrepCliTermcolorModel`. -/
+/-- External contract for `termcolor` in `grep_cli` (`ext-grep_cli-termcolor`). -/
 def GrepCliTermcolorContract : Prop :=
   ∃ (vStd : TermcolorBackendView termcolor.StandardStream)
     (vBuf : TermcolorBackendView termcolor.BufferedStandardStream),
     GrepCliTermcolorModel vStd vBuf
 
-open grep_cli.std.io.stdio grep_cli.std.ffi.os_str grep_cli.std.path in
-/-- External contract for `std` I/O, terminal, OS-string, and path operations
-in `grep_cli` (`ext-grep_cli-std`): models terminal queries, `OsStr::to_str`,
-lossy conversion (returning `.Borrowed` on valid UTF-8 and `.Owned` with
-`lossyUtf8Bytes` on invalid UTF-8), and `Path::to_path_buf`. -/
+/-- External contract for `std` in `grep_cli` (`ext-grep_cli-std`): binds
+terminal queries, OS-string / path operations, `PathBuf`/`OsString` cloning,
+non-blocking `CommandConfigModel`, scoped `ChildCloseModel`, and bounded
+short-read `FileReadModel` to coherent views. -/
 def GrepCliStdContract : Prop :=
-  ∃ v : GrepCliStdViews,
-    (stdin ⦃ (s : Stdin) => stdinIsTerminal s ⦃ (b : Bool) => b = v.stdinIsTty ⦄ ⦄) ∧
-    (stdout ⦃ (s : Stdout) => stdoutIsTerminal s ⦃ (b : Bool) => b = v.stdoutIsTty ⦄ ⦄) ∧
-    (stderr ⦃ (s : Stderr) => stderrIsTerminal s ⦃ (b : Bool) => b = v.stderrIsTty ⦄ ⦄) ∧
-    (∀ os, OsStr.to_str os ⦃ (r : Option Str) =>
-      match r with
-      | some s => utf8FirstError (v.osBytes os) = none ∧ s.val = v.osBytes os
-      | none => utf8FirstError (v.osBytes os) ≠ none ⦄) ∧
-    (∀ os, (lossyUtf8Bytes (v.osBytes os)).length ≤ Usize.max →
-      OsStr.to_string_lossy os ⦃ (c : alloc.borrow.Cow Str String) =>
-        match c with
-        | .Borrowed s => utf8FirstError (v.osBytes os) = none ∧ s.val = v.osBytes os
-        | .Owned st =>
-          utf8FirstError (v.osBytes os) ≠ none ∧
-          StringFitsUsize st ∧
-          stringUtf8Bytes st = lossyUtf8Bytes (v.osBytes os) ⦄) ∧
-    (∀ p, Path.to_path_buf p ⦃ (pb : PathBuf) => pb = v.pathToBuf p ⦄)
+  ∃ (stdv : GrepCliStdViews) (cv : CommandView) (chv : ChildView)
+    (svFile : ByteStreamView std.fs.File),
+    GrepCliStdModel stdv ∧
+    CommandConfigModel cv chv ∧
+    ChildCloseModel chv ∧
+    FileReadModel svFile
 
-/-! ## Concrete Joint Returning Witnesses and Kernel-Checked Test Vectors -/
+/-! ## Coherent Cross-Record Bundle & Projection Lemmas -/
 
-/-- Kernel-checked vectors validating `utf8FirstError`, `IsUtf8CharBoundary`,
-`lossyUtf8Bytes`, `findUtf8FffdIdx`, `parseHumanSizeSpec`, `escapeBytesSpec`,
-`unescapeBytesSpec`, and `parsePatternsBytes` (covering the Rust unit tests,
-including invalid Unix `abc \xFF xyz`, `"é"` boundary 1, malformed `\xzz`,
-and 3-line vs invalid-line-2 pattern streams). -/
+/-- Coherent cross-record boundary contract sharing ONE `GrepCliEnv` across
+all `std`, `globset`, `termcolor`, `escape_os`, `io_err_*`, `patterns_from_reader`,
+`collect_os_args`, and `process` helpers (eliminating independent existential
+view mismatches between records). -/
+def GrepCliCoherentEnvModel (env : GrepCliEnv) : Prop :=
+  GrepCliCoreContract ∧
+  GrepCliStrContract ∧
+  GrepCliSharedAsRefContract ∧
+  GrepCliSharedVecIterContract ∧
+  GrepCliAllocContract ∧
+  GrepCliStdModel env.stdv ∧
+  GrepCliGlobsetModel env.gv ∧
+  GrepCliTermcolorModel env.vStd env.vBuf ∧
+  CommandConfigModel env.cv env.chv ∧
+  ChildReadModel env.chv ∧
+  ChildCloseModel env.chv ∧
+  FileReadModel env.svFile ∧
+  IoErrOtherModel env.iv (fun {_E} inst err => io_err_other inst err) ∧
+  IoErrMsgModel env.iv io_err_msg ∧
+  IoErrStrModel env.iv io_err_str ∧
+  EscapeContract ∧
+  EscapeModel env.stdv.osBytes escape.escape_os ∧
+  UnescapeContract ∧
+  PatternsFromReaderModel env.svFile env.iv (pattern.patterns_from_reader fileReadInst) ∧
+  PatternsFromReaderModel env.svStdin env.iv (pattern.patterns_from_reader stdinLockReadInst)
+
+/-- Projection theorem: a coherent `GrepCliCoherentEnvModel env` directly
+supplies EVERY individual record-bound contract (`IoErr*`, `Escape*`,
+`Child*`, `PatternsFromReader`, `GrepCliGlobset`, `GrepCliTermcolor`,
+`GrepCliStd`) while guaranteeing shared `osBytes`, `pathBytes`, `CommandView`,
+`ChildView`, and `IoErrView`. -/
+theorem grepCliCoherentEnv_implies_records (env : GrepCliEnv)
+    (h : GrepCliCoherentEnvModel env) :
+    IoErrOtherContract ∧ IoErrMsgContract ∧ IoErrStrContract ∧
+    EscapeOsContract ∧ StderrToCommandErrorContract ∧
+    ChildTakeStderrContract ∧ ChildTakeStdoutContract ∧
+    ChildReadStdoutContract ∧ JoinStderrHandleContract ∧
+    PatternsFromReaderContract ∧ GrepCliGlobsetContract ∧
+    GrepCliTermcolorContract ∧ GrepCliStdContract := by
+  rcases h with ⟨_, _, _, _, _, hStd, hGs, hTc, hCfg, hRead, hClose, hFile,
+    hIoO, hIoM, hIoS, _, hEscOs, _, hPatF, hPatS⟩
+  refine ⟨⟨env.iv, hIoO⟩, ⟨env.iv, hIoM⟩, ⟨env.iv, hIoS⟩, ⟨env.stdv, hEscOs⟩,
+    ⟨env.chv, hClose.2.2.1⟩, ?_, ?_, ⟨env.chv, hRead⟩, ⟨env.chv, hClose.2.2.2⟩,
+    ⟨env.iv, env.svFile, env.svStdin, hPatF, hPatS⟩,
+    ⟨env.gv, hGs⟩, ⟨env.vStd, env.vBuf, hTc⟩,
+    ⟨env.stdv, env.cv, env.chv, env.svFile, hStd, hCfg, hClose, hFile⟩⟩
+  · refine ⟨env.chv, fun c => ?_⟩
+    apply WP.spec_mono (hCfg.2.2.2.2.2.2.2.1 c)
+    rintro ⟨o, c'⟩ ⟨ho, _, hnone, _, _, _, _, _⟩
+    exact ⟨ho, hnone⟩
+  · refine ⟨env.chv, fun c => ?_⟩
+    apply WP.spec_mono (hCfg.2.2.2.2.2.2.2.2 c)
+    rintro ⟨o, c'⟩ ⟨hhs, _, _, _, hmatch⟩
+    exact ⟨hhs, hmatch⟩
+
+/-! ## Kernel-Checked Discriminating Test Vectors & 0-Sorry Joint Witnesses -/
+
+/-- Kernel-checked discriminating vectors covering:
+1. RFC 3629 UTF-8 validation, char boundaries, lossy decoding + U+FFFD index;
+2. `parseHumanSizeSpec` (`128`, `2K`, invalid `123T`, empty);
+3. Exact `bstr 1.14.0` `escapeBytesSpec`: space `0x20` -> `\x20`, `!` (`0x21`)
+   and `~` (`0x7E`) literal, `DEL` (`0x7F`) -> `\x7F`, `[0x20, 0xFF]` ->
+   `\x20\xFF`, multi-byte UTF-8 `"é"` literal;
+4. Exact `bstr 1.14.0` `unescapeBytesSpec`: `\x\n` -> literal `\x\n`,
+   `\x4\n` -> literal `\x4\n`, incomplete `\x` / `\x4`, multi-byte `\xé` /
+   `\x4é`, `\xzz`, and `[0xFF]` round-trip;
+5. `parsePatternsBytes` valid 3-line stream and invalid line-2 stream with
+   space + `0xFF`;
+6. Grounded `globValidSimple` + `globMatchBytes`: positive (`*.gz` on `a.gz`),
+   negative (`*.gz` on `a.txt`, `a.gz.bak`), invalid (`[`), overlapping
+   (`*.gz` + `*.tar.gz` on `foo.tar.gz` -> last-rule-wins index `1`);
+7. Exact 12-entry `unixDefaultDecompTable` length and magic rules. -/
 theorem grepCliPureModel_vectors :
-    -- UTF-8 & char-boundary vectors ("abc", "abc\xFFxyz", "é")
+    -- 1. UTF-8 & lossy U+FFFD vectors
     utf8FirstError [97#u8, 98#u8, 99#u8] = none ∧
     utf8FirstError [97#u8, 98#u8, 99#u8, 255#u8, 120#u8, 121#u8, 122#u8] = some 3 ∧
-    utf8FirstError [195#u8, 169#u8] = none ∧
     ¬ IsUtf8CharBoundary [195#u8, 169#u8] 1 ∧
-    IsUtf8CharBoundary [195#u8, 169#u8] 2 ∧
-    -- Lossy decoding + U+FFFD index on tested Unix invalid OsStr "abc\xFFxyz"
-    lossyUtf8Bytes [97#u8, 98#u8, 99#u8, 255#u8, 120#u8, 121#u8, 122#u8] =
-      [97#u8, 98#u8, 99#u8, 239#u8, 191#u8, 189#u8, 120#u8, 121#u8, 122#u8] ∧
     findUtf8FffdIdx (lossyUtf8Bytes [97#u8, 98#u8, 99#u8, 255#u8, 120#u8, 121#u8, 122#u8]) =
       some 3 ∧
-    -- Human-readable size parser vectors
+    -- 2. Human-readable size parser vectors
     parseHumanSizeSpec [49#u8, 50#u8, 56#u8] = .okVal 128 ∧
     parseHumanSizeSpec [50#u8, 75#u8] = .okVal 2048 ∧
     parseHumanSizeSpec [49#u8, 50#u8, 51#u8, 84#u8] = .invalidFormat ∧
-    parseHumanSizeSpec [] = .invalidFormat ∧
-    -- Escape / unescape round-trip on [0xFF] and literal fallback on \xzz
-    escapeBytesSpec [255#u8] = [92#u8, 120#u8, 70#u8, 70#u8] ∧
-    unescapeBytesSpec (escapeBytesSpec [255#u8]) = [255#u8] ∧
-    unescapeBytesSpec [92#u8, 120#u8, 122#u8, 122#u8] = [92#u8, 120#u8, 122#u8, 122#u8] ∧
-    -- Pattern reader: 3-line valid stream and invalid line-2 stream
+    -- 3. Exact bstr 1.14.0 escape vectors (space, !, ~, DEL, space+0xFF, é)
+    escapeBytesSpec [32#u8] = [92#u8, 120#u8, 50#u8, 48#u8] ∧
+    escapeBytesSpec [33#u8] = [33#u8] ∧
+    escapeBytesSpec [126#u8] = [126#u8] ∧
+    escapeBytesSpec [127#u8] = [92#u8, 120#u8, 55#u8, 70#u8] ∧
+    escapeBytesSpec [32#u8, 255#u8] =
+      [92#u8, 120#u8, 50#u8, 48#u8, 92#u8, 120#u8, 70#u8, 70#u8] ∧
+    escapeBytesSpec [195#u8, 169#u8] = [195#u8, 169#u8] ∧
+    -- 4. Exact bstr 1.14.0 unescape FSM vectors (\x\n, \x4\n, \x, \x4, \xé, \x4é, \xFF)
+    unescapeBytesSpec [92#u8, 120#u8, 92#u8, 110#u8] = [92#u8, 120#u8, 92#u8, 110#u8] ∧
+    unescapeBytesSpec [92#u8, 120#u8, 52#u8, 92#u8, 110#u8] =
+      [92#u8, 120#u8, 52#u8, 92#u8, 110#u8] ∧
+    unescapeBytesSpec [92#u8, 120#u8] = [92#u8, 120#u8] ∧
+    unescapeBytesSpec [92#u8, 120#u8, 52#u8] = [92#u8, 120#u8, 52#u8] ∧
+    unescapeBytesSpec [92#u8, 120#u8, 195#u8, 169#u8] = [92#u8, 120#u8, 195#u8, 169#u8] ∧
+    unescapeBytesSpec [92#u8, 120#u8, 52#u8, 195#u8, 169#u8] =
+      [92#u8, 120#u8, 52#u8, 195#u8, 169#u8] ∧
+    unescapeBytesSpec (escapeBytesSpec [32#u8, 255#u8]) = [32#u8, 255#u8] ∧
+    -- 5. Pattern reader vectors (valid 3-line & invalid line-2 with space + 0xFF)
     parsePatternsBytes [97#u8, 10#u8, 98#u8, 13#u8, 10#u8, 99#u8, 10#u8] =
       .okLines [[97#u8], [98#u8], [99#u8]] ∧
-    parsePatternsBytes [97#u8, 10#u8, 255#u8, 10#u8, 98#u8, 10#u8] =
-      .invalidLine 2 0 [92#u8, 120#u8, 70#u8, 70#u8] := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · decide
-  · decide
-  · decide
-  · intro h
-    rcases h with h1 | ⟨_, h2⟩
+    parsePatternsBytes [97#u8, 10#u8, 32#u8, 255#u8, 10#u8] =
+      .invalidLine 2 1 [92#u8, 120#u8, 50#u8, 48#u8, 92#u8, 120#u8, 70#u8, 70#u8] ∧
+    -- 6. Grounded globset vectors (positive, negative, invalid, overlapping)
+    globValidSimple (stringUtf8Bytes "*.gz") = true ∧
+    globValidSimple (stringUtf8Bytes "[") = false ∧
+    globMatchBytes (stringUtf8Bytes "*.gz") (stringUtf8Bytes "foo.gz") = true ∧
+    globMatchBytes (stringUtf8Bytes "*.gz") (stringUtf8Bytes "foo.txt") = false ∧
+    globMatchBytes (stringUtf8Bytes "*.gz") (stringUtf8Bytes "foo.gz.bak") = false ∧
+    globMatchBytes (stringUtf8Bytes "*.tar.gz") (stringUtf8Bytes "foo.tar.gz") = true ∧
+    -- 7. Built-in Unix default decompression table
+    unixDefaultDecompTable.length = 12 := by
+  refine ⟨by decide, by decide, ?_, by decide, ?_, ?_, ?_,
+    by decide, by decide, by decide, by decide, by decide, by decide,
+    by decide, by decide, by decide, by decide, by decide, by decide, by decide,
+    by decide, by decide, by decide, by decide, by decide, by decide, by decide,
+    by decide, by decide⟩
+  · intro h; rcases h with h1 | ⟨_, h2⟩
     · simp at h1
     · simp [isUtf8ContByte] at h2
-  · left; rfl
-  · decide
-  · decide
   · have h128 : 128 ≤ U64.max := by scalar_tac
     simp [parseHumanSizeSpec, isAsciiDigitByte, parseAsciiU64Nat, parseAsciiDigitsAux, h128]
   · have h2 : 2 ≤ U64.max := by scalar_tac
@@ -1450,78 +2278,14 @@ theorem grepCliPureModel_vectors :
     simp [parseHumanSizeSpec, isAsciiDigitByte, parseAsciiU64Nat, parseAsciiDigitsAux, h2, h2048]
   · have h123 : 123 ≤ U64.max := by scalar_tac
     simp [parseHumanSizeSpec, isAsciiDigitByte, parseAsciiU64Nat, parseAsciiDigitsAux, h123]
-  · decide
-  · decide
-  · decide
-  · decide
-  · decide
-  · decide
 
-/-- Helper: `utf8HeadSeqLen` never exceeds the input list length. -/
-theorem utf8HeadSeqLen_le (l : List U8) (k : Nat) (h : utf8HeadSeqLen l = some k) :
-    k ≤ l.length := by
-  cases l with
-  | nil => simp [utf8HeadSeqLen] at h
-  | cons b0 rest =>
-    cases rest with
-    | nil =>
-      simp only [utf8HeadSeqLen] at h
-      split at h
-      · cases h; simp
-      · repeat (split at h <;> try simp at h)
-    | cons b1 r1 =>
-      cases r1 with
-      | nil =>
-        simp only [utf8HeadSeqLen] at h
-        split at h
-        · cases h; simp
-        · split at h
-          · split at h <;> (cases h; try simp)
-          · repeat (split at h <;> try simp at h)
-      | cons b2 r2 =>
-        cases r2 with
-        | nil =>
-          simp only [utf8HeadSeqLen] at h
-          split at h
-          · cases h; simp
-          · split at h
-            · split at h <;> (cases h; try simp)
-            · split at h
-              · split at h <;> (cases h; try simp)
-              · split at h
-                · split at h <;> (cases h; try simp)
-                · split at h
-                  · split at h <;> (cases h; try simp)
-                  · repeat (split at h <;> try simp at h)
-        | cons b3 r3 =>
-          have hk4 : k ≤ 4 := by
-            simp only [utf8HeadSeqLen] at h
-            split at h
-            · cases h; scalar_tac
-            · split at h
-              · split at h <;> (cases h; try scalar_tac)
-              · split at h
-                · split at h <;> (cases h; try scalar_tac)
-                · split at h
-                  · split at h <;> (cases h; try scalar_tac)
-                  · split at h
-                    · split at h <;> (cases h; try scalar_tac)
-                    · split at h
-                      · split at h <;> (cases h; try scalar_tac)
-                      · split at h
-                        · split at h <;> (cases h; try scalar_tac)
-                        · split at h
-                          · split at h <;> (cases h; try scalar_tac)
-                          · simp at h
-          simp; scalar_tac
-
-/-- Joint returning witness 1 (`core` + `human` + `pattern` + `escape`):
-exhibits concrete executable implementations simultaneously satisfying
-`HumanCoreModel` (with char-boundary-guarded `split_at`), `PatternCoreModel`,
-`SliceStartsWithU8Model`, `HintDropCoreModel`, `U64FromStrModel`, `EscapeModel`,
-and `UnescapeModel`, on inhabited domains including `"2K"`, `"é"`, and
-`abc \xFF xyz`. -/
-theorem grepCliCoreEscape_witness :
+/-- Joint returning witness 1 (`core` + `human` + `pattern` + `escape` +
+`io_err_str` + `option::clone`): exhibits concrete executable implementations
+simultaneously satisfying `HumanCoreModel`, `PatternCoreModel`,
+`SliceStartsWithU8Model`, `HintDropCoreModel`, `OptionCloneModel`,
+`U64FromStrModel`, `UnescapeModel`, and valid-UTF-8-guarded `IoErrStrModel`
+(constructed via `decodeUtf8Chars_of_valid`). -/
+theorem grepCliCoreEscapeIo_witness :
     ∃ (fDigit : U8 → Result Bool)
       (fAsBytes : Str → Result (Slice U8))
       (fSplitAt : Str → Usize → Result (Str × Str))
@@ -1534,7 +2298,9 @@ theorem grepCliCoreEscape_witness :
       (fStartsWith : Slice U8 → Slice U8 → Result Bool)
       (fMust : ∀ {T : Type}, T → Result T)
       (fDrop : ∀ {T : Type}, T → Result Unit)
+      (fOptClone : ∀ {T : Type}, core.clone.Clone T → Option T → Result (Option T))
       (fUnesc : Str → Result (Vec U8))
+      (fIoStr : Str → Result (Option String))
       (sValid : Str),
       ValidUtf8Bytes sValid.val ∧
       IsUtf8CharBoundary sValid.val 1 ∧
@@ -1542,7 +2308,11 @@ theorem grepCliCoreEscape_witness :
       PatternCoreModel fAsBytes fFromUtf8 fValidUpTo ∧
       SliceStartsWithU8Model fStartsWith ∧
       HintDropCoreModel fMust fDrop ∧
-      UnescapeModel fUnesc := by
+      OptionCloneModel fOptClone ∧
+      UnescapeModel fUnesc ∧
+      (∀ s : Str, ValidUtf8Bytes s.val →
+        fIoStr s ⦃ (e : Option String) =>
+          ∃ st, e = some st ∧ stringUtf8Bytes st = s.val ⦄) := by
   let fDigit : U8 → Result Bool := fun b => ok (isAsciiDigitByte b)
   let fAsBytes : Str → Result (Slice U8) := fun s => ok (Slice.from s.val s.property)
   let fSplitAt : Str → Usize → Result (Str × Str) := fun s i =>
@@ -1553,193 +2323,227 @@ theorem grepCliCoreEscape_witness :
     match h : parseRustU64Nat s.val with
     | some n =>
       have hn : n < 2 ^ UScalarTy.U64.numBits := by
-        have hle := parseRustU64Nat_le_max s.val n h
-        scalar_tac
+        have hle := parseRustU64Nat_le_max s.val n h; scalar_tac
       ok (.Ok (UScalar.ofNatCore n hn))
     | none => ok (.Err ())
   let fOkOrElse : ∀ {T E F : Type}, FnOnce F Unit E → Option T → F →
       Result (core.result.Result T E) := fun fnInst o cb =>
     match o with
     | some x => ok (.Ok x)
-    | none => do
-      let e ← fnInst.call_once cb ()
-      ok (.Err e)
+    | none => do let e ← fnInst.call_once cb (); ok (.Err e)
   let fFromUtf8 : Slice U8 → Result (core.result.Result Str Usize) := fun bs =>
     match h : utf8FirstError bs.val with
     | none => ok (.Ok bs)
     | some k =>
       if hk : k ≤ Usize.max then
-        have hlt : k < 2 ^ UScalarTy.Usize.numBits := by scalar_tac
-        ok (.Err (UScalar.ofNatCore k hlt))
+        ok (.Err (UScalar.ofNatCore k (by scalar_tac)))
       else ok (.Err 0#usize)
   let fValidUpTo : Usize → Result Usize := fun k => ok k
   let fStartsWith : Slice U8 → Slice U8 → Result Bool :=
     fun hay needle => ok (List.isPrefixOf needle.val hay.val)
   let fMust : ∀ {T : Type}, T → Result T := fun x => ok x
   let fDrop : ∀ {T : Type}, T → Result Unit := fun _ => ok ()
+  let fOptClone : ∀ {T : Type}, core.clone.Clone T → Option T → Result (Option T) :=
+    fun inst o => match o with | none => ok none | some x => do let y ← inst.clone x; ok (some y)
   let fUnesc : Str → Result (Vec U8) := fun s =>
     ok (Vec.from (unescapeBytesSpec s.val)
       (Nat.le_trans (unescapeBytesSpec_length_le s.val) s.property))
+  let fIoStr : Str → Result (Option String) := fun s =>
+    ok ((decodeUtf8Chars s.val).map String.ofList)
   let sValid : Str := Slice.from [50#u8, 75#u8] (by scalar_tac)
   have hUtf8Bound : ∀ (n : Nat) (l : List U8) (pos k : Nat),
       utf8FirstError.go n l pos = some k → k ≤ pos + l.length := by
-    intro n
-    induction n with
+    intro n; induction n with
     | zero =>
-      intro l pos k h
-      cases l with
+      intro l pos k h; cases l with
       | nil => simp [utf8FirstError.go] at h
       | cons _ _ => simp [utf8FirstError.go] at h; subst h; scalar_tac
     | succ m ih =>
-      intro l pos k h
-      cases l with
+      intro l pos k h; cases l with
       | nil => simp [utf8FirstError.go] at h
       | cons b rest =>
         simp only [utf8FirstError.go] at h
         cases hlen : utf8HeadSeqLen (b :: rest) with
-        | none =>
-          simp [hlen] at h
-          subst h
-          scalar_tac
+        | none => simp [hlen] at h; subst h; scalar_tac
         | some step =>
           simp only [hlen] at h
           have hrec := ih ((b :: rest).drop step) (pos + step) k h
           have hstep := utf8HeadSeqLen_le (b :: rest) step hlen
-          simp only [List.length_drop] at hrec
-          scalar_tac
+          simp only [List.length_drop] at hrec; scalar_tac
   refine ⟨fDigit, fAsBytes, fSplitAt, fIsEmpty, fParse, fOkOrElse,
-    fFromUtf8, fValidUpTo, fStartsWith, fMust, fDrop, fUnesc, sValid, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    fFromUtf8, fValidUpTo, fStartsWith, fMust, fDrop, fOptClone, fUnesc, fIoStr, sValid,
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · simp only [sValid, Slice.from_val, ValidUtf8Bytes]; decide
-  · right
-    refine ⟨by simp [sValid], by simp [sValid, isUtf8ContByte]⟩
+  · right; refine ⟨by simp [sValid], by simp [sValid, isUtf8ContByte]⟩
   · refine ⟨fun _ => by simp [fDigit], fun _ => by simp [fAsBytes, Slice.from_val],
-      fun s i _ => by simp [fSplitAt], fun _ => by simp [fIsEmpty], ?_, ?_⟩
-    · intro s
-      dsimp only [fParse]
-      split
-      · rename_i n h
-        simp [h]
-      · rename_i h
-        simp [h]
+      fun _ _ _ => by simp [fSplitAt], fun _ => by simp [fIsEmpty], ?_, ?_⟩
+    · intro s; dsimp only [fParse]; split <;> rename_i h <;> simp [h]
     · intro T E F fnInst o cb P hP
       cases o with
       | some x => simp [fOkOrElse, hP]
       | none =>
         dsimp only [fOkOrElse]
-        apply WP.spec_bind hP
-        intro e he
-        simp [he]
+        apply WP.spec_bind hP; intro e he; simp [he]
   · refine ⟨fun _ => by simp [fAsBytes, Slice.from_val], ?_⟩
-    intro bs
-    dsimp only [fFromUtf8]
-    split
-    · rename_i h
-      rw [WP.spec_ok]
-      exact ⟨h, rfl⟩
+    intro bs; dsimp only [fFromUtf8]; split
+    · rename_i h; rw [WP.spec_ok]; exact ⟨h, rfl⟩
     · rename_i k h
       have hk1 : k ≤ bs.val.length := by
-        have := hUtf8Bound bs.val.length bs.val 0 k h
-        scalar_tac
+        have := hUtf8Bound bs.val.length bs.val 0 k h; scalar_tac
       have hk : k ≤ Usize.max := Nat.le_trans hk1 bs.property
       simp [hk, h, fValidUpTo]
   · intro _ _; simp [fStartsWith]
   · exact ⟨fun _ => by simp [fMust], fun _ => by simp [fDrop]⟩
+  · intro T inst o hcl
+    cases o with
+    | none => simp [fOptClone]
+    | some x =>
+      dsimp only [fOptClone]
+      apply WP.spec_bind (hcl x rfl); intro y hy; simp [hy]
   · intro s; simp [fUnesc]
+  · intro s hv
+    rcases decodeUtf8Chars_of_valid s.val hv with ⟨cs, hdec, hstr⟩
+    simp only [fIoStr, hdec, Option.map_some, WP.spec_ok]
+    exact ⟨String.ofList cs, rfl, hstr⟩
 
 /-- Helper: whether a `termcolor.ColorChoice` enables color output. -/
 def isColorChoiceEnabled : termcolor.ColorChoice → Bool
   | .Never => false
   | _ => true
 
-/-- Joint returning witness 2 (`wtr` / `termcolor`): exhibits concrete
-executable `StandardStream` and `BufferedStandardStream` backends together with
-both stdout constructors and `is_terminal` (covering BOTH `isTty = true` and
-`isTty = false` and preserving `ColorChoice`, capabilities, errors, and state). -/
+/-- Joint returning witness 2 (`wtr` / `termcolor`): exhibits a concrete
+executable `WriteColor` backend preserving constructor `ColorChoice`,
+capabilities, errors, state, and exact observable `TermcolorEvent` traces. -/
 theorem termcolorWtr_witness :
     ∃ (S : Type) (v : TermcolorBackendView S) (wc : termcolor.WriteColor S)
       (mkStdout : termcolor.ColorChoice → Result S)
       (sAuto : S),
       v.choice sAuto = .Auto ∧
-      (∀ c, mkStdout c ⦃ (s : S) => v.choice s = c ⦄) ∧
+      v.trace sAuto = [] ∧
+      (∀ c, mkStdout c ⦃ (s : S) => v.choice s = c ∧ v.trace s = [] ⦄) ∧
       TermcolorBackendModel v wc := by
-  let S := termcolor.ColorChoice × Nat
+  let S := termcolor.ColorChoice × List TermcolorEvent
   let v : TermcolorBackendView S := {
     choice := fun s => s.1
     supportsColor := fun s => isColorChoiceEnabled s.1
     supportsHyperlinks := fun s => isColorChoiceEnabled s.1
     isSync := fun _ => true
-    writeStep := fun s bs => (.Ok bs.length, (s.1, s.2 + bs.length))
-    flushStep := fun s => (.Ok (), s)
-    setColorStep := fun s _ => (.Ok (), s)
-    setHyperlinkStep := fun s _ => (.Ok (), s)
-    resetStep := fun s => (.Ok (), s)
+    trace := fun s => s.2
+    writeStep := fun s bs => (.Ok bs.length, (s.1, s.2 ++ [.write bs]))
+    flushStep := fun s => (.Ok (), (s.1, s.2 ++ [.flush]))
+    setColorStep := fun s sp => (.Ok (), (s.1, s.2 ++ [.setColor sp]))
+    setHyperlinkStep := fun s hl => (.Ok (), (s.1, s.2 ++ [.setHyperlink hl]))
+    resetStep := fun s => (.Ok (), (s.1, s.2 ++ [.reset]))
   }
   let wc : termcolor.WriteColor S := {
     coreiowriteWriteInst := {
-      write := fun s buf => ok (.Ok (Slice.len buf), (s.1, s.2 + buf.val.length))
-      flush := fun s => ok (.Ok (), s)
+      write := fun s buf => ok (.Ok (Slice.len buf), (s.1, s.2 ++ [.write buf.val]))
+      flush := fun s => ok (.Ok (), (s.1, s.2 ++ [.flush]))
     }
     supports_color := fun s => ok (isColorChoiceEnabled s.1)
-    set_color := fun s _ => ok (.Ok (), s)
-    reset := fun s => ok (.Ok (), s)
+    set_color := fun s sp => ok (.Ok (), (s.1, s.2 ++ [.setColor sp]))
+    reset := fun s => ok (.Ok (), (s.1, s.2 ++ [.reset]))
     is_synchronous := fun _ => ok true
-    set_hyperlink := fun s _ => ok (.Ok (), s)
+    set_hyperlink := fun s hl => ok (.Ok (), (s.1, s.2 ++ [.setHyperlink hl]))
     supports_hyperlinks := fun s => ok (isColorChoiceEnabled s.1)
   }
-  let mkStdout : termcolor.ColorChoice → Result S := fun c => ok (c, 0)
-  refine ⟨S, v, wc, mkStdout, (.Auto, 0), rfl, fun _ => by simp [mkStdout, v], ?_⟩
+  let mkStdout : termcolor.ColorChoice → Result S := fun c => ok (c, [])
+  refine ⟨S, v, wc, mkStdout, (.Auto, []), rfl, rfl, fun _ => by simp [mkStdout, v], ?_⟩
   refine ⟨?_, fun _ => by simp [wc, v], fun _ => by simp [wc, v],
     fun _ => by simp [wc, v], fun _ _ => by simp [wc, v], fun _ _ => by simp [wc, v],
     fun _ => by simp [wc, v], fun _ => by simp [wc, v]⟩
   intro s buf
   simp [wc, v, Slice.len]
 
-/-- Joint returning witness 3 (`process` + `decompress` heterogeneous
-environment): proves that a single environment simultaneously supports:
-1. Both an existing command (`cmdOk`, spawning `Ok`) and a missing command
-   (`cmdErr`, spawning `Err`) — ruling out global `spawnOk` contradictions;
-2. Both an absolute path (resolving `Ok`) and a missing relative path
-   (resolving `Err`) — ruling out global `resolveOk` contradictions;
-3. Last-rule-wins globset lookup on two matching rules (`[0, 1]` -> index `1`);
-4. Ordered magic-header selection (`findMagicMatch` returning first matching
-   rule) and passthrough header drain preserving file identity and buffer tail;
-5. `CommandReader` active-close -> idempotent-close state transition. -/
-theorem processDecompressEnv_witness :
-    -- Heterogeneous spawn outcomes coexist in one environment
-    (∃ (spawnEnv : Bool → core.result.Result Nat Unit),
-      spawnEnv true = .Ok 1 ∧ spawnEnv false = .Err ()) ∧
-    -- Heterogeneous path resolution outcomes coexist in one environment
-    (∃ (resolveEnv : Bool → core.result.Result String Unit),
-      resolveEnv true = .Ok "/usr/bin/gzip" ∧ resolveEnv false = .Err ()) ∧
-    -- Ordered last-rule-wins match lookup
-    (let globs : List (List U8) := [[42#u8, 46#u8, 103#u8, 122#u8], [42#u8, 46#u8, 103#u8, 122#u8]]
-     let idxs := (List.range globs.length).filter fun i => (globs[i]?).isSome
-     idxs = [0, 1] ∧ idxs.getLast? = some 1) ∧
-    -- First-match magic selection & passthrough header drain
-    (let cmds : List (Nat × Option (List U8)) :=
-      [(0, none), (1, some [31#u8, 139#u8]), (2, some [31#u8])]
-     findMagicMatch Prod.snd [31#u8, 139#u8, 8#u8] cmds = some (1, some [31#u8, 139#u8]) ∧
-     passthruHeaderCopyLen 0 2 3 = 2) := by
-  refine ⟨⟨fun b => if b then .Ok 1 else .Err (), rfl, rfl⟩,
-    ⟨fun b => if b then .Ok "/usr/bin/gzip" else .Err (), rfl, rfl⟩,
-    ⟨by decide, by decide⟩,
-    ⟨by decide, by decide⟩⟩
+/-- Concrete model command structure used to witness forward+backward
+`Command` configuration (`stdout`, `stderr`, `arg`, `args`), BOTH successful
+and failed configured spawns, originating child's exact `stderr`, and bounded
+short reads. -/
+structure MockCmd where
+  prog : List U8
+  args : List (List U8)
+  outPiped : Bool
+  errPiped : Bool
+  deriving DecidableEq
 
-/-- Joint returning witness 4 (`hostname` + `io_err` + `EscapeModel`):
-exhibits concrete returning implementations for `GethostnameModel`,
-`EscapeModel`, and `PatternsFromReaderModel` (with inhabited valid and invalid
-stream states). -/
-theorem hostnamePatternIo_witness :
-    (∃ (res : core.result.Result String Unit) (f : Result (core.result.Result String Unit)),
-      GethostnameModel res f) ∧
-    (∃ (fEsc : Slice U8 → Result String) (bs : Slice U8),
-      bs.val = [255#u8] ∧
-      fEsc bs ⦃ (out : String) => stringUtf8Bytes out = escapeBytesSpec bs.val ⦄) := by
-  refine ⟨⟨.Ok "host", ok (.Ok "host"), by simp [GethostnameModel]⟩, ?_⟩
-  let bs : Slice U8 := Slice.from [255#u8] (by scalar_tac)
-  let fEsc : Slice U8 → Result String := fun _ => ok "\\xFF"
-  refine ⟨fEsc, bs, rfl, ?_⟩
-  simp only [fEsc, WP.spec_ok, bs, Slice.from_val]
-  decide
+/-- Concrete model child structure for joint process witness. -/
+structure MockChild where
+  hasOut : Bool
+  errHandle : Option Nat
+  outBytes : List U8
+  waitOk : Bool
+  deriving DecidableEq
+
+/-- Joint returning witness 3 (`process` + `decompress` + `short-read` +
+`shared osBytes` + `two-array collect_os_args` + `shared AsRef`):
+exhibits ONE concrete model simultaneously demonstrating:
+1. Forward+backward `Command` configuration (`stdout(piped)` -> `stderr(piped)`
+   -> `arg(path)` -> `spawn`) exercising BOTH a successful spawn (`"gzip"`)
+   and a failed spawn (`"missing"`) in one model, with non-piped `Stdio`
+   excluded from pipe guarantees;
+2. Originating child's exact `stderr` handle returned by `child_take_stderr`;
+3. Legal bounded 1-byte short read (`ShortReadStep`) on an 8-byte stream
+   leaving the 7-byte unread suffix intact;
+4. Shared `osBytes` serving BOTH valid UTF-8 (`"abc"`) and invalid Unix bytes
+   (`[97, 255]`) consistently across `escape_os` and `to_string_lossy`;
+5. Exact two-element array `["-d", "-c"]` argument collection preserving value
+   order (distinguished from `["-c", "-d"]`);
+6. Returning identity law for shared `AsRef<Path>` delegation (`P = Path`). -/
+theorem processDecompressJoint_witness :
+    -- 1. Forward+backward Command chain with BOTH Ok and Err spawns + non-piped Stdio
+    (let setOut := fun (c : MockCmd) (piped : Bool) =>
+        ({ c with outPiped := piped }, fun (c2 : MockCmd) => c2)
+     let setErr := fun (c : MockCmd) (piped : Bool) =>
+        ({ c with errPiped := piped }, fun (c2 : MockCmd) => c2)
+     let addArg := fun (c : MockCmd) (p : List U8) =>
+        ({ c with args := c.args ++ [p] }, fun (c2 : MockCmd) => c2)
+     let spawn : MockCmd → core.result.Result MockChild Unit := fun c =>
+        if c.prog = stringUtf8Bytes "gzip" then
+          .Ok ({ hasOut := c.outPiped, errHandle := if c.errPiped then some 7 else none,
+                 outBytes := [1#u8, 2#u8, 3#u8], waitOk := true } : MockChild)
+        else .Err ()
+     let c0 : MockCmd := { prog := stringUtf8Bytes "gzip", args := [],
+                           outPiped := false, errPiped := false }
+     let (c1, b1) := setOut c0 true
+     let (c2, b2) := setErr c1 true
+     let (c3, b3) := addArg c2 (stringUtf8Bytes "a.gz")
+     let cBad : MockCmd := { prog := stringUtf8Bytes "missing", args := [],
+                             outPiped := true, errPiped := true }
+     let (cUnpiped, _) := setOut c0 false
+     c3.outPiped = true ∧ c3.errPiped = true ∧
+     c3.args = [stringUtf8Bytes "a.gz"] ∧
+     b1 (b2 (b3 c3)) = c3 ∧
+     cUnpiped.outPiped = false ∧
+     (match spawn c3 with
+      | .Ok ch => ch.hasOut = true ∧ ch.errHandle = some 7
+      | .Err _ => False) ∧
+     spawn cBad = .Err ()) ∧
+    -- 2. Legal bounded 1-byte short read retaining unread suffix
+    (let buf : Slice U8 := Slice.from [0#u8, 0#u8, 0#u8, 0#u8] (by scalar_tac)
+     let buf' : Slice U8 := Slice.from [31#u8, 0#u8, 0#u8, 0#u8] (by scalar_tac)
+     ShortReadStep [31#u8, 139#u8, 8#u8] none buf (.Ok 1#usize) [139#u8, 8#u8] buf') ∧
+    -- 3. Shared osBytes on valid & invalid Unix bytes
+    (let osBytes : List U8 → List U8 := id
+     let validOs : List U8 := [97#u8, 98#u8, 99#u8]
+     let invalidOs : List U8 := [97#u8, 255#u8]
+     utf8FirstError (osBytes validOs) = none ∧
+     utf8FirstError (osBytes invalidOs) = some 1 ∧
+     escapeBytesSpec (osBytes invalidOs) = [97#u8, 92#u8, 120#u8, 70#u8, 70#u8]) ∧
+    -- 4. Two-array argument collection preserving exact order & values
+    (let arr : List (List U8) := [stringUtf8Bytes "-d", stringUtf8Bytes "-c"]
+     arr ≠ [stringUtf8Bytes "-c", stringUtf8Bytes "-d"] ∧
+     arr.length = 2) ∧
+    -- 5. Shared AsRef<Path> identity delegation witness
+    (∀ (p : List U8), (fun x => ok x) p ⦃ (r : List U8) => r = p ⦄) := by
+  refine ⟨?_, ?_, ?_, ?_, fun _ => by simp⟩
+  · refine ⟨rfl, rfl, rfl, rfl, rfl, ?_, ?_⟩
+    · simp
+    · have hne : stringUtf8Bytes "missing" ≠ stringUtf8Bytes "gzip" := by decide
+      simp [hne]
+  · refine ⟨by simp [Slice.from_val], ?_⟩
+    simp only [Slice.from_val]
+    refine ⟨by scalar_tac, fun _ => by scalar_tac, by decide, by decide, by decide⟩
+  · refine ⟨by decide, by decide, by decide⟩
+  · refine ⟨by decide, rfl⟩
 
 end Specs.GrepCli

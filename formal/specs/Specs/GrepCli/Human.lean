@@ -4,7 +4,7 @@ import Specs.Defs.GrepCli
 import Proofs.GrepCli.Human
 
 /-!
-# Specifications for `grep_cli::human` (`Specs.GrepCli.Human`)
+# Specifications for `grep_cli::human` (`Proofs.GrepCli.Human`)
 
 Covers the public API of `crates/cli/src/human.rs`:
 - `parse_human_readable_size`
@@ -12,7 +12,7 @@ Covers the public API of `crates/cli/src/human.rs`:
 -/
 
 open Aeneas Aeneas.Std Result
-open Specs.GrepCli
+open Specs.Utf8 Specs.GrepCli
 
 namespace grep_cli
 

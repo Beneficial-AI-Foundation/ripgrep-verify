@@ -1,11 +1,10 @@
 import Aeneas
 import Ripgrep.Extraction.GrepCli.GrepCli
 import Specs.Defs.GrepCli
-import Proofs.GrepCli.Process
 import Proofs.GrepCli.Decompress
 
 /-!
-# Specifications for `grep_cli::decompress` (`Specs.GrepCli.Decompress`)
+# Specifications for `grep_cli::decompress` (`Proofs.GrepCli.Decompress`)
 
 Covers all public items of `crates/cli/src/decompress.rs`:
 - `resolve_binary`
@@ -19,7 +18,7 @@ Covers all public items of `crates/cli/src/decompress.rs`:
 
 open Aeneas Aeneas.Std Result
 open Aeneas.Std.alloc.vec
-open Specs.GrepCli
+open Specs.Utf8 Specs.GrepCli
 
 namespace grep_cli
 
@@ -80,34 +79,40 @@ recall decompress.DecompressionMatcherBuilder.defaults_spec
 
 /-- **Spec theorem for `DecompressionMatcherBuilder::try_associate`**
 
-Resolves the actual `program` path via a per-path resolver `resolvePath`
-(allowing absolute-path successes and missing-relative failures to coexist in
-one environment). On `Ok resolvedBin`, collects the supplied finite `args`
-iterator and appends the exact rule `{ glob := globStr, magic := none,
-bin := resolvedBin, args := collectedArgs }` to `self.commands` (with identity
-write-back on `Ok`); on `Err e`, returns `Err e` without invoking `args`
-collection and leaves `self` completely unchanged.
-Claim: `conditional` on `h_utf8`, `h_as_ref`, `h_path_new`, `h_resolve`,
-`h_collect` (success branch only), `GrepCliAllocContract`, and `h_cap`. -/
+Resolves `program` against the independent PATH/filesystem environment `env`
+via `ResolveBinaryBoundaryModel env stdv iv` (deriving `try_resolve_binary`
+from `resolveBinaryPure env stdv pVal` without assuming the transparent helper).
+On `some resolvedBin`, collects the supplied finite `args` iterator in exact
+source order preserving argument byte values under `stdv.osBytes` via
+`CollectOsArgsModel`, and appends the exact rule `{ glob := globStr,
+magic := none, bin := resolvedBin, args := collectedArgs }` to `self.commands`
+(with identity write-back on `Ok`); on `none`, returns `Err { kind := .Io ioe }`
+(`iv.kind ioe = .other`) without invoking `args` collection and leaves `self`
+completely unchanged.
+Claim: `conditional` on `h_utf8`, `h_as_ref`, `h_path_new`, `h_shared_as_ref`,
+`h_std`, `h_resolve_env`, `h_hint`, `h_collect`, `h_args_cap`,
+`GrepCliAllocContract`, and `h_cap`. -/
 recall decompress.DecompressionMatcherBuilder.try_associate_spec
     {P I A It : Type}
     (asRefP : core.convert.AsRef P OsStr)
     (iterInst : IntoIterT I A It)
     (asRefA : core.convert.AsRef A OsStr)
+    (env : ResolveBinaryEnv) (stdv : GrepCliStdViews) (iv : IoErrView)
     (self : decompress.DecompressionMatcherBuilder)
     (glob : Str) (program : P) (args : I)
     (osVal : OsStr) (pVal : Path)
-    (resolvePath : Path → core.result.Result PathBuf process.CommandError)
-    (collectedArgs : List OsString)
+    (elemsOf : I → List A) (argBytes : A → List U8)
     (h_utf8 : ValidUtf8Bytes glob.val)
     (h_as_ref : asRefP.as_ref program ⦃ (o : OsStr) => o = osVal ⦄)
     (h_path_new : Path.new osStrAsRefOsStrInst osVal ⦃ (p : Path) => p = pVal ⦄)
-    (h_resolve : decompress.try_resolve_binary
-      (Shared0T.Insts.CoreConvertAsRef pathAsRefPathInst) pVal ⦃
-        (r : core.result.Result PathBuf process.CommandError) => r = resolvePath pVal ⦄)
-    (h_collect : ∀ bin, resolvePath pVal = .Ok bin →
-      decompress.collect_os_args iterInst asRefA args ⦃
-        (v : Vec OsString) => v.val = collectedArgs ⦄)
+    (h_shared_as_ref : GrepCliSharedAsRefContract)
+    (h_std : GrepCliStdModel stdv)
+    (h_resolve_env : ResolveBinaryBoundaryModel env stdv iv)
+    (h_hint : HintDropCoreModel core.hint.must_use core.mem.drop)
+    (h_arg_as_ref : ∀ a : A, asRefA.as_ref a ⦃ (os : OsStr) => stdv.osBytes os = argBytes a ⦄)
+    (h_collect : CollectOsArgsModel stdv iterInst asRefA elemsOf argBytes
+      (decompress.collect_os_args iterInst asRefA))
+    (h_args_cap : (elemsOf args).length ≤ Usize.max)
     (h_alloc : GrepCliAllocContract)
     (h_cap : (builderCmds self).length + 1 ≤ Usize.max) :
     try_associate asRefP iterInst asRefA self glob program args ⦃
@@ -115,46 +120,51 @@ recall decompress.DecompressionMatcherBuilder.try_associate_spec
         core.result.Result decompress.DecompressionMatcherBuilder process.CommandError ×
         (core.result.Result decompress.DecompressionMatcherBuilder process.CommandError →
           decompress.DecompressionMatcherBuilder)) =>
-      match resolvePath pVal, res with
-      | .Ok bin, .Ok b =>
+      match resolveBinaryPure env stdv pVal, res with
+      | some bin, .Ok b =>
         b.defaults = self.defaults ∧
         (∃ cmd : decompress.DecompressionCommand,
           stringUtf8Bytes cmd.glob = glob.val ∧
           cmd.magic = none ∧
           cmd.bin = bin ∧
-          cmd.args.val = collectedArgs ∧
+          (cmd.args.val).map stdv.osStringBytes = (elemsOf args).map argBytes ∧
           builderCmds b = builderCmds self ++ [cmd]) ∧
         (∀ b', back (.Ok b') = b') ∧
         (∀ e', back (.Err e') = b)
-      | .Err e, .Err e' =>
-        e' = e ∧ ∀ r, back r = self
+      | none, .Err err =>
+        (∃ ioe, err = { kind := .Io ioe } ∧ iv.kind ioe = .other) ∧
+        ∀ r, back r = self
       | _, _ => False ⦄
 
 /-- **Spec theorem for `DecompressionMatcherBuilder::associate`**
 
-Delegates to `try_associate`, appending the exact custom rule on successful
-resolution and leaving `self` completely unchanged on resolution failure, with
-identity write-back.
-Claim: `conditional` on the same per-path hypotheses as `try_associate_spec`. -/
+Delegates to `try_associate`, appending the exact custom rule with ordered
+argument byte values on `resolveBinaryPure env stdv pVal = some bin` and
+leaving `self` completely unchanged on resolution failure, with identity
+write-back.
+Claim: `conditional` on the same independent environment hypotheses as
+`try_associate_spec`. -/
 recall decompress.DecompressionMatcherBuilder.associate_spec
     {P I A It : Type}
     (asRefP : core.convert.AsRef P OsStr)
     (iterInst : IntoIterT I A It)
     (asRefA : core.convert.AsRef A OsStr)
+    (env : ResolveBinaryEnv) (stdv : GrepCliStdViews) (iv : IoErrView)
     (self : decompress.DecompressionMatcherBuilder)
     (glob : Str) (program : P) (args : I)
     (osVal : OsStr) (pVal : Path)
-    (resolvePath : Path → core.result.Result PathBuf process.CommandError)
-    (collectedArgs : List OsString)
+    (elemsOf : I → List A) (argBytes : A → List U8)
     (h_utf8 : ValidUtf8Bytes glob.val)
     (h_as_ref : asRefP.as_ref program ⦃ (o : OsStr) => o = osVal ⦄)
     (h_path_new : Path.new osStrAsRefOsStrInst osVal ⦃ (p : Path) => p = pVal ⦄)
-    (h_resolve : decompress.try_resolve_binary
-      (Shared0T.Insts.CoreConvertAsRef pathAsRefPathInst) pVal ⦃
-        (r : core.result.Result PathBuf process.CommandError) => r = resolvePath pVal ⦄)
-    (h_collect : ∀ bin, resolvePath pVal = .Ok bin →
-      decompress.collect_os_args iterInst asRefA args ⦃
-        (v : Vec OsString) => v.val = collectedArgs ⦄)
+    (h_shared_as_ref : GrepCliSharedAsRefContract)
+    (h_std : GrepCliStdModel stdv)
+    (h_resolve_env : ResolveBinaryBoundaryModel env stdv iv)
+    (h_hint : HintDropCoreModel core.hint.must_use core.mem.drop)
+    (h_arg_as_ref : ∀ a : A, asRefA.as_ref a ⦃ (os : OsStr) => stdv.osBytes os = argBytes a ⦄)
+    (h_collect : CollectOsArgsModel stdv iterInst asRefA elemsOf argBytes
+      (decompress.collect_os_args iterInst asRefA))
+    (h_args_cap : (elemsOf args).length ≤ Usize.max)
     (h_alloc : GrepCliAllocContract)
     (h_cap : (builderCmds self).length + 1 ≤ Usize.max) :
     associate asRefP iterInst asRefA self glob program args ⦃
@@ -162,114 +172,114 @@ recall decompress.DecompressionMatcherBuilder.associate_spec
         (decompress.DecompressionMatcherBuilder → decompress.DecompressionMatcherBuilder)) =>
       (∀ b, back b = b) ∧
       b'.defaults = self.defaults ∧
-      match resolvePath pVal with
-      | .Ok bin =>
+      match resolveBinaryPure env stdv pVal with
+      | some bin =>
         ∃ cmd : decompress.DecompressionCommand,
           stringUtf8Bytes cmd.glob = glob.val ∧
           cmd.magic = none ∧
           cmd.bin = bin ∧
-          cmd.args.val = collectedArgs ∧
+          (cmd.args.val).map stdv.osStringBytes = (elemsOf args).map argBytes ∧
           builderCmds b' = builderCmds self ++ [cmd]
-      | .Err _ => b' = self ⦄
+      | none => b' = self ⦄
 
 /-- **Spec theorem for `DecompressionMatcherBuilder::build`**
 
 Covers BOTH `self.defaults = false` (empty prefix) and `self.defaults = true`
-(prepends the built-in default rules returned by
-`default_decompression_commands` before `self.commands`). Iterates via
-`SharedAVec.into_iter`, dereferences each rule's `glob` via `String.deref`,
-compiles each glob in order into `GlobSetBuilder`, and returns:
-- `Ok m` with `matcherCmds m = allCmds` and
-  `gv.gsGlobs m.globs = allCmds.map (fun c => stringUtf8Bytes c.glob)` iff
-  every glob satisfies `gv.globValid` and `gv.buildOk` holds;
-- `Err { kind := .Io ioe }` (with `iv.kind ioe = .other`) otherwise.
+(prepends the exact 12-entry Unix built-in rule list `MatchesUnixDefaultDecompTable`
+constructed directly by `default_decompression_commands` from `GrepCliStdModel`,
+`GrepCliSharedAsRefContract`, and `GrepCliAllocContract`, without any opaque
+default-list assumption). Clones each rule via `GrepCliCoreContract`
+(`Option::clone`), `GrepCliAllocContract` (`String::clone`), and
+`GrepCliStdModel` (`PathBuf::clone`, `OsString::clone`), compiles every glob in
+order into `GlobSetBuilder`, and returns:
+- `Ok m` with `matcherCmds m = prefixCmds ++ builderCmds self` and
+  `gv.gsGlobs m.globs = (matcherCmds m).map (fun c => stringUtf8Bytes c.glob)`
+  iff every glob satisfies `gv.globValid` and `gv.buildOk` holds;
+- `Err { kind := .Io ioe }` (`iv.kind ioe = .other`) otherwise.
 Note: `ext-grep_cli-globset` is an open unstitched cross-crate boundary.
-Claim: `conditional` on `h_defaults`, `h_cap`, `h_fits`, `GrepCliSharedVecIterContract`,
-`GrepCliAllocContract`, `GrepCliGlobsetModel`, `IoErrOtherModel`, and `h_clone`. -/
+Claim: `conditional` on `h_cap`, `h_fits`, `GrepCliCoreContract`,
+`GrepCliSharedAsRefContract`, `GrepCliSharedVecIterContract`,
+`GrepCliAllocContract`, `GrepCliStdModel`, `GrepCliGlobsetModel`, and
+`IoErrOtherModel`. -/
 recall decompress.DecompressionMatcherBuilder.build_spec
-    (gv : GlobsetView) (iv : IoErrView)
+    (stdv : GrepCliStdViews) (gv : GlobsetView) (iv : IoErrView)
     (self : decompress.DecompressionMatcherBuilder)
-    (defaultCmds : List decompress.DecompressionCommand)
-    (h_defaults : self.defaults = true →
-      decompress.default_decompression_commands ⦃
-        (v : Vec decompress.DecompressionCommand) => v.val = defaultCmds ⦄)
-    (h_cap : (if self.defaults then defaultCmds.length else 0) +
+    (h_cap : (if self.defaults then unixDefaultDecompTable.length else 0) +
       (builderCmds self).length ≤ Usize.max)
-    (h_fits : ∀ c ∈ (if self.defaults then defaultCmds else []) ++ builderCmds self,
-      StringFitsUsize c.glob)
+    (h_fits : ∀ c ∈ builderCmds self, StringFitsUsize c.glob)
+    (h_core : GrepCliCoreContract)
+    (h_shared_as_ref : GrepCliSharedAsRefContract)
     (h_iter : GrepCliSharedVecIterContract)
     (h_alloc : GrepCliAllocContract)
+    (h_std : GrepCliStdModel stdv)
     (h_globset : GrepCliGlobsetModel gv)
-    (h_io : IoErrOtherModel iv (fun {_E} inst err => io_err_other inst err))
-    (h_clone : ∀ c : decompress.DecompressionCommand,
-      decompCmdClone c ⦃ (c' : decompress.DecompressionCommand) => c' = c ⦄) :
+    (h_io : IoErrOtherModel iv (fun {_E} inst err => io_err_other inst err)) :
     decompress.DecompressionMatcherBuilder.build self ⦃
       (res : core.result.Result decompress.DecompressionMatcher process.CommandError) =>
-      let allCmds := (if self.defaults then defaultCmds else []) ++ builderCmds self
-      let allGlobs := allCmds.map (fun c => stringUtf8Bytes c.glob)
-      let allValid := allGlobs.all gv.globValid && gv.buildOk allGlobs
-      match res with
-      | .Ok m =>
-        allValid = true ∧
-        matcherCmds m = allCmds ∧
-        gv.gsGlobs m.globs = allGlobs
-      | .Err err =>
-        allValid = false ∧
-        ∃ ioe, err = { kind := .Io ioe } ∧ iv.kind ioe = .other ⦄
+      ∃ prefixCmds : List decompress.DecompressionCommand,
+        (if self.defaults then MatchesUnixDefaultDecompTable stdv prefixCmds
+         else prefixCmds = []) ∧
+        let allCmds := prefixCmds ++ builderCmds self
+        let allGlobs := allCmds.map (fun c => stringUtf8Bytes c.glob)
+        let allValid := allGlobs.all gv.globValid && gv.buildOk allGlobs
+        match res with
+        | .Ok m =>
+          allValid = true ∧
+          matcherCmds m = allCmds ∧
+          gv.gsGlobs m.globs = allGlobs
+        | .Err err =>
+          allValid = false ∧
+          ∃ ioe, err = { kind := .Io ioe } ∧ iv.kind ioe = .other ⦄
 
 /-! ## `DecompressionMatcher` -/
 
 /-- **Spec theorem for `DecompressionMatcher::new`**
 
-Builds the default `DecompressionMatcher` from `default_decompression_commands`
-(panics via `expect` only if built-in glob compilation fails; succeeds with
-exact `matcherCmds out = defaultCmds` and `gv.gsGlobs out.globs` when built-in
-globs compile cleanly).
-Claim: `conditional` on `h_defaults`, `h_fits`, `h_valid`,
-`GrepCliSharedVecIterContract`, `GrepCliAllocContract`, `GrepCliGlobsetModel`,
-`IoErrOtherModel`, and `h_clone`. -/
+Builds the default `DecompressionMatcher` from the exact 12-entry Unix built-in
+table (`MatchesUnixDefaultDecompTable stdv (matcherCmds out)`) when built-in
+globs compile cleanly under `gv`.
+Claim: `conditional` on `h_valid`, `GrepCliCoreContract`,
+`GrepCliSharedAsRefContract`, `GrepCliSharedVecIterContract`,
+`GrepCliAllocContract`, `GrepCliStdModel`, `GrepCliGlobsetModel`, and
+`IoErrOtherModel`. -/
 recall decompress.DecompressionMatcher.new_spec
-    (gv : GlobsetView) (iv : IoErrView)
-    (defaultCmds : List decompress.DecompressionCommand)
-    (h_defaults : decompress.default_decompression_commands ⦃
-      (v : Vec decompress.DecompressionCommand) => v.val = defaultCmds ⦄)
-    (h_fits : ∀ c ∈ defaultCmds, StringFitsUsize c.glob)
-    (h_valid : (defaultCmds.map (fun c => stringUtf8Bytes c.glob)).all gv.globValid = true ∧
-      gv.buildOk (defaultCmds.map (fun c => stringUtf8Bytes c.glob)) = true)
+    (stdv : GrepCliStdViews) (gv : GlobsetView) (iv : IoErrView)
+    (h_valid :
+      (unixDefaultDecompTable.map (·.globBytes)).all gv.globValid = true ∧
+      gv.buildOk (unixDefaultDecompTable.map (·.globBytes)) = true)
+    (h_core : GrepCliCoreContract)
+    (h_shared_as_ref : GrepCliSharedAsRefContract)
     (h_iter : GrepCliSharedVecIterContract)
     (h_alloc : GrepCliAllocContract)
+    (h_std : GrepCliStdModel stdv)
     (h_globset : GrepCliGlobsetModel gv)
-    (h_io : IoErrOtherModel iv (fun {_E} inst err => io_err_other inst err))
-    (h_clone : ∀ c : decompress.DecompressionCommand,
-      decompCmdClone c ⦃ (c' : decompress.DecompressionCommand) => c' = c ⦄) :
+    (h_io : IoErrOtherModel iv (fun {_E} inst err => io_err_other inst err)) :
     decompress.DecompressionMatcher.new ⦃
       (out : decompress.DecompressionMatcher) =>
-      matcherCmds out = defaultCmds ∧
-      gv.gsGlobs out.globs = defaultCmds.map (fun c => stringUtf8Bytes c.glob) ⦄
+      MatchesUnixDefaultDecompTable stdv (matcherCmds out) ∧
+      gv.gsGlobs out.globs = unixDefaultDecompTable.map (·.globBytes) ⦄
 
 /-- **Spec theorem for `<DecompressionMatcher as Default>::default`**
 
-Delegates to `DecompressionMatcher::new`, producing the same compiled built-in
-decompression rules.
+Delegates to `DecompressionMatcher::new`, producing the exact 12-entry compiled
+Unix built-in decompression rules.
 Claim: `conditional` on the same hypotheses as `DecompressionMatcher.new_spec`. -/
 recall decompress.DecompressionMatcher.default_spec
-    (gv : GlobsetView) (iv : IoErrView)
-    (defaultCmds : List decompress.DecompressionCommand)
-    (h_defaults : decompress.default_decompression_commands ⦃
-      (v : Vec decompress.DecompressionCommand) => v.val = defaultCmds ⦄)
-    (h_fits : ∀ c ∈ defaultCmds, StringFitsUsize c.glob)
-    (h_valid : (defaultCmds.map (fun c => stringUtf8Bytes c.glob)).all gv.globValid = true ∧
-      gv.buildOk (defaultCmds.map (fun c => stringUtf8Bytes c.glob)) = true)
+    (stdv : GrepCliStdViews) (gv : GlobsetView) (iv : IoErrView)
+    (h_valid :
+      (unixDefaultDecompTable.map (·.globBytes)).all gv.globValid = true ∧
+      gv.buildOk (unixDefaultDecompTable.map (·.globBytes)) = true)
+    (h_core : GrepCliCoreContract)
+    (h_shared_as_ref : GrepCliSharedAsRefContract)
     (h_iter : GrepCliSharedVecIterContract)
     (h_alloc : GrepCliAllocContract)
+    (h_std : GrepCliStdModel stdv)
     (h_globset : GrepCliGlobsetModel gv)
-    (h_io : IoErrOtherModel iv (fun {_E} inst err => io_err_other inst err))
-    (h_clone : ∀ c : decompress.DecompressionCommand,
-      decompCmdClone c ⦃ (c' : decompress.DecompressionCommand) => c' = c ⦄) :
+    (h_io : IoErrOtherModel iv (fun {_E} inst err => io_err_other inst err)) :
     decompMatcherDefault ⦃
       (out : decompress.DecompressionMatcher) =>
-      matcherCmds out = defaultCmds ∧
-      gv.gsGlobs out.globs = defaultCmds.map (fun c => stringUtf8Bytes c.glob) ⦄
+      MatchesUnixDefaultDecompTable stdv (matcherCmds out) ∧
+      gv.gsGlobs out.globs = unixDefaultDecompTable.map (·.globBytes) ⦄
 
 /-- **Spec theorem for `DecompressionMatcher::has_command`**
 
@@ -290,11 +300,12 @@ recall decompress.DecompressionMatcher.has_command_spec {P : Type}
 
 Looks up `idxs := globsetMatchIndices gv self.globs pVal` under the same
 `GrepCliGlobsetModel` as `has_command_spec`: returns `none` iff `idxs = []`,
-and on non-empty `idxs` constructs a `Command` whose program and arguments
-equal the LAST matching rule `(matcherCmds self)[lastIdx]` (establishing
-last-rule-wins precedence and `has_command = true ↔ (command).isSome`).
+and on non-empty `idxs` constructs a `Command` using non-blocking
+`CommandConfigModel cv chv` whose program and arguments equal the LAST matching
+rule `(matcherCmds self)[lastIdx]` (establishing last-rule-wins precedence and
+`has_command = true ↔ (command).isSome`).
 Claim: `conditional` on `h_as_ref`, `h_aligned`, `GrepCliGlobsetModel`, and
-`ProcessBoundaryModel`. -/
+`CommandConfigModel`. -/
 recall decompress.DecompressionMatcher.command_spec {P : Type}
     (asRefInst : core.convert.AsRef P Path)
     (gv : GlobsetView) (cv : CommandView) (chv : ChildView)
@@ -302,7 +313,7 @@ recall decompress.DecompressionMatcher.command_spec {P : Type}
     (h_as_ref : asRefInst.as_ref path ⦃ (p : Path) => p = pVal ⦄)
     (h_aligned : (gv.gsGlobs self.globs).length = (matcherCmds self).length)
     (h_globset : GrepCliGlobsetModel gv)
-    (h_proc : ProcessBoundaryModel cv chv) :
+    (h_cfg : CommandConfigModel cv chv) :
     command asRefInst self path ⦃ (res : Option Command) =>
       let idxs := globsetMatchIndices gv self.globs pVal
       match idxs.getLast?, res with
@@ -311,7 +322,9 @@ recall decompress.DecompressionMatcher.command_spec {P : Type}
         ∃ rule : decompress.DecompressionCommand,
           (matcherCmds self)[lastIdx]? = some rule ∧
           cv.prog cmd = rule.bin ∧
-          cv.args cmd = rule.args.val
+          cv.args cmd = rule.args.val ∧
+          cv.stdoutPiped cmd = false ∧
+          cv.stderrPiped cmd = false
       | _, _ => False ⦄
 
 /-! ## `DecompressionReaderBuilder` -/
@@ -352,27 +365,26 @@ recall decompress.DecompressionReaderBuilder.async_stderr_spec
 
 /-- **Spec theorem for `<DecompressionReaderBuilder as Default>::default`**
 
-Constructs a default reader builder with built-in compiled `defaultCmds`
-matcher and `command_builder.async_stderr = false`.
+Constructs a default reader builder with the exact 12-entry compiled Unix
+built-in matcher (`MatchesUnixDefaultDecompTable`) and
+`command_builder.async_stderr = false`.
 Claim: `conditional` on the default matcher compilation hypotheses. -/
 recall decompress.DecompressionReaderBuilder.default_spec
-    (gv : GlobsetView) (iv : IoErrView)
-    (defaultCmds : List decompress.DecompressionCommand)
-    (h_defaults : decompress.default_decompression_commands ⦃
-      (v : Vec decompress.DecompressionCommand) => v.val = defaultCmds ⦄)
-    (h_fits : ∀ c ∈ defaultCmds, StringFitsUsize c.glob)
-    (h_valid : (defaultCmds.map (fun c => stringUtf8Bytes c.glob)).all gv.globValid = true ∧
-      gv.buildOk (defaultCmds.map (fun c => stringUtf8Bytes c.glob)) = true)
+    (stdv : GrepCliStdViews) (gv : GlobsetView) (iv : IoErrView)
+    (h_valid :
+      (unixDefaultDecompTable.map (·.globBytes)).all gv.globValid = true ∧
+      gv.buildOk (unixDefaultDecompTable.map (·.globBytes)) = true)
+    (h_core : GrepCliCoreContract)
+    (h_shared_as_ref : GrepCliSharedAsRefContract)
     (h_iter : GrepCliSharedVecIterContract)
     (h_alloc : GrepCliAllocContract)
+    (h_std : GrepCliStdModel stdv)
     (h_globset : GrepCliGlobsetModel gv)
-    (h_io : IoErrOtherModel iv (fun {_E} inst err => io_err_other inst err))
-    (h_clone : ∀ c : decompress.DecompressionCommand,
-      decompCmdClone c ⦃ (c' : decompress.DecompressionCommand) => c' = c ⦄) :
+    (h_io : IoErrOtherModel iv (fun {_E} inst err => io_err_other inst err)) :
     decompReaderBuilderDefault ⦃
       (b : decompress.DecompressionReaderBuilder) =>
-      matcherCmds b.matcher = defaultCmds ∧
-      gv.gsGlobs b.matcher.globs = defaultCmds.map (fun c => stringUtf8Bytes c.glob) ∧
+      MatchesUnixDefaultDecompTable stdv (matcherCmds b.matcher) ∧
+      gv.gsGlobs b.matcher.globs = unixDefaultDecompTable.map (·.globBytes) ∧
       b.command_builder.async_stderr = false ⦄
 
 /-- **Spec theorem for `DecompressionReaderBuilder::new`**
@@ -380,68 +392,93 @@ recall decompress.DecompressionReaderBuilder.default_spec
 Delegates to `DecompressionReaderBuilder::default` (`async_stderr = false`).
 Claim: `conditional` on the same hypotheses as `DecompressionReaderBuilder.default_spec`. -/
 recall decompress.DecompressionReaderBuilder.new_spec
-    (gv : GlobsetView) (iv : IoErrView)
-    (defaultCmds : List decompress.DecompressionCommand)
-    (h_defaults : decompress.default_decompression_commands ⦃
-      (v : Vec decompress.DecompressionCommand) => v.val = defaultCmds ⦄)
-    (h_fits : ∀ c ∈ defaultCmds, StringFitsUsize c.glob)
-    (h_valid : (defaultCmds.map (fun c => stringUtf8Bytes c.glob)).all gv.globValid = true ∧
-      gv.buildOk (defaultCmds.map (fun c => stringUtf8Bytes c.glob)) = true)
+    (stdv : GrepCliStdViews) (gv : GlobsetView) (iv : IoErrView)
+    (h_valid :
+      (unixDefaultDecompTable.map (·.globBytes)).all gv.globValid = true ∧
+      gv.buildOk (unixDefaultDecompTable.map (·.globBytes)) = true)
+    (h_core : GrepCliCoreContract)
+    (h_shared_as_ref : GrepCliSharedAsRefContract)
     (h_iter : GrepCliSharedVecIterContract)
     (h_alloc : GrepCliAllocContract)
+    (h_std : GrepCliStdModel stdv)
     (h_globset : GrepCliGlobsetModel gv)
-    (h_io : IoErrOtherModel iv (fun {_E} inst err => io_err_other inst err))
-    (h_clone : ∀ c : decompress.DecompressionCommand,
-      decompCmdClone c ⦃ (c' : decompress.DecompressionCommand) => c' = c ⦄) :
+    (h_io : IoErrOtherModel iv (fun {_E} inst err => io_err_other inst err)) :
     decompress.DecompressionReaderBuilder.new ⦃
       (b : decompress.DecompressionReaderBuilder) =>
-      matcherCmds b.matcher = defaultCmds ∧
-      gv.gsGlobs b.matcher.globs = defaultCmds.map (fun c => stringUtf8Bytes c.glob) ∧
+      MatchesUnixDefaultDecompTable stdv (matcherCmds b.matcher) ∧
+      gv.gsGlobs b.matcher.globs = unixDefaultDecompTable.map (·.globBytes) ∧
       b.command_builder.async_stderr = false ⦄
 
 /-- **Spec theorem for `DecompressionReaderBuilder::build`**
 
-Uses `GrepCliGlobsetModel` and `ProcessBoundaryModel` directly (without
-assuming transparent siblings or a global `spawnOk`):
-- if `self.matcher` matches `path` and the selected last-matching command
-  (with `path` appended as argument) spawns cleanly, returns `.Ok { rdr := .Ok cr }`
-  with `CommandReaderValid chv cr` and `cr.eof = false`;
-- otherwise (no matching glob, or command spawn fails and is logged via
-  `log_spawn_err`), opens `path` directly and returns either
-  `.Ok { rdr := .Err pr }` with `pr.file = openedFile`, `pr.header_len = 0`,
-  `pr.header_pos = 0`, or `.Err { kind := .Io ioe }` matching `openRes`.
-Claim: `conditional` on `h_as_ref`, `h_aligned`, `GrepCliGlobsetModel`,
-`ProcessBoundaryModel`, `h_thread` (async only), `h_open`, and
-`DecompressLogSpawnErrContract`. -/
+Supplies BOTH the outer `asRefInst` conversion AND the shared `Path`-to-`Path`
+conversion (`GrepCliSharedAsRefContract` + `h_path_as_ref`) required by
+`matcher.command` / `GlobSet::matches`, using only non-blocking
+`CommandConfigModel cv chv`. Exposes the exact selected last-matching rule,
+configured command (`prog = rule.bin`, `args = rule.args ++ [pathToOsArg pVal]`,
+piped stdout/stderr), and exact `cv.spawnRes cmd` branch:
+- when a rule matches AND `cv.spawnRes cmd = .Ok child`, returns
+  `.Ok { rdr := .Ok cr }` carrying `child`'s stdout/stderr/wait state;
+- when no rule matches OR `cv.spawnRes cmd = .Err _` (logged via
+  `log_spawn_err`), opens `pVal` directly and returns either
+  `.Ok { rdr := .Err pr }` (`openRes = .Ok pr.file`, `header_len = 0`,
+  `header_pos = 0`) or `.Err { kind := .Io ioe }` (`openRes = .Err ioe`).
+Claim: `conditional` on `h_as_ref`, `h_shared_as_ref`, `h_path_as_ref`,
+`h_aligned`, `GrepCliGlobsetModel`, `CommandConfigModel`, `h_thread` (async
+only), `h_open`, and `DecompressLogSpawnErrContract`. -/
 recall decompress.DecompressionReaderBuilder.build_spec {P : Type}
     (asRefInst : core.convert.AsRef P Path)
     (gv : GlobsetView) (cv : CommandView) (chv : ChildView)
     (self : decompress.DecompressionReaderBuilder) (path : P) (pVal : Path)
     (openRes : core.result.Result File IoErr)
     (h_as_ref : asRefInst.as_ref path ⦃ (r : Path) => r = pVal ⦄)
+    (h_shared_as_ref : GrepCliSharedAsRefContract)
+    (h_path_as_ref : ∀ p : Path, pathAsRefPathInst.as_ref p ⦃ (r : Path) => r = p ⦄)
     (h_aligned : (gv.gsGlobs self.matcher.globs).length = (matcherCmds self.matcher).length)
     (h_globset : GrepCliGlobsetModel gv)
-    (h_proc : ProcessBoundaryModel cv chv)
+    (h_cfg : CommandConfigModel cv chv)
     (h_thread : self.command_builder.async_stderr = true →
       ∀ (se : ChildStderr),
         threadSpawn asyncStderrClosureInst se ⦃ (h : JoinHandleT process.CommandError) =>
-            chv.asyncStderr h = chv.syncStderr se ⦄)
+          chv.asyncStderr h = chv.syncStderr se ∧
+          (chv.stderrTerminates se → chv.joinTerminates h) ⦄)
     (h_open : File.open (Shared0T.Insts.CoreConvertAsRef pathAsRefPathInst) pVal ⦃
       (r : core.result.Result File IoErr) => r = openRes ⦄)
     (h_log : DecompressLogSpawnErrContract) :
     decompress.DecompressionReaderBuilder.build asRefInst self path ⦃
       (res : core.result.Result decompress.DecompressionReader process.CommandError) =>
-      let idxs := globsetMatchIndices gv self.matcher.globs pVal
-      match res with
-      | .Ok dr =>
-        match dr.rdr with
-        | .Ok cr =>
-          idxs ≠ [] ∧ cr.eof = false ∧ CommandReaderValid chv cr
-        | .Err pr =>
-          openRes = .Ok pr.file ∧
-          pr.header_len = 0#usize ∧ pr.header_pos = 0#usize
-      | .Err err =>
-        ∃ ioe, openRes = .Err ioe ∧ err = { kind := .Io ioe } ⦄
+      let fallbackPost : Prop :=
+        match openRes, res with
+        | .Ok f, .Ok dr =>
+          match dr.rdr with
+          | .Err pr => pr.file = f ∧ pr.header_len = 0#usize ∧ pr.header_pos = 0#usize
+          | .Ok _ => False
+        | .Err ioe, .Err err => err = { kind := .Io ioe }
+        | _, _ => False
+      match (globsetMatchIndices gv self.matcher.globs pVal).getLast? with
+      | none => fallbackPost
+      | some lastIdx =>
+        ∃ (rule : decompress.DecompressionCommand) (cmd : Command),
+          (matcherCmds self.matcher)[lastIdx]? = some rule ∧
+          cv.prog cmd = rule.bin ∧
+          cv.args cmd = rule.args.val ++ [cv.pathToOsArg pVal] ∧
+          cv.stdoutPiped cmd = true ∧
+          cv.stderrPiped cmd = true ∧
+          match cv.spawnRes cmd with
+          | .Ok child =>
+            match res with
+            | .Ok dr =>
+              match dr.rdr with
+              | .Ok cr =>
+                cr.eof = false ∧
+                chv.hasStdout cr.child = true ∧
+                chv.stderrHandle cr.child = none ∧
+                chv.stdoutBytes cr.child = chv.stdoutBytes child ∧
+                chv.waitRes cr.child = chv.waitRes child ∧
+                CommandReaderValid chv cr
+              | .Err _ => False
+            | .Err _ => False
+          | .Err _ => fallbackPost ⦄
 
 /-- **Spec theorem for `DecompressionReaderBuilder::build_by_magic` (no magic rules)**
 
@@ -465,18 +502,23 @@ recall decompress.DecompressionReaderBuilder.build_by_magic_none_spec {P : Type}
 /-- **Spec theorem for `DecompressionReaderBuilder::build_by_magic` (magic rules present)**
 
 When at least one rule carries a magic header (`hasAnyMagicRule = true`):
-- opens `path` (propagating exact `openRes` error as `CommandErrorKind.Io`),
-- reads up to `8` header bytes via `File.read` (propagating exact read error),
-- selects the first matching rule via `findMagicMatch` on the read header prefix,
-- if a rule matches and its spawned command succeeds, returns
-  `Ok (some { rdr := .Ok cr })` (`CommandReaderValid chv cr`, `cr.eof = false`),
-- otherwise (no magic match or spawn failure logged via `log_spawn_err`),
-  returns `Ok (some { rdr := .Err pr })` carrying the EXACT advanced `file`,
-  buffered `header` bytes (`pr.header_len = n ≤ 8`, `pr.header_pos = 0`,
-  `(passthruHdrBytes pr).take n = readPrefix`) for seamless replay.
-Claim: `conditional` on `h_has_magic`, `h_as_ref`, `h_open`, `h_file_read`,
+- opens `pVal` (propagating exact `openRes` error as `CommandErrorKind.Io`);
+- performs a single bounded short read (`FileReadModel svFile`) into `[0u8; 8]`,
+  propagating any read error and obtaining exact read count `n ≤ min |rem| 8`
+  (with `1 ≤ n` when `rem ≠ []`) and post-sniff file handle `f'`;
+- matches magic rules using **exactly** the `n` bytes `hdrPrefix := rem.take n`
+  returned by that first read (`findMagicMatch`);
+- when a rule matches AND its configured command (`prog = rule.bin`,
+  `args = rule.args ++ [pathToOsArg pVal]`, piped stdout/stderr) spawns
+  `Ok child`, returns `Ok (some { rdr := .Ok cr })` transporting `child`;
+- otherwise (no magic match on `hdrPrefix` or spawn failure logged via
+  `log_spawn_err`), returns `Ok (some { rdr := .Err pr })` carrying the exact
+  post-sniff file `pr.file = f'` (retaining unread suffix `rem.drop n` and any
+  later file error), `pr.header_pos = 0`, `pr.header_len.val = n`, and
+  `(passthruHdrBytes pr).take n = hdrPrefix`.
+Claim: `conditional` on `h_has_magic`, `h_as_ref`, `h_open`, `FileReadModel`,
 `GrepCliSharedVecIterContract`, `GrepCliAllocContract`, `SliceStartsWithU8Model`,
-`ProcessBoundaryModel`, `h_thread` (async only), and `DecompressLogSpawnErrContract`. -/
+`CommandConfigModel`, `h_thread` (async only), and `DecompressLogSpawnErrContract`. -/
 recall decompress.DecompressionReaderBuilder.build_by_magic_enabled_spec {P : Type}
     (asRefInst : core.convert.AsRef P Path)
     (cv : CommandView) (chv : ChildView)
@@ -488,26 +530,16 @@ recall decompress.DecompressionReaderBuilder.build_by_magic_enabled_spec {P : Ty
     (h_as_ref : asRefInst.as_ref path ⦃ (r : Path) => r = pVal ⦄)
     (h_open : File.open (Shared0T.Insts.CoreConvertAsRef pathAsRefPathInst) pVal ⦃
       (r : core.result.Result File IoErr) => r = openRes ⦄)
-    (h_file_read : ∀ (f : File) (buf : Slice U8),
-      fileRead f buf ⦃ ((r, f', buf') : core.result.Result Usize IoErr × File × Slice U8) =>
-        buf'.val.length = buf.val.length ∧
-        match svFile.pendingErr f with
-        | some ioe => r = .Err ioe ∧ f' = f
-        | none =>
-          let k := Nat.min (svFile.remaining f).length buf.val.length
-          r = .Ok (UScalar.ofNatCore k (by have := buf.property; scalar_tac)) ∧
-          buf'.val.take k = (svFile.remaining f).take k ∧
-          buf'.val.drop k = buf.val.drop k ∧
-          svFile.remaining f' = (svFile.remaining f).drop k ∧
-          svFile.pendingErr f' = none ⦄)
+    (h_file_read : FileReadModel svFile)
     (h_iter : GrepCliSharedVecIterContract)
     (h_alloc : GrepCliAllocContract)
     (h_starts : SliceStartsWithU8Model (Slice.starts_with core.cmp.PartialEqU8))
-    (h_proc : ProcessBoundaryModel cv chv)
+    (h_cfg : CommandConfigModel cv chv)
     (h_thread : self.command_builder.async_stderr = true →
       ∀ (se : ChildStderr),
         threadSpawn asyncStderrClosureInst se ⦃ (h : JoinHandleT process.CommandError) =>
-            chv.asyncStderr h = chv.syncStderr se ⦄)
+          chv.asyncStderr h = chv.syncStderr se ∧
+          (chv.stderrTerminates se → chv.joinTerminates h) ⦄)
     (h_log : DecompressLogSpawnErrContract) :
     build_by_magic asRefInst self path ⦃
       (res : core.result.Result (Option decompress.DecompressionReader) process.CommandError) =>
@@ -517,64 +549,123 @@ recall decompress.DecompressionReaderBuilder.build_by_magic_enabled_spec {P : Ty
         match svFile.pendingErr f with
         | some ioe => res = .Err { kind := .Io ioe }
         | none =>
-          let hdrPrefix := (svFile.remaining f).take 8
-          let matchedRule :=
-            findMagicMatch (fun c => c.magic.map (·.val)) hdrPrefix (matcherCmds self.matcher)
-          match res with
-          | .Ok (some dr) =>
-            match dr.rdr with
-            | .Ok cr =>
-              matchedRule.isSome = true ∧ cr.eof = false ∧ CommandReaderValid chv cr
-            | .Err pr =>
-              pr.header_pos = 0#usize ∧
-              pr.header_len.val = hdrPrefix.length ∧
-              (passthruHdrBytes pr).take hdrPrefix.length = hdrPrefix ∧
-              svFile.remaining pr.file = (svFile.remaining f).drop hdrPrefix.length
-          | _ => False ⦄
+          ∃ (n : Nat) (f' : File),
+            n ≤ Nat.min (svFile.remaining f).length 8 ∧
+            (svFile.remaining f ≠ [] → 1 ≤ n) ∧
+            svFile.remaining f' = (svFile.remaining f).drop n ∧
+            let hdrPrefix := (svFile.remaining f).take n
+            let passthruPost : Prop :=
+              match res with
+              | .Ok (some dr) =>
+                match dr.rdr with
+                | .Err pr =>
+                  pr.file = f' ∧
+                  pr.header_pos = 0#usize ∧
+                  pr.header_len.val = n ∧
+                  (passthruHdrBytes pr).take n = hdrPrefix
+                | .Ok _ => False
+              | _ => False
+            match findMagicMatch (fun c => c.magic.map (·.val)) hdrPrefix
+                (matcherCmds self.matcher) with
+            | none => passthruPost
+            | some rule =>
+              ∃ cmd : Command,
+                cv.prog cmd = rule.bin ∧
+                cv.args cmd = rule.args.val ++ [cv.pathToOsArg pVal] ∧
+                cv.stdoutPiped cmd = true ∧
+                cv.stderrPiped cmd = true ∧
+                match cv.spawnRes cmd with
+                | .Ok child =>
+                  match res with
+                  | .Ok (some dr) =>
+                    match dr.rdr with
+                    | .Ok cr =>
+                      cr.eof = false ∧
+                      chv.hasStdout cr.child = true ∧
+                      chv.stderrHandle cr.child = none ∧
+                      chv.stdoutBytes cr.child = chv.stdoutBytes child ∧
+                      chv.waitRes cr.child = chv.waitRes child ∧
+                      CommandReaderValid chv cr
+                    | .Err _ => False
+                  | _ => False
+                | .Err _ => passthruPost ⦄
 
 /-! ## `DecompressionReader` -/
 
 /-- **Spec theorem for `DecompressionReader::new`**
 
-Constructs a `DecompressionReader` using the default built-in decompression
-matcher (`async_stderr = false`) and `build`: returns a valid command-backed
-reader on matching glob + successful spawn, a passthrough reader wrapping the
-exact opened file on no-match or spawn fallback, or exact open error.
-Claim: `conditional` on the default matcher compilation, globset, process,
-file-open, and spawn-log hypotheses. -/
+Constructs a `DecompressionReader` using the exact 12-entry Unix built-in
+decompression matcher (`async_stderr = false`) and `build` (supplying
+`GrepCliSharedAsRefContract` and `GrepCliStdModel`, which provides
+`pathAsRefPathInst`): selects the last-matching built-in rule for `pVal`,
+configures `prog` + `args ++ [pathToOsArg pVal]` with piped stdout/stderr,
+spawns it via `CommandConfigModel`, or falls back to opening `pVal` directly.
+Claim: `conditional` on `h_as_ref`, `h_valid`, `GrepCliCoreContract`,
+`GrepCliSharedAsRefContract`, `GrepCliSharedVecIterContract`,
+`GrepCliAllocContract`, `GrepCliStdModel`, `GrepCliGlobsetModel`,
+`IoErrOtherModel`, `CommandConfigModel`, `h_open`, and
+`DecompressLogSpawnErrContract`. -/
 recall decompress.DecompressionReader.new_spec {P : Type}
     (asRefInst : core.convert.AsRef P Path)
-    (gv : GlobsetView) (iv : IoErrView) (cv : CommandView) (chv : ChildView)
+    (stdv : GrepCliStdViews) (gv : GlobsetView) (iv : IoErrView)
+    (cv : CommandView) (chv : ChildView)
     (path : P) (pVal : Path)
-    (defaultCmds : List decompress.DecompressionCommand)
     (openRes : core.result.Result File IoErr)
     (h_as_ref : asRefInst.as_ref path ⦃ (r : Path) => r = pVal ⦄)
-    (h_defaults : decompress.default_decompression_commands ⦃
-      (v : Vec decompress.DecompressionCommand) => v.val = defaultCmds ⦄)
-    (h_fits : ∀ c ∈ defaultCmds, StringFitsUsize c.glob)
-    (h_valid : (defaultCmds.map (fun c => stringUtf8Bytes c.glob)).all gv.globValid = true ∧
-      gv.buildOk (defaultCmds.map (fun c => stringUtf8Bytes c.glob)) = true)
+    (h_valid :
+      (unixDefaultDecompTable.map (·.globBytes)).all gv.globValid = true ∧
+      gv.buildOk (unixDefaultDecompTable.map (·.globBytes)) = true)
+    (h_core : GrepCliCoreContract)
+    (h_shared_as_ref : GrepCliSharedAsRefContract)
     (h_iter : GrepCliSharedVecIterContract)
     (h_alloc : GrepCliAllocContract)
+    (h_std : GrepCliStdModel stdv)
     (h_globset : GrepCliGlobsetModel gv)
     (h_io : IoErrOtherModel iv (fun {_E} inst err => io_err_other inst err))
-    (h_clone : ∀ c : decompress.DecompressionCommand,
-      decompCmdClone c ⦃ (c' : decompress.DecompressionCommand) => c' = c ⦄)
-    (h_proc : ProcessBoundaryModel cv chv)
+    (h_cfg : CommandConfigModel cv chv)
     (h_open : File.open (Shared0T.Insts.CoreConvertAsRef pathAsRefPathInst) pVal ⦃
       (r : core.result.Result File IoErr) => r = openRes ⦄)
     (h_log : DecompressLogSpawnErrContract) :
     decompress.DecompressionReader.new asRefInst path ⦃
       (res : core.result.Result decompress.DecompressionReader process.CommandError) =>
-      match res with
-      | .Ok dr =>
-        match dr.rdr with
-        | .Ok cr => cr.eof = false ∧ CommandReaderValid chv cr
-        | .Err pr =>
-          openRes = .Ok pr.file ∧
-          pr.header_len = 0#usize ∧ pr.header_pos = 0#usize
-      | .Err err =>
-        ∃ ioe, openRes = .Err ioe ∧ err = { kind := .Io ioe } ⦄
+      let defaultGlobs := unixDefaultDecompTable.map (·.globBytes)
+      let idxs := (List.range defaultGlobs.length).filter fun i =>
+        match defaultGlobs[i]? with
+        | some g => gv.globMatches g (gv.pathBytes pVal)
+        | none => false
+      let fallbackPost : Prop :=
+        match openRes, res with
+        | .Ok f, .Ok dr =>
+          match dr.rdr with
+          | .Err pr => pr.file = f ∧ pr.header_len = 0#usize ∧ pr.header_pos = 0#usize
+          | .Ok _ => False
+        | .Err ioe, .Err err => err = { kind := .Io ioe }
+        | _, _ => False
+      match idxs.getLast? with
+      | none => fallbackPost
+      | some lastIdx =>
+        ∃ (entry : DefaultDecompEntry) (cmd : Command),
+          unixDefaultDecompTable[lastIdx]? = some entry ∧
+          stdv.pathBufBytes (cv.prog cmd) = entry.progBytes ∧
+          (cv.args cmd).map stdv.osStringBytes =
+            entry.argBytes ++ [stdv.osStringBytes (cv.pathToOsArg pVal)] ∧
+          cv.stdoutPiped cmd = true ∧
+          cv.stderrPiped cmd = true ∧
+          match cv.spawnRes cmd with
+          | .Ok child =>
+            match res with
+            | .Ok dr =>
+              match dr.rdr with
+              | .Ok cr =>
+                cr.eof = false ∧
+                chv.hasStdout cr.child = true ∧
+                chv.stderrHandle cr.child = none ∧
+                chv.stdoutBytes cr.child = chv.stdoutBytes child ∧
+                chv.waitRes cr.child = chv.waitRes child ∧
+                CommandReaderValid chv cr
+              | .Err _ => False
+            | .Err _ => False
+          | .Err _ => fallbackPost ⦄
 
 /-- **Spec theorem for `DecompressionReader::close` (passthru case)**
 
@@ -592,45 +683,34 @@ recall decompress.DecompressionReader.close_passthru_spec
 
 /-- **Spec theorem for `DecompressionReader::close` (command-backed case)**
 
-For a valid command-backed reader (`self.rdr = .Ok cr`, `CommandReaderValid chv cr`),
-delegates to `CommandReader::close`, preserving the `.Ok` variant, closing
-`cr'.child` (`chv.hasStdout cr'.child = false`), acting as an identity no-op if
-already closed, and reporting the exact wait/stderr exit classification when
-active.
-Claim: `conditional` on `h_cmd`, `h_valid`, `ProcessBoundaryModel`,
+For a valid, close-admissible command-backed reader (`self.rdr = .Ok cr`,
+`CommandReaderValid chv cr`, `CommandCloseAdmissible chv cr`), delegates to
+`CommandReader::close` using only `ChildCloseModel chv`, preserving the `.Ok`
+variant and satisfying the exact shared `CommandClosePost chv iv cr res cr'`.
+Claim: `conditional` on `h_cmd`, `h_valid`, `h_adm`, `ChildCloseModel`,
 `HintDropCoreModel`, and `IoErrOtherModel`. -/
 recall decompress.DecompressionReader.close_command_spec
-    (cv : CommandView) (chv : ChildView) (iv : IoErrView)
+    (chv : ChildView) (iv : IoErrView)
     (self : decompress.DecompressionReader) (cr : process.CommandReader)
     (h_cmd : self.rdr = .Ok cr)
     (h_valid : CommandReaderValid chv cr)
-    (h_proc : ProcessBoundaryModel cv chv)
+    (h_adm : CommandCloseAdmissible chv cr)
+    (h_close : ChildCloseModel chv)
     (h_hint : HintDropCoreModel core.hint.must_use core.mem.drop)
     (h_io : IoErrOtherModel iv (fun {_E} inst err => io_err_other inst err)) :
     decompress.DecompressionReader.close self ⦃
       ((res, self') : core.result.Result Unit IoErr × decompress.DecompressionReader) =>
       match self'.rdr with
       | .Err _ => False
-      | .Ok cr' =>
-        chv.hasStdout cr'.child = false ∧
-        CommandReaderValid chv cr' ∧
-        if chv.hasStdout cr.child = false then
-          res = .Ok () ∧ cr' = cr
-        else
-          match chv.waitRes cr.child with
-          | .Err ioe => res = .Err ioe
-          | .Ok true => res = .Ok ()
-          | .Ok false =>
-            match res with
-            | .Ok () => cr.eof = false
-            | .Err _ => True ⦄
+      | .Ok cr' => CommandClosePost chv iv cr res cr' ⦄
 
 /-- **Spec theorem for `<DecompressionReader as io::Read>::read` (buffered header drain)**
 
 For a passthru reader with unconsumed header bytes (`pr.header_pos < pr.header_len ≤ 8`),
 copies `n = min (header_len - header_pos) buf.length` bytes from `pr.header`
-into `buf[0..n]`, preserves the untouched buffer tail `buf'.val.drop n = buf.val.drop n`,
-preserves exact underlying file identity `pr'.file = pr.file`, and advances
+into `buf[0..n]`, preserves untouched buffer tail `buf'.val.drop n = buf.val.drop n`,
+preserves exact underlying file identity `pr'.file = pr.file`, header bytes
+`pr'.header = pr.header`, and `pr'.header_len = pr.header_len`, and advances
 `pr.header_pos` by `n` without touching `pr.file`.
 Claim: `conditional` on `h_passthru`, `h_pos_lt`, and `h_len_le`. -/
 recall decompress.DecompressionReader.read_passthru_header_spec
@@ -643,10 +723,11 @@ recall decompress.DecompressionReader.read_passthru_header_spec
       ((res, self', buf') :
         core.result.Result Usize IoErr × decompress.DecompressionReader × Slice U8) =>
       let n := passthruHeaderCopyLen pr.header_pos.val pr.header_len.val buf.val.length
-      ReadResultPost buf res buf' ∧
+      buf'.val.length = buf.val.length ∧
       match res, self'.rdr with
       | .Ok k, .Err pr' =>
         k.val = n ∧
+        n ≤ buf.val.length ∧
         pr'.file = pr.file ∧
         pr'.header_pos.val = pr.header_pos.val + n ∧
         pr'.header_len = pr.header_len ∧
@@ -657,15 +738,18 @@ recall decompress.DecompressionReader.read_passthru_header_spec
 
 /-- **Spec theorem for `<DecompressionReader as io::Read>::read` (general stream dispatch)**
 
-Dispatches to `CommandReader::read` on `.Ok cr` (under `CommandReaderValid chv cr`)
-or `PassthruReader::read` on `.Err pr` (draining any remaining sniffed header
-first and then streaming directly from `pr.file` via `svFile`), preserving
-buffer length, untouched tail bytes, reader variant, and exact stream content
-or error propagation.
-Claim: `conditional` on `h_hdr`, `h_valid`, `h_file_read`,
-`ProcessBoundaryModel`, `HintDropCoreModel`, and `IoErrOtherModel`. -/
+Dispatches to `CommandReader::read` on `.Ok cr` (scoped to `ChildReadModel chv`
+and `ChildCloseModel chv`, preserving full stream/wait/stderr/active/EOF frame
+and delegating zero-byte reads to exact `CommandClosePost`) or
+`PassthruReader::read` on `.Err pr` (draining any remaining sniffed header
+preserving `pr.header`/`pr.header_len`/`pr.file`, and once drained performing a
+bounded short read via `FileReadModel svFile` preserving complete header bounds
+and post-read file state including later file-error observations).
+Claim: `conditional` on `h_hdr`, `h_valid`, `h_read_adm`, `h_close_adm`,
+`FileReadModel`, `ChildReadModel`, `ChildCloseModel`, `HintDropCoreModel`, and
+`IoErrOtherModel`. -/
 recall decompress.DecompressionReader.read_spec
-    (cv : CommandView) (chv : ChildView) (iv : IoErrView)
+    (chv : ChildView) (iv : IoErrView)
     (svFile : ByteStreamView File)
     (self : decompress.DecompressionReader) (buf : Slice U8)
     (h_hdr : match self.rdr with
@@ -674,25 +758,24 @@ recall decompress.DecompressionReader.read_spec
     (h_valid : match self.rdr with
       | .Ok cr => CommandReaderValid chv cr
       | .Err _ => True)
-    (h_file_read : ∀ (f : File) (b : Slice U8),
-      fileRead f b ⦃ ((r, f', b') : core.result.Result Usize IoErr × File × Slice U8) =>
-        b'.val.length = b.val.length ∧
-        match svFile.pendingErr f with
-        | some ioe => r = .Err ioe ∧ f' = f
-        | none =>
-          let k := Nat.min (svFile.remaining f).length b.val.length
-          r = .Ok (UScalar.ofNatCore k (by have := b.property; scalar_tac)) ∧
-          b'.val.take k = (svFile.remaining f).take k ∧
-          b'.val.drop k = b.val.drop k ∧
-          svFile.remaining f' = (svFile.remaining f).drop k ∧
-          svFile.pendingErr f' = none ⦄)
-    (h_proc : ProcessBoundaryModel cv chv)
+    (h_read_adm : match self.rdr with
+      | .Ok cr => chv.hasStdout cr.child = true → chv.canReadStdout cr.child
+      | .Err _ => True)
+    (h_close_adm : match self.rdr with
+      | .Ok cr => ∀ c, chv.hasStdout c = true →
+          chv.waitRes c = chv.waitRes cr.child →
+          chv.waitTerminates c = chv.waitTerminates cr.child →
+          CommandCloseAdmissible chv { cr with child := c, eof := true }
+      | .Err _ => True)
+    (h_file_read : FileReadModel svFile)
+    (h_read : ChildReadModel chv)
+    (h_close : ChildCloseModel chv)
     (h_hint : HintDropCoreModel core.hint.must_use core.mem.drop)
     (h_io : IoErrOtherModel iv (fun {_E} inst err => io_err_other inst err)) :
     AllocIoReadRead.read self buf ⦃
       ((res, self', buf') :
         core.result.Result Usize IoErr × decompress.DecompressionReader × Slice U8) =>
-      ReadResultPost buf res buf' ∧
+      buf'.val.length = buf.val.length ∧
       match self.rdr, self'.rdr with
       | .Ok cr, .Ok cr' =>
         CommandReaderValid chv cr' ∧
@@ -700,16 +783,29 @@ recall decompress.DecompressionReader.read_spec
           res = .Ok 0#usize ∧ cr' = cr ∧ buf' = buf
         else
           match chv.stdoutErr cr.child with
-          | some ioe => res = .Err ioe
+          | some ioe => res = .Err ioe ∧ cr'.eof = cr.eof ∧ buf' = buf
           | none =>
-            let k := Nat.min (chv.stdoutBytes cr.child).length buf.val.length
-            if k = 0 then
-              chv.hasStdout cr'.child = false ∧ cr'.eof = true ∧ buf' = buf
-            else
-              buf'.val.take k = (chv.stdoutBytes cr.child).take k ∧
-              buf'.val.drop k = buf.val.drop k ∧
-              res = .Ok (UScalar.ofNatCore k (by have := buf.property; scalar_tac))
+            ∃ (rRaw : core.result.Result Usize IoErr) (cMid : Child),
+              ShortReadStep (chv.stdoutBytes cr.child) none buf rRaw
+                (chv.stdoutBytes cMid) buf' ∧
+              chv.hasStdout cMid = true ∧
+              chv.stderrHandle cMid = chv.stderrHandle cr.child ∧
+              chv.waitTerminates cMid = chv.waitTerminates cr.child ∧
+              chv.waitRes cMid = chv.waitRes cr.child ∧
+              match rRaw with
+              | .Err _ => False
+              | .Ok n =>
+                if n.val = 0 then
+                  ∃ resClose : core.result.Result Unit IoErr,
+                    CommandClosePost chv iv { cr with child := cMid, eof := true }
+                      resClose cr' ∧
+                    match resClose with
+                    | .Ok () => res = .Ok 0#usize
+                    | .Err e => res = .Err e
+                else
+                  res = .Ok n ∧ cr' = { cr with child := cMid }
       | .Err pr, .Err pr' =>
+        pr'.header = pr.header ∧ pr'.header_len = pr.header_len ∧
         if pr.header_pos.val < pr.header_len.val then
           let n := passthruHeaderCopyLen pr.header_pos.val pr.header_len.val buf.val.length
           pr'.file = pr.file ∧
@@ -718,15 +814,10 @@ recall decompress.DecompressionReader.read_spec
           buf'.val.drop n = buf.val.drop n ∧
           match res with | .Ok k => k.val = n | .Err _ => False
         else
-          pr'.header_pos = pr.header_pos ∧ pr'.header_len = pr.header_len ∧
-          match svFile.pendingErr pr.file with
-          | some ioe => res = .Err ioe ∧ pr'.file = pr.file
-          | none =>
-            let k := Nat.min (svFile.remaining pr.file).length buf.val.length
-            buf'.val.take k = (svFile.remaining pr.file).take k ∧
-            buf'.val.drop k = buf.val.drop k ∧
-            svFile.remaining pr'.file = (svFile.remaining pr.file).drop k ∧
-            match res with | .Ok n => n.val = k | .Err _ => False
+          pr'.header_pos = pr.header_pos ∧
+          ShortReadStep (svFile.remaining pr.file) (svFile.pendingErr pr.file) buf res
+            (svFile.remaining pr'.file) buf' ∧
+          (svFile.pendingErr pr.file ≠ none → pr'.file = pr.file)
       | _, _ => False ⦄
 
 end grep_cli

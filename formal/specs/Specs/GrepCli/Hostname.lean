@@ -4,7 +4,7 @@ import Specs.Defs.GrepCli
 import Proofs.GrepCli.Hostname
 
 /-!
-# Specifications for `grep_cli::hostname` (`Specs.GrepCli.Hostname`)
+# Specifications for `grep_cli::hostname` (`Proofs.GrepCli.Hostname`)
 
 Covers the public API of `crates/cli/src/hostname.rs`:
 - `hostname` (`opaque-passthrough` to Unix `gethostname`)

@@ -4,7 +4,7 @@ import Specs.Defs.GrepCli
 import Proofs.GrepCli.Process
 
 /-!
-# Specifications for `grep_cli::process` (`Specs.GrepCli.Process`)
+# Specifications for `grep_cli::process` (`Proofs.GrepCli.Process`)
 
 Covers all public items of `crates/cli/src/process.rs`:
 - `CommandError`: `From<io::Error>`, `Into<io::Error>`
@@ -79,21 +79,25 @@ recall process.CommandReaderBuilder.async_stderr_spec
 
 /-- **Spec theorem for `CommandReaderBuilder::build`**
 
-Configures piped stdout/stderr on `command` (preserving `prog` and `args`),
-spawns the configured command according to its per-command `cv.spawnRes`,
-and either wraps the exact spawn `io::Error` into `CommandErrorKind.Io` or
-returns a valid `CommandReader` (`CommandReaderValid chv rdr`, `eof = false`,
-active stdout, and `Async (some h)` iff `self.async_stderr = true`).
+Configures piped stdout/stderr on `command` (constraining BOTH forward pipe
+updates and backward write-back via `CommandConfigModel cv chv` without
+assuming any blocking `wait`/`read`/`drain`/`join` operations), spawns the
+configured command according to `cv.spawnRes cmd'`, and either wraps the exact
+spawn `io::Error` into `CommandErrorKind.Io` or returns a valid `CommandReader`
+whose `rdr.stderr` holds (sync) or spawns a reader thread on (async) the
+originating child's exact `chv.stderrHandle child`, transporting initial
+`stdoutBytes`, `stdoutErr`, `canReadStdout`, `waitTerminates`, and `waitRes`.
 Requires `threadSpawn` only when `self.async_stderr = true`.
-Claim: `conditional` on `ProcessBoundaryModel` and `h_thread` (async only). -/
+Claim: `conditional` on `CommandConfigModel` and `h_thread` (async only). -/
 recall process.CommandReaderBuilder.build_spec
     (cv : CommandView) (chv : ChildView)
     (self : process.CommandReaderBuilder) (command : Command)
-    (h_proc : ProcessBoundaryModel cv chv)
+    (h_cfg : CommandConfigModel cv chv)
     (h_thread : self.async_stderr = true →
       ∀ (se : ChildStderr),
         threadSpawn asyncStderrClosureInst se ⦃ (h : JoinHandleT process.CommandError) =>
-            chv.asyncStderr h = chv.syncStderr se ⦄) :
+          chv.asyncStderr h = chv.syncStderr se ∧
+          (chv.stderrTerminates se → chv.joinTerminates h) ⦄) :
     process.CommandReaderBuilder.build self command ⦃
       ((res, cmd') : core.result.Result process.CommandReader process.CommandError × Command) =>
       cv.prog cmd' = cv.prog command ∧
@@ -104,14 +108,22 @@ recall process.CommandReaderBuilder.build_spec
       | .Ok rdr, .Ok child =>
         rdr.eof = false ∧
         chv.hasStdout rdr.child = true ∧
-        chv.hasStderr rdr.child = false ∧
+        chv.stderrHandle rdr.child = none ∧
         chv.stdoutBytes rdr.child = chv.stdoutBytes child ∧
+        chv.stdoutErr rdr.child = chv.stdoutErr child ∧
+        chv.canReadStdout rdr.child = chv.canReadStdout child ∧
+        chv.waitTerminates rdr.child = chv.waitTerminates child ∧
         chv.waitRes rdr.child = chv.waitRes child ∧
         CommandReaderValid chv rdr ∧
-        (match rdr.stderr with
-         | .Async (some _) => self.async_stderr = true
-         | .Async none => False
-         | .Sync _ => self.async_stderr = false)
+        ∃ se : ChildStderr,
+          chv.stderrHandle child = some se ∧
+          match rdr.stderr with
+          | .Sync se' => self.async_stderr = false ∧ se' = se
+          | .Async (some h) =>
+            self.async_stderr = true ∧
+            chv.asyncStderr h = chv.syncStderr se ∧
+            (chv.stderrTerminates se → chv.joinTerminates h)
+          | .Async none => False
       | .Err err, .Err ioe => err = { kind := .Io ioe }
       | _, _ => False ⦄
 
@@ -119,13 +131,14 @@ recall process.CommandReaderBuilder.build_spec
 
 /-- **Spec theorem for `CommandReader::new`**
 
-Builds a synchronous `CommandReader` (`async_stderr = false`) without requiring
-thread spawning, preserving configured command `prog`/`args`, exact spawn
-errors, and `CommandReaderValid chv rdr`.
-Claim: `conditional` on `ProcessBoundaryModel`. -/
+Builds a synchronous `CommandReader` (`async_stderr = false`) using only
+non-blocking `CommandConfigModel cv chv` (no thread spawn and no blocking
+operations), preserving configured `prog`/`args`, exact spawn errors, and the
+originating child's exact `chv.stderrHandle child` in `rdr.stderr = .Sync se`.
+Claim: `conditional` on `CommandConfigModel`. -/
 recall process.CommandReader.new_spec
     (cv : CommandView) (chv : ChildView) (command : Command)
-    (h_proc : ProcessBoundaryModel cv chv) :
+    (h_cfg : CommandConfigModel cv chv) :
     process.CommandReader.new command ⦃
       ((res, cmd') : core.result.Result process.CommandReader process.CommandError × Command) =>
       cv.prog cmd' = cv.prog command ∧
@@ -136,24 +149,29 @@ recall process.CommandReader.new_spec
       | .Ok rdr, .Ok child =>
         rdr.eof = false ∧
         chv.hasStdout rdr.child = true ∧
-        chv.hasStderr rdr.child = false ∧
+        chv.stderrHandle rdr.child = none ∧
         chv.stdoutBytes rdr.child = chv.stdoutBytes child ∧
+        chv.stdoutErr rdr.child = chv.stdoutErr child ∧
+        chv.canReadStdout rdr.child = chv.canReadStdout child ∧
+        chv.waitTerminates rdr.child = chv.waitTerminates child ∧
         chv.waitRes rdr.child = chv.waitRes child ∧
         CommandReaderValid chv rdr ∧
-        (match rdr.stderr with | .Sync _ => True | .Async _ => False)
+        ∃ se : ChildStderr,
+          chv.stderrHandle child = some se ∧ rdr.stderr = .Sync se
       | .Err err, .Err ioe => err = { kind := .Io ioe }
       | _, _ => False ⦄
 
 /-- **Spec theorem for `CommandReader::close` (idempotent when already closed)**
 
-When `chv.hasStdout self.child = false`, `close` is an exact no-op returning
-`Ok ()` and leaving `self` completely unchanged (`self' = self`, preserving
-`chv.hasStdout self'.child = false`).
-Claim: `conditional` on `h_closed` and `ProcessBoundaryModel`. -/
+When `chv.hasStdout self.child = false`, `close` is an exact non-blocking no-op
+returning `Ok ()` and leaving `self` completely unchanged (`self' = self`),
+requiring only `ChildCloseModel chv` (without any blocking termination
+assumptions or `Command` config).
+Claim: `conditional` on `h_closed` and `ChildCloseModel`. -/
 recall process.CommandReader.close_idempotent_spec
-    (cv : CommandView) (chv : ChildView) (self : process.CommandReader)
+    (chv : ChildView) (self : process.CommandReader)
     (h_closed : chv.hasStdout self.child = false)
-    (h_proc : ProcessBoundaryModel cv chv) :
+    (h_close : ChildCloseModel chv) :
     process.CommandReader.close self ⦃
       ((res, self') : core.result.Result Unit IoErr × process.CommandReader) =>
       self' = self ∧
@@ -164,119 +182,114 @@ recall process.CommandReader.close_idempotent_spec
 
 /-- **Spec theorem for `CommandReader::close` (active stdout)**
 
-For a valid reader (`CommandReaderValid chv self`) with active stdout
-(`chv.hasStdout self.child = true`), drops stdout, reaps the child via `wait`,
-marks stdout closed in the post-state (`chv.hasStdout self'.child = false`, so
-subsequent `close` calls satisfy `close_idempotent_spec`), and classifies the
-exact result from `chv.waitRes self.child`, `self.eof`, and the active stderr
-variant's `CommandError` (suppressing nonzero exit only when `!self.eof` and
-stderr is empty).
-Claim: `conditional` on `h_active`, `h_valid`, `ProcessBoundaryModel`,
+For a valid, close-admissible reader (`CommandReaderValid chv self`,
+`CommandCloseAdmissible chv self`) with active stdout, drops stdout, reaps the
+child via `wait`, transitions to `chv.hasStdout self'.child = false` (so later
+calls satisfy `close_idempotent_spec`), and satisfies the single shared
+`CommandClosePost chv iv self res self'`.
+Claim: `conditional` on `h_active`, `h_valid`, `h_adm`, `ChildCloseModel`,
 `HintDropCoreModel`, and `IoErrOtherModel`. -/
 recall process.CommandReader.close_active_spec
-    (cv : CommandView) (chv : ChildView) (iv : IoErrView)
+    (chv : ChildView) (iv : IoErrView)
     (self : process.CommandReader)
     (h_active : chv.hasStdout self.child = true)
     (h_valid : CommandReaderValid chv self)
-    (h_proc : ProcessBoundaryModel cv chv)
+    (h_adm : CommandCloseAdmissible chv self)
+    (h_close : ChildCloseModel chv)
     (h_hint : HintDropCoreModel core.hint.must_use core.mem.drop)
     (h_io : IoErrOtherModel iv (fun {_E} inst err => io_err_other inst err)) :
     process.CommandReader.close self ⦃
       ((res, self') : core.result.Result Unit IoErr × process.CommandReader) =>
-      chv.hasStdout self'.child = false ∧
-      self'.eof = self.eof ∧
-      CommandReaderValid chv self' ∧
-      match chv.waitRes self.child with
-      | .Err ioe => res = .Err ioe
-      | .Ok true => res = .Ok ()
-      | .Ok false =>
-        let ce? : Option process.CommandError :=
-          match self.stderr with
-          | .Sync se => some (chv.syncStderr se)
-          | .Async (some h) => some (chv.asyncStderr h)
-          | .Async none => none
-        match ce? with
-        | none => False
-        | some ce =>
-          if self.eof = false ∧ commandErrorIsEmpty ce = true then
-            res = .Ok ()
-          else
-            match res with
-            | .Ok () => False
-            | .Err e =>
-              match ce.kind with
-              | .Io ioe => e = ioe
-              | .Stderr _ => iv.kind e = .other ∧ iv.fromCmdErr e = some ce ⦄
+      CommandClosePost chv iv self res self' ⦄
 
 /-- **Spec theorem for `<CommandReader as io::Read>::read`**
 
-For any valid `CommandReader` (`CommandReaderValid chv self`):
+For any valid `CommandReader` (`CommandReaderValid chv self`) satisfying
+read/close admissibility for its state:
 - when stdout is already closed (`hasStdout = false`), returns `Ok 0` with
   unchanged reader and buffer;
-- when stdout read returns an error `e`, surfaces `Err e` preserving `buf.length`
-  and `CommandReaderValid`;
-- when stdout yields `k > 0` bytes (`k = min |stdoutBytes| |buf|`), copies those
-  exact `k` bytes into `buf[0..k]`, leaves `buf[k..]` untouched, advances
-  `stdoutBytes`, preserves `eof` and `CommandReaderValid`, and returns `Ok k`;
-- when stdout yields `0` bytes (EOF or zero-length buffer), sets `eof := true`,
-  closes the valid updated reader, preserves `chv.hasStdout self'.child = false`,
-  and returns `Ok 0` or the exact `close` error.
-Claim: `conditional` on `h_valid`, `ProcessBoundaryModel`, `HintDropCoreModel`,
-and `IoErrOtherModel`. -/
+- when stdout read returns an error `ioe`, surfaces `Err ioe` preserving
+  `buf.length`, `self'.eof = self.eof`, and `CommandReaderValid`;
+- when stdout yields a legal bounded short read `n > 0` (`ShortReadStep`),
+  copies `n` bytes into `buf[0..n]`, preserves untouched tail `buf.drop n`,
+  retains unread suffix `(chv.stdoutBytes self.child).drop n`, and preserves
+  `hasStdout`, `stderrHandle`, `waitRes`, `stderr`, and `eof`;
+- when stdout yields `0` bytes (EOF or zero-length buffer), sets `eof := true`
+  and delegates to `CommandClosePost chv iv { self with eof := true }`
+  (returning `Ok 0` on `Ok ()` close or surfacing the exact `Err e` close
+  error without suppressing or inventing errors).
+Claim: `conditional` on `h_valid`, `h_read_adm`, `h_close_adm`,
+`ChildReadModel`, `ChildCloseModel`, `HintDropCoreModel`, and
+`IoErrOtherModel`. -/
 recall process.CommandReader.read_spec
-    (cv : CommandView) (chv : ChildView) (iv : IoErrView)
+    (chv : ChildView) (iv : IoErrView)
     (self : process.CommandReader) (buf : Slice U8)
     (h_valid : CommandReaderValid chv self)
-    (h_proc : ProcessBoundaryModel cv chv)
+    (h_read_adm : chv.hasStdout self.child = true → chv.canReadStdout self.child)
+    (h_close_adm : ∀ c, chv.hasStdout c = true →
+      chv.waitRes c = chv.waitRes self.child →
+      chv.waitTerminates c = chv.waitTerminates self.child →
+      CommandCloseAdmissible chv { self with child := c, eof := true })
+    (h_read : ChildReadModel chv)
+    (h_close : ChildCloseModel chv)
     (h_hint : HintDropCoreModel core.hint.must_use core.mem.drop)
     (h_io : IoErrOtherModel iv (fun {_E} inst err => io_err_other inst err)) :
     AllocIoReadRead.read self buf ⦃
       ((res, self', buf') :
         core.result.Result Usize IoErr × process.CommandReader × Slice U8) =>
-      ReadResultPost buf res buf' ∧
+      buf'.val.length = buf.val.length ∧
       CommandReaderValid chv self' ∧
       if chv.hasStdout self.child = false then
         res = .Ok 0#usize ∧ self' = self ∧ buf' = buf
       else
         match chv.stdoutErr self.child with
-        | some ioe => res = .Err ioe ∧ self'.eof = self.eof
+        | some ioe =>
+          res = .Err ioe ∧ self'.eof = self.eof ∧ buf' = buf
         | none =>
-          let k := Nat.min (chv.stdoutBytes self.child).length buf.val.length
-          if k = 0 then
-            chv.hasStdout self'.child = false ∧
-            self'.eof = true ∧
-            buf' = buf ∧
-            match res with
-            | .Ok n => n.val = 0
-            | .Err _ => True
-          else
-            chv.hasStdout self'.child = true ∧
-            self'.eof = self.eof ∧
-            buf'.val.take k = (chv.stdoutBytes self.child).take k ∧
-            buf'.val.drop k = buf.val.drop k ∧
-            chv.stdoutBytes self'.child = (chv.stdoutBytes self.child).drop k ∧
-            match res with
-            | .Ok n => n.val = k
-            | .Err _ => False ⦄
+          ∃ (rRaw : core.result.Result Usize IoErr) (cMid : Child),
+            ShortReadStep (chv.stdoutBytes self.child) none buf rRaw
+              (chv.stdoutBytes cMid) buf' ∧
+            chv.hasStdout cMid = true ∧
+            chv.stderrHandle cMid = chv.stderrHandle self.child ∧
+            chv.waitTerminates cMid = chv.waitTerminates self.child ∧
+            chv.waitRes cMid = chv.waitRes self.child ∧
+            match rRaw with
+            | .Err _ => False
+            | .Ok n =>
+              if n.val = 0 then
+                ∃ resClose : core.result.Result Unit IoErr,
+                  CommandClosePost chv iv { self with child := cMid, eof := true }
+                    resClose self' ∧
+                  match resClose with
+                  | .Ok () => res = .Ok 0#usize
+                  | .Err e => res = .Err e
+              else
+                res = .Ok n ∧
+                self' = { self with child := cMid } ⦄
 
 /-- **Spec theorem for `<CommandReader as Drop>::drop`**
 
-Calls `CommandReader::close` on any valid reader (`CommandReaderValid chv self`),
-reaping any active child (or acting as a no-op if already closed), calling
-`process::log_warn_err` (`opaque-021-grep_cli-process-log_warn_err`) on a
-close error without panicking, and returning the closed reader
-(`chv.hasStdout self'.child = false`).
-Claim: `conditional` on `h_valid`, `ProcessBoundaryModel`, `HintDropCoreModel`,
-`IoErrOtherModel`, and `ProcessLogWarnErrContract`. -/
+Calls `CommandReader::close` on any valid, close-admissible reader
+(`CommandReaderValid chv self`, `CommandCloseAdmissible chv self`), preserving
+the exact `CommandClosePost chv iv self res self'` state transition (including
+`self' = self` when already closed and `chv.hasStdout self'.child = false` on
+all exits) and invoking `process::log_warn_err`
+(`opaque-021-grep_cli-process-log_warn_err`) without panicking when `res = .Err`.
+Note: warning log emission itself is a side effect outside the pure Lean return
+model and is explicitly recorded as out of scope.
+Claim: `conditional` on `h_valid`, `h_adm`, `ChildCloseModel`,
+`HintDropCoreModel`, `IoErrOtherModel`, and `ProcessLogWarnErrContract`. -/
 recall process.CommandReader.drop_spec
-    (cv : CommandView) (chv : ChildView) (iv : IoErrView)
+    (chv : ChildView) (iv : IoErrView)
     (self : process.CommandReader)
     (h_valid : CommandReaderValid chv self)
-    (h_proc : ProcessBoundaryModel cv chv)
+    (h_adm : CommandCloseAdmissible chv self)
+    (h_close : ChildCloseModel chv)
     (h_hint : HintDropCoreModel core.hint.must_use core.mem.drop)
     (h_io : IoErrOtherModel iv (fun {_E} inst err => io_err_other inst err))
     (h_warn : ProcessLogWarnErrContract) :
     CoreOpsDropDrop.drop self ⦃ (self' : process.CommandReader) =>
-      chv.hasStdout self'.child = false ∧ CommandReaderValid chv self' ⦄
+      ∃ res : core.result.Result Unit IoErr,
+        CommandClosePost chv iv self res self' ⦄
 
 end grep_cli

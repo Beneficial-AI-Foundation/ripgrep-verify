@@ -4,7 +4,7 @@ import Specs.Defs.GrepCli
 import Proofs.GrepCli.Lib
 
 /-!
-# Specifications for `grep_cli` root module (`Specs.GrepCli.Lib`)
+# Specifications for `grep_cli` root module (`Proofs.GrepCli.Lib`)
 
 Covers the 4 public top-level functions of `crates/cli/src/lib.rs`:
 - `is_readable_stdin`

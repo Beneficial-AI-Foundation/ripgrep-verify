@@ -465,3 +465,506 @@ def GrepMatcherStrIndexRangeContract : Prop :=
   StrIndexRangeContract (CoreOpsIndexIndex.index CoreSliceIndexSliceIndexStrStr)
 
 end Specs.External
+
+/-! ## Shared Canonical RFC 3629 UTF-8 Codec (`Specs.Utf8`) -/
+
+namespace Specs.Utf8
+
+open Aeneas Aeneas.Std
+
+/-- Pure RFC 3629 UTF-8 encoding of a single Unicode scalar value `c : Char`. -/
+def charUtf8Bytes (c : Char) : List U8 :=
+  let n := c.toNat
+  if _h1 : n ≤ 0x7F then
+    [UScalar.ofNatCore n (by scalar_tac)]
+  else if _h2 : n ≤ 0x7FF then
+    [UScalar.ofNatCore (0xC0 + n / 64) (by scalar_tac),
+     UScalar.ofNatCore (0x80 + n % 64) (by scalar_tac)]
+  else if _h3 : n ≤ 0xFFFF then
+    [UScalar.ofNatCore (0xE0 + n / 4096) (by scalar_tac),
+     UScalar.ofNatCore (0x80 + (n / 64) % 64) (by scalar_tac),
+     UScalar.ofNatCore (0x80 + n % 64) (by scalar_tac)]
+  else if _h4 : n ≤ 0x10FFFF then
+    [UScalar.ofNatCore (0xF0 + n / 262144) (by scalar_tac),
+     UScalar.ofNatCore (0x80 + (n / 4096) % 64) (by scalar_tac),
+     UScalar.ofNatCore (0x80 + (n / 64) % 64) (by scalar_tac),
+     UScalar.ofNatCore (0x80 + n % 64) (by scalar_tac)]
+  else []
+
+/-- Byte list of a Lean `String` encoded as UTF-8 (pure, kernel-reducible). -/
+def stringUtf8Bytes (s : String) : List U8 :=
+  s.toList.flatMap charUtf8Bytes
+
+/-- Representability predicate for a Lean `String` as an Aeneas `Str` (`Slice U8`). -/
+def StringFitsUsize (s : String) : Prop :=
+  (stringUtf8Bytes s).length ≤ Usize.max
+
+/-- Whether a byte is a UTF-8 continuation byte (`0x80..0xBF`). -/
+def isUtf8ContByte (b : U8) : Bool :=
+  128 ≤ b.val && b.val ≤ 191
+
+/-- Helper: decode a 2-byte UTF-8 sequence starting with `b0` (`194..223`). -/
+private def decodeUtf8Two (b0 : U8) : List U8 → Option (Char × Nat)
+  | b1 :: _ =>
+    if isUtf8ContByte b1 then
+      some (Char.ofNat ((b0.val - 192) * 64 + (b1.val - 128)), 2)
+    else none
+  | _ => none
+
+/-- Helper: decode a 3-byte UTF-8 sequence starting with `b0` (`224..239`). -/
+private def decodeUtf8Three (b0 : U8) : List U8 → Option (Char × Nat)
+  | b1 :: b2 :: _ =>
+    let ok1 :=
+      if b0.val = 224 then 160 ≤ b1.val && b1.val ≤ 191
+      else if b0.val = 237 then 128 ≤ b1.val && b1.val ≤ 159
+      else isUtf8ContByte b1
+    if ok1 && isUtf8ContByte b2 then
+      some (Char.ofNat ((b0.val - 224) * 4096 + (b1.val - 128) * 64 + (b2.val - 128)), 3)
+    else none
+  | _ => none
+
+/-- Helper: decode a 4-byte UTF-8 sequence starting with `b0` (`240..244`). -/
+private def decodeUtf8Four (b0 : U8) : List U8 → Option (Char × Nat)
+  | b1 :: b2 :: b3 :: _ =>
+    let ok1 :=
+      if b0.val = 240 then 144 ≤ b1.val && b1.val ≤ 191
+      else if b0.val = 244 then 128 ≤ b1.val && b1.val ≤ 143
+      else isUtf8ContByte b1
+    if ok1 && isUtf8ContByte b2 && isUtf8ContByte b3 then
+      some (Char.ofNat ((b0.val - 240) * 262144 + (b1.val - 128) * 4096 +
+        (b2.val - 128) * 64 + (b3.val - 128)), 4)
+    else none
+  | _ => none
+
+/-- Decode the leading valid RFC 3629 UTF-8 scalar and its byte width (`1..4`),
+or `none` if the leading bytes are not valid UTF-8. -/
+def decodeUtf8HeadChar : List U8 → Option (Char × Nat)
+  | b0 :: rest =>
+    if b0.val ≤ 127 then some (Char.ofNat b0.val, 1)
+    else if 194 ≤ b0.val && b0.val ≤ 223 then decodeUtf8Two b0 rest
+    else if 224 ≤ b0.val && b0.val ≤ 239 then decodeUtf8Three b0 rest
+    else if 240 ≤ b0.val && b0.val ≤ 244 then decodeUtf8Four b0 rest
+    else none
+  | [] => none
+
+/-- Length (`1..4`) of a valid RFC 3629 UTF-8 scalar sequence at the head of
+`bs`, projected directly from `decodeUtf8HeadChar`. -/
+def utf8HeadSeqLen (bs : List U8) : Option Nat :=
+  (decodeUtf8HeadChar bs).map Prod.snd
+
+/-- Maximal invalid UTF-8 subpart length (1..3) at the head of a non-empty
+invalid byte list, following Unicode / Rust `from_utf8_lossy` substitution. -/
+def utf8InvalidSubpartLen : List U8 → Nat
+  | [] => 0
+  | b0 :: rest =>
+    if b0.val = 224 then
+      match rest with
+      | b1 :: _ => if 160 ≤ b1.val && b1.val ≤ 191 then 2 else 1
+      | _ => 1
+    else if (225 ≤ b0.val && b0.val ≤ 236) || (238 ≤ b0.val && b0.val ≤ 239) then
+      match rest with
+      | b1 :: _ => if isUtf8ContByte b1 then 2 else 1
+      | _ => 1
+    else if b0.val = 237 then
+      match rest with
+      | b1 :: _ => if 128 ≤ b1.val && b1.val ≤ 159 then 2 else 1
+      | _ => 1
+    else if b0.val = 240 then
+      match rest with
+      | b1 :: b2 :: _ =>
+        if (144 ≤ b1.val && b1.val ≤ 191) && isUtf8ContByte b2 then 3
+        else if 144 ≤ b1.val && b1.val ≤ 191 then 2 else 1
+      | b1 :: _ => if 144 ≤ b1.val && b1.val ≤ 191 then 2 else 1
+      | _ => 1
+    else if 241 ≤ b0.val && b0.val ≤ 243 then
+      match rest with
+      | b1 :: b2 :: _ =>
+        if isUtf8ContByte b1 && isUtf8ContByte b2 then 3
+        else if isUtf8ContByte b1 then 2 else 1
+      | b1 :: _ => if isUtf8ContByte b1 then 2 else 1
+      | _ => 1
+    else if b0.val = 244 then
+      match rest with
+      | b1 :: b2 :: _ =>
+        if (128 ≤ b1.val && b1.val ≤ 143) && isUtf8ContByte b2 then 3
+        else if 128 ≤ b1.val && b1.val ≤ 143 then 2 else 1
+      | b1 :: _ => if 128 ≤ b1.val && b1.val ≤ 143 then 2 else 1
+      | _ => 1
+    else 1
+
+/-- Canonical RFC 3629 UTF-8 validator: returns `none` iff `bs` is valid UTF-8,
+or `some k` where `k` is the exact `Utf8Error::valid_up_to` byte offset. -/
+def utf8FirstError (bs : List U8) : Option Nat :=
+  go bs.length bs 0
+where
+  go : Nat → List U8 → Nat → Option Nat
+    | 0, [], _ => none
+    | 0, _ :: _, pos => some pos
+    | _ + 1, [], _ => none
+    | fuel + 1, cur, pos =>
+      match utf8HeadSeqLen cur with
+      | some k => go fuel (cur.drop k) (pos + k)
+      | none => some pos
+
+/-- Decode a valid RFC 3629 UTF-8 byte sequence into its list of Unicode scalar
+values (`none` if any invalid UTF-8 sequence occurs). -/
+def decodeUtf8Chars (bs : List U8) : Option (List Char) :=
+  go bs.length bs
+where
+  go : Nat → List U8 → Option (List Char)
+    | 0, [] => some []
+    | 0, _ :: _ => none
+    | _ + 1, [] => some []
+    | fuel + 1, cur =>
+      match decodeUtf8HeadChar cur with
+      | some (c, k) => (go fuel (cur.drop k)).map (c :: ·)
+      | none => none
+
+/-- Whether `bs` is valid RFC 3629 UTF-8. -/
+def ValidUtf8Bytes (bs : List U8) : Prop :=
+  utf8FirstError bs = none
+
+/-- Whether `i` is a valid UTF-8 character boundary in `bs` (matching Rust
+`str::is_char_boundary`). -/
+def IsUtf8CharBoundary (bs : List U8) (i : Nat) : Prop :=
+  i = bs.length ∨ (∃ (h : i < bs.length), isUtf8ContByte bs[i] = false)
+
+/-- Pure UTF-8 lossy decoding (`String::from_utf8_lossy` byte output). -/
+def lossyUtf8Bytes (bs : List U8) : List U8 :=
+  go bs.length bs
+where
+  go : Nat → List U8 → List U8
+    | 0, _ => []
+    | _, [] => []
+    | fuel + 1, cur =>
+      match utf8HeadSeqLen cur with
+      | some k => cur.take k ++ go fuel (cur.drop k)
+      | none =>
+        let skip := Nat.max 1 (utf8InvalidSubpartLen cur)
+        [239#u8, 191#u8, 189#u8] ++ go fuel (cur.drop skip)
+
+/-- Helper: `Char.ofNat` preserves valid Unicode scalar values. -/
+theorem charOfNat_toNat_eq (n : Nat)
+    (h : n < 0xd800 ∨ (0xdfff < n ∧ n < 0x110000)) :
+    (Char.ofNat n).toNat = n := by
+  have hv : Nat.isValidChar n := h
+  simp only [Char.ofNat, Char.ofNatAux, hv, ↓reduceDIte, Char.toNat, UInt32.toNat,
+    BitVec.toNat_ofNatLT]
+
+private theorem charUtf8Bytes_of_nat (c : Char) (m : Nat) (hm : c.toNat = m) :
+    charUtf8Bytes c =
+      if _h1 : m ≤ 0x7F then [UScalar.ofNatCore m (by scalar_tac)]
+      else if _h2 : m ≤ 0x7FF then
+        [UScalar.ofNatCore (0xC0 + m / 64) (by scalar_tac),
+         UScalar.ofNatCore (0x80 + m % 64) (by scalar_tac)]
+      else if _h3 : m ≤ 0xFFFF then
+        [UScalar.ofNatCore (0xE0 + m / 4096) (by scalar_tac),
+         UScalar.ofNatCore (0x80 + (m / 64) % 64) (by scalar_tac),
+         UScalar.ofNatCore (0x80 + m % 64) (by scalar_tac)]
+      else if _h4 : m ≤ 0x10FFFF then
+        [UScalar.ofNatCore (0xF0 + m / 262144) (by scalar_tac),
+         UScalar.ofNatCore (0x80 + (m / 4096) % 64) (by scalar_tac),
+         UScalar.ofNatCore (0x80 + (m / 64) % 64) (by scalar_tac),
+         UScalar.ofNatCore (0x80 + m % 64) (by scalar_tac)]
+      else [] := by
+  subst hm
+  rfl
+
+private theorem charUtf8Bytes_of_1byte (b0 : U8) (h : b0.val ≤ 127) :
+    charUtf8Bytes (Char.ofNat b0.val) = [b0] := by
+  rw [charUtf8Bytes_of_nat _ b0.val (charOfNat_toNat_eq b0.val (Or.inl (by scalar_tac)))]
+  simp only [h, ↓reduceDIte, List.cons.injEq, and_true]
+  exact UScalar.eq_of_val_eq (by simp only [UScalar.ofNatCore_val_eq])
+
+private theorem charUtf8Bytes_of_2byte (b0 b1 : U8)
+    (h0 : 194 ≤ b0.val ∧ b0.val ≤ 223) (h1 : 128 ≤ b1.val ∧ b1.val ≤ 191) :
+    charUtf8Bytes (Char.ofNat ((b0.val - 192) * 64 + (b1.val - 128))) = [b0, b1] := by
+  let m := (b0.val - 192) * 64 + (b1.val - 128)
+  have htn : (Char.ofNat m).toNat = m := charOfNat_toNat_eq m (Or.inl (by scalar_tac))
+  have hn1 : ¬ m ≤ 0x7F := by scalar_tac
+  have hn2 : m ≤ 0x7FF := by scalar_tac
+  rw [charUtf8Bytes_of_nat _ m htn]
+  simp only [hn1, hn2, ↓reduceDIte, List.cons.injEq, and_true]
+  exact ⟨UScalar.eq_of_val_eq (by simp only [UScalar.ofNatCore_val_eq]; scalar_tac),
+    UScalar.eq_of_val_eq (by simp only [UScalar.ofNatCore_val_eq]; scalar_tac)⟩
+
+private theorem charUtf8Bytes_of_3byte (b0 b1 b2 : U8)
+    (hvalid : (b0.val = 224 ∧ 160 ≤ b1.val ∧ b1.val ≤ 191) ∨
+      (((225 ≤ b0.val ∧ b0.val ≤ 236) ∨ (238 ≤ b0.val ∧ b0.val ≤ 239)) ∧
+        128 ≤ b1.val ∧ b1.val ≤ 191) ∨
+      (b0.val = 237 ∧ 128 ≤ b1.val ∧ b1.val ≤ 159))
+    (h2 : 128 ≤ b2.val ∧ b2.val ≤ 191) :
+    charUtf8Bytes (Char.ofNat ((b0.val - 224) * 4096 + (b1.val - 128) * 64 + (b2.val - 128))) =
+      [b0, b1, b2] := by
+  let m := (b0.val - 224) * 4096 + (b1.val - 128) * 64 + (b2.val - 128)
+  have hval : m < 0xd800 ∨ (0xdfff < m ∧ m < 0x110000) := by
+    rcases hvalid with ⟨_, _, _⟩ | ⟨hmid, _, _⟩ | ⟨_, _, _⟩
+    · left; scalar_tac
+    · rcases hmid with ⟨_, _⟩ | ⟨_, _⟩
+      · left; scalar_tac
+      · right; scalar_tac
+    · left; scalar_tac
+  have htn : (Char.ofNat m).toNat = m := charOfNat_toNat_eq m hval
+  have hn1 : ¬ m ≤ 0x7F := by
+    rcases hvalid with ⟨_, _, _⟩ | ⟨hmid, _, _⟩ | ⟨_, _, _⟩
+    · scalar_tac
+    · rcases hmid with ⟨_, _⟩ | ⟨_, _⟩ <;> scalar_tac
+    · scalar_tac
+  have hn2 : ¬ m ≤ 0x7FF := by
+    rcases hvalid with ⟨_, _, _⟩ | ⟨hmid, _, _⟩ | ⟨_, _, _⟩
+    · scalar_tac
+    · rcases hmid with ⟨_, _⟩ | ⟨_, _⟩ <;> scalar_tac
+    · scalar_tac
+  have hn3 : m ≤ 0xFFFF := by
+    rcases hvalid with ⟨_, _, _⟩ | ⟨hmid, _, _⟩ | ⟨_, _, _⟩
+    · scalar_tac
+    · rcases hmid with ⟨_, _⟩ | ⟨_, _⟩ <;> scalar_tac
+    · scalar_tac
+  have hb0 : 224 ≤ b0.val ∧ b0.val ≤ 239 := by
+    rcases hvalid with ⟨_, _, _⟩ | ⟨hmid, _, _⟩ | ⟨_, _, _⟩
+    · scalar_tac
+    · rcases hmid with ⟨_, _⟩ | ⟨_, _⟩ <;> scalar_tac
+    · scalar_tac
+  have hb1 : 128 ≤ b1.val ∧ b1.val ≤ 191 := by
+    rcases hvalid with ⟨_, _, _⟩ | ⟨_, _, _⟩ | ⟨_, _, _⟩ <;> scalar_tac
+  rw [charUtf8Bytes_of_nat _ m htn]
+  simp only [hn1, hn2, hn3, ↓reduceDIte, List.cons.injEq, and_true]
+  exact ⟨UScalar.eq_of_val_eq (by simp only [UScalar.ofNatCore_val_eq]; scalar_tac),
+    UScalar.eq_of_val_eq (by simp only [UScalar.ofNatCore_val_eq]; scalar_tac),
+    UScalar.eq_of_val_eq (by simp only [UScalar.ofNatCore_val_eq]; scalar_tac)⟩
+
+private theorem charUtf8Bytes_of_4byte (b0 b1 b2 b3 : U8)
+    (hvalid : (b0.val = 240 ∧ 144 ≤ b1.val ∧ b1.val ≤ 191) ∨
+      (241 ≤ b0.val ∧ b0.val ≤ 243 ∧ 128 ≤ b1.val ∧ b1.val ≤ 191) ∨
+      (b0.val = 244 ∧ 128 ≤ b1.val ∧ b1.val ≤ 143))
+    (h2 : 128 ≤ b2.val ∧ b2.val ≤ 191) (h3 : 128 ≤ b3.val ∧ b3.val ≤ 191) :
+    charUtf8Bytes (Char.ofNat ((b0.val - 240) * 262144 + (b1.val - 128) * 4096 +
+      (b2.val - 128) * 64 + (b3.val - 128))) = [b0, b1, b2, b3] := by
+  let m := (b0.val - 240) * 262144 + (b1.val - 128) * 4096 +
+    (b2.val - 128) * 64 + (b3.val - 128)
+  have htn : (Char.ofNat m).toNat = m := by
+    apply charOfNat_toNat_eq m
+    right
+    rcases hvalid with ⟨_, _, _⟩ | ⟨_, _, _, _⟩ | ⟨_, _, _⟩ <;> scalar_tac
+  have hn1 : ¬ m ≤ 0x7F := by
+    rcases hvalid with ⟨_, _, _⟩ | ⟨_, _, _, _⟩ | ⟨_, _, _⟩ <;> scalar_tac
+  have hn2 : ¬ m ≤ 0x7FF := by
+    rcases hvalid with ⟨_, _, _⟩ | ⟨_, _, _, _⟩ | ⟨_, _, _⟩ <;> scalar_tac
+  have hn3 : ¬ m ≤ 0xFFFF := by
+    rcases hvalid with ⟨_, _, _⟩ | ⟨_, _, _, _⟩ | ⟨_, _, _⟩ <;> scalar_tac
+  have hn4 : m ≤ 0x10FFFF := by
+    rcases hvalid with ⟨_, _, _⟩ | ⟨_, _, _, _⟩ | ⟨_, _, _⟩ <;> scalar_tac
+  have hb0 : 240 ≤ b0.val ∧ b0.val ≤ 244 := by
+    rcases hvalid with ⟨_, _, _⟩ | ⟨_, _, _, _⟩ | ⟨_, _, _⟩ <;> scalar_tac
+  have hb1 : 128 ≤ b1.val ∧ b1.val ≤ 191 := by
+    rcases hvalid with ⟨_, _, _⟩ | ⟨_, _, _, _⟩ | ⟨_, _, _⟩ <;> scalar_tac
+  rw [charUtf8Bytes_of_nat _ m htn]
+  simp only [hn1, hn2, hn3, hn4, ↓reduceDIte, List.cons.injEq, and_true]
+  exact ⟨UScalar.eq_of_val_eq (by simp only [UScalar.ofNatCore_val_eq]; scalar_tac),
+    UScalar.eq_of_val_eq (by simp only [UScalar.ofNatCore_val_eq]; scalar_tac),
+    UScalar.eq_of_val_eq (by simp only [UScalar.ofNatCore_val_eq]; scalar_tac),
+    UScalar.eq_of_val_eq (by simp only [UScalar.ofNatCore_val_eq]; scalar_tac)⟩
+
+/-- `decodeUtf8HeadChar` consumes `1..4` bytes within `l.length` and
+re-encodes via `charUtf8Bytes` to the exact consumed prefix `l.take k`. -/
+theorem decodeUtf8HeadChar_spec (l : List U8) (c : Char) (k : Nat)
+    (h : decodeUtf8HeadChar l = some (c, k)) :
+    1 ≤ k ∧ k ≤ l.length ∧ charUtf8Bytes c = l.take k := by
+  cases l with
+  | nil => simp [decodeUtf8HeadChar] at h
+  | cons b0 rest =>
+    simp only [decodeUtf8HeadChar] at h
+    by_cases h1 : b0.val ≤ 127
+    · simp only [h1, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
+      rcases h with ⟨rfl, rfl⟩
+      exact ⟨by scalar_tac, by simp, charUtf8Bytes_of_1byte b0 h1⟩
+    · simp only [h1, ↓reduceIte] at h
+      cases h2b : (decide (194 ≤ b0.val) && decide (b0.val ≤ 223))
+      · simp only [h2b, Bool.false_eq_true, ↓reduceIte] at h
+        cases h3b : (decide (224 ≤ b0.val) && decide (b0.val ≤ 239))
+        · simp only [h3b, Bool.false_eq_true, ↓reduceIte] at h
+          cases h4b : (decide (240 ≤ b0.val) && decide (b0.val ≤ 244))
+          · simp [h4b] at h
+          · simp only [h4b, ↓reduceIte] at h
+            have h4 : 240 ≤ b0.val ∧ b0.val ≤ 244 := by simpa [Bool.and_eq_true] using h4b
+            cases rest with
+            | nil => simp [decodeUtf8Four] at h
+            | cons b1 r1 =>
+              cases r1 with
+              | nil => simp [decodeUtf8Four] at h
+              | cons b2 r2 =>
+                cases r2 with
+                | nil => simp [decodeUtf8Four] at h
+                | cons b3 r3 =>
+                  simp only [decodeUtf8Four, Option.ite_none_right_eq_some, Option.some.injEq,
+                    Prod.mk.injEq, Bool.and_eq_true] at h
+                  rcases h with ⟨⟨⟨hok1, hb2⟩, hb3⟩, rfl, rfl⟩
+                  have hb2' : 128 ≤ b2.val ∧ b2.val ≤ 191 := by simpa [isUtf8ContByte] using hb2
+                  have hb3' : 128 ≤ b3.val ∧ b3.val ≤ 191 := by simpa [isUtf8ContByte] using hb3
+                  by_cases h4a : b0.val = 240
+                  · simp only [h4a, ↓reduceIte, Bool.and_eq_true, decide_eq_true_eq] at hok1
+                    exact ⟨by scalar_tac, by simp,
+                      charUtf8Bytes_of_4byte b0 b1 b2 b3 (Or.inl ⟨h4a, hok1⟩) hb2' hb3'⟩
+                  · by_cases h4c : b0.val = 244
+                    · simp only [h4a, ↓reduceIte] at hok1
+                      simp only [h4c, ↓reduceIte, Bool.and_eq_true, decide_eq_true_eq] at hok1
+                      exact ⟨by scalar_tac, by simp,
+                        charUtf8Bytes_of_4byte b0 b1 b2 b3 (Or.inr (Or.inr ⟨h4c, hok1⟩)) hb2' hb3'⟩
+                    · simp only [h4a, h4c, ↓reduceIte, isUtf8ContByte, Bool.and_eq_true,
+                        decide_eq_true_eq] at hok1
+                      have hmid : 241 ≤ b0.val ∧ b0.val ≤ 243 := by scalar_tac
+                      exact ⟨by scalar_tac, by simp,
+                        charUtf8Bytes_of_4byte b0 b1 b2 b3
+                          (Or.inr (Or.inl ⟨hmid.1, hmid.2, hok1⟩)) hb2' hb3'⟩
+        · simp only [h3b, ↓reduceIte] at h
+          have h3 : 224 ≤ b0.val ∧ b0.val ≤ 239 := by simpa [Bool.and_eq_true] using h3b
+          cases rest with
+          | nil => simp [decodeUtf8Three] at h
+          | cons b1 r1 =>
+            cases r1 with
+            | nil => simp [decodeUtf8Three] at h
+            | cons b2 r2 =>
+              simp only [decodeUtf8Three, Option.ite_none_right_eq_some, Option.some.injEq,
+                Prod.mk.injEq, Bool.and_eq_true] at h
+              rcases h with ⟨⟨hok1, hb2⟩, rfl, rfl⟩
+              have hb2' : 128 ≤ b2.val ∧ b2.val ≤ 191 := by simpa [isUtf8ContByte] using hb2
+              by_cases h3a : b0.val = 224
+              · simp only [h3a, ↓reduceIte, Bool.and_eq_true, decide_eq_true_eq] at hok1
+                exact ⟨by scalar_tac, by simp,
+                  charUtf8Bytes_of_3byte b0 b1 b2 (Or.inl ⟨h3a, hok1⟩) hb2'⟩
+              · by_cases h3c : b0.val = 237
+                · simp only [h3a, ↓reduceIte] at hok1
+                  simp only [h3c, ↓reduceIte, Bool.and_eq_true, decide_eq_true_eq] at hok1
+                  exact ⟨by scalar_tac, by simp,
+                    charUtf8Bytes_of_3byte b0 b1 b2 (Or.inr (Or.inr ⟨h3c, hok1⟩)) hb2'⟩
+                · simp only [h3a, h3c, ↓reduceIte, isUtf8ContByte, Bool.and_eq_true,
+                    decide_eq_true_eq] at hok1
+                  have hmid : (225 ≤ b0.val ∧ b0.val ≤ 236) ∨ (238 ≤ b0.val ∧ b0.val ≤ 239) := by
+                    by_cases hlt : b0.val < 237
+                    · left; scalar_tac
+                    · right; scalar_tac
+                  exact ⟨by scalar_tac, by simp,
+                    charUtf8Bytes_of_3byte b0 b1 b2 (Or.inr (Or.inl ⟨hmid, hok1⟩)) hb2'⟩
+      · simp only [h2b, ↓reduceIte] at h
+        have h2 : 194 ≤ b0.val ∧ b0.val ≤ 223 := by simpa [Bool.and_eq_true] using h2b
+        cases rest with
+        | nil => simp [decodeUtf8Two] at h
+        | cons b1 r1 =>
+          simp only [decodeUtf8Two] at h
+          cases hc1 : isUtf8ContByte b1
+          · simp [hc1] at h
+          · simp only [hc1, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
+            rcases h with ⟨rfl, rfl⟩
+            have hb1 : 128 ≤ b1.val ∧ b1.val ≤ 191 := by simpa [isUtf8ContByte] using hc1
+            exact ⟨by scalar_tac, by simp, charUtf8Bytes_of_2byte b0 b1 h2 hb1⟩
+
+/-- `decodeUtf8HeadChar` depends only on the consumed `k`-byte prefix:
+appending any `tail` to `l.take k` decodes to the same `(c, k)`. -/
+theorem decodeUtf8HeadChar_take_append (l tail : List U8) (c : Char) (k : Nat)
+    (h : decodeUtf8HeadChar l = some (c, k)) :
+    decodeUtf8HeadChar (l.take k ++ tail) = some (c, k) := by
+  cases l with
+  | nil => simp [decodeUtf8HeadChar] at h
+  | cons b0 rest =>
+    simp only [decodeUtf8HeadChar] at h
+    by_cases h1 : b0.val ≤ 127
+    · simp only [h1, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
+      rcases h with ⟨rfl, rfl⟩
+      simp [decodeUtf8HeadChar, h1]
+    · simp only [h1, ↓reduceIte] at h
+      cases h2b : (decide (194 ≤ b0.val) && decide (b0.val ≤ 223))
+      · simp only [h2b, Bool.false_eq_true, ↓reduceIte] at h
+        cases h3b : (decide (224 ≤ b0.val) && decide (b0.val ≤ 239))
+        · simp only [h3b, Bool.false_eq_true, ↓reduceIte] at h
+          cases h4b : (decide (240 ≤ b0.val) && decide (b0.val ≤ 244))
+          · simp [h4b] at h
+          · simp only [h4b, ↓reduceIte] at h
+            cases rest with
+            | nil => simp [decodeUtf8Four] at h
+            | cons b1 r1 =>
+              cases r1 with
+              | nil => simp [decodeUtf8Four] at h
+              | cons b2 r2 =>
+                cases r2 with
+                | nil => simp [decodeUtf8Four] at h
+                | cons b3 r3 =>
+                  simp only [decodeUtf8Four, Option.ite_none_right_eq_some, Option.some.injEq,
+                    Prod.mk.injEq] at h
+                  rcases h with ⟨hok, rfl, rfl⟩
+                  simp only [List.take_succ_cons, List.take_zero, List.cons_append,
+                    List.nil_append, decodeUtf8HeadChar, h1, h2b, h3b, h4b, Bool.false_eq_true,
+                    ↓reduceIte, decodeUtf8Four, hok]
+        · simp only [h3b, ↓reduceIte] at h
+          cases rest with
+          | nil => simp [decodeUtf8Three] at h
+          | cons b1 r1 =>
+            cases r1 with
+            | nil => simp [decodeUtf8Three] at h
+            | cons b2 r2 =>
+              simp only [decodeUtf8Three, Option.ite_none_right_eq_some, Option.some.injEq,
+                Prod.mk.injEq] at h
+              rcases h with ⟨hok, rfl, rfl⟩
+              simp only [List.take_succ_cons, List.take_zero, List.cons_append,
+                List.nil_append, decodeUtf8HeadChar, h1, h2b, h3b, Bool.false_eq_true,
+                ↓reduceIte, decodeUtf8Three, hok]
+      · simp only [h2b, ↓reduceIte] at h
+        cases rest with
+        | nil => simp [decodeUtf8Two] at h
+        | cons b1 r1 =>
+          simp only [decodeUtf8Two, Option.ite_none_right_eq_some, Option.some.injEq,
+            Prod.mk.injEq] at h
+          rcases h with ⟨hok, rfl, rfl⟩
+          simp only [List.take_succ_cons, List.take_zero, List.cons_append,
+            List.nil_append, decodeUtf8HeadChar, h1, h2b, ↓reduceIte, decodeUtf8Two, hok]
+
+/-- `utf8HeadSeqLen` never exceeds the input list length. -/
+theorem utf8HeadSeqLen_le (l : List U8) (k : Nat) (h : utf8HeadSeqLen l = some k) :
+    k ≤ l.length := by
+  unfold utf8HeadSeqLen at h
+  rw [Option.map_eq_some_iff] at h
+  rcases h with ⟨⟨c, k'⟩, hdec, rfl⟩
+  exact (decodeUtf8HeadChar_spec l c k' hdec).2.1
+
+/-- Every valid RFC 3629 UTF-8 byte list decodes to a Lean `String` whose
+UTF-8 encoding equals the original byte list. -/
+theorem decodeUtf8Chars_of_valid (bs : List U8) (h : ValidUtf8Bytes bs) :
+    ∃ cs : List Char, decodeUtf8Chars bs = some cs ∧
+      stringUtf8Bytes (String.ofList cs) = bs := by
+  suffices ∀ (fuel : Nat) (cur : List U8) (pos : Nat),
+      utf8FirstError.go fuel cur pos = none →
+      ∃ cs : List Char, decodeUtf8Chars.go fuel cur = some cs ∧
+        cs.flatMap charUtf8Bytes = cur by
+    rcases this bs.length bs 0 h with ⟨cs, hdec, hflat⟩
+    refine ⟨cs, hdec, ?_⟩
+    unfold stringUtf8Bytes
+    simpa [String.toList_ofList] using hflat
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro cur pos hgo
+    cases cur with
+    | nil => exact ⟨[], rfl, rfl⟩
+    | cons _ _ => simp [utf8FirstError.go] at hgo
+  | succ f ih =>
+    intro cur pos hgo
+    cases cur with
+    | nil => exact ⟨[], rfl, rfl⟩
+    | cons b rest =>
+      simp only [utf8FirstError.go] at hgo
+      cases hdec : decodeUtf8HeadChar (b :: rest) with
+      | none =>
+        have hlen : utf8HeadSeqLen (b :: rest) = none := by
+          simp [utf8HeadSeqLen, hdec]
+        simp [hlen] at hgo
+      | some ck =>
+        rcases ck with ⟨c, k⟩
+        have hlen : utf8HeadSeqLen (b :: rest) = some k := by
+          simp [utf8HeadSeqLen, hdec]
+        simp only [hlen] at hgo
+        rcases ih ((b :: rest).drop k) (pos + k) hgo with ⟨cs, hcs, hflat⟩
+        have hspec := decodeUtf8HeadChar_spec (b :: rest) c k hdec
+        refine ⟨c :: cs, ?_, ?_⟩
+        · simp [decodeUtf8Chars.go, hdec, hcs]
+        · simp only [List.flatMap_cons, hspec.2.2, hflat, List.take_append_drop]
+
+end Specs.Utf8
