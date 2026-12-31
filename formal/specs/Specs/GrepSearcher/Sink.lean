@@ -27,36 +27,36 @@ recall SinkError.error_config_default_spec {Self : Type _}
 recall IoError.error_io_spec (err : IoError) :
     ioErrErrorIo err ⦃ (result : IoError) => result = err ⦄
 
-recall IoError.error_message_spec {T : Type _}
+recall IoError.error_message_spec (env : GsEnv) {T : Type _}
     (dispInst : core.fmt.Display T) (message : T) (msg : String)
     (h_to_str : toStringBlanket dispInst message ⦃ (s : String) => s = msg ⦄)
-    (h_other : IoErrorOtherContract) :
+    (h_other : IoErrorOtherContract env) :
     ioErrErrorMsg dispInst message ⦃ (result : IoError) =>
-      ioErrIsOther result msg ⦄
+      ioErrIsOther env result msg ⦄
 
 recall Sink.context_default_spec {Self : Type _} (E : Type _)
     (self : Self) (srch : Searcher) (ctx : SinkContext) :
     Sink.context.default E self srch ctx
       ⦃ (res : CoreResult Bool E) (self1 : Self) =>
-        res = .Ok true ∧ self1 = self ⦄
+        defaultSinkOkPost self res self1 ⦄
 
 recall Sink.context_break_default_spec {Self : Type _} (E : Type _)
     (self : Self) (srch : Searcher) :
     Sink.context_break.default E self srch
       ⦃ (res : CoreResult Bool E) (self1 : Self) =>
-        res = .Ok true ∧ self1 = self ⦄
+        defaultSinkOkPost self res self1 ⦄
 
 recall Sink.binary_data_default_spec {Self : Type _} (E : Type _)
     (self : Self) (srch : Searcher) (off : U64) :
     Sink.binary_data.default E self srch off
       ⦃ (res : CoreResult Bool E) (self1 : Self) =>
-        res = .Ok true ∧ self1 = self ⦄
+        defaultSinkOkPost self res self1 ⦄
 
 recall Sink.begin_default_spec {Self : Type _} (E : Type _)
     (self : Self) (srch : Searcher) :
     Sink.begin.default E self srch
       ⦃ (res : CoreResult Bool E) (self1 : Self) =>
-        res = .Ok true ∧ self1 = self ⦄
+        defaultSinkOkPost self res self1 ⦄
 
 recall Sink.finish_default_spec {Self : Type _} (E : Type _)
     (self : Self) (srch : Searcher) (sf : SinkFinish) :
@@ -65,28 +65,40 @@ recall Sink.finish_default_spec {Self : Type _} (E : Type _)
         res = .Ok () ∧ self1 = self ⦄
 
 recall BoxSink.matched_spec {S E : Type _} (inst : Sink S E)
-    (self : S) (srch : Searcher) (mat : SinkMatch) :
-    boxSinkMatched inst self srch mat = inst.matched self srch mat
+    (self : S) (srch : Searcher) (mat : SinkMatch)
+    (P : CoreResult Bool E → S → Prop)
+    (h_inner : inst.matched self srch mat ⦃ (r : CoreResult Bool E) (s1 : S) => P r s1 ⦄) :
+    boxSinkMatched inst self srch mat ⦃ (r : CoreResult Bool E) (s1 : S) => P r s1 ⦄
 
 recall BoxSink.context_spec {S E : Type _} (inst : Sink S E)
-    (self : S) (srch : Searcher) (ctx : SinkContext) :
-    boxSinkContext inst self srch ctx = inst.context self srch ctx
+    (self : S) (srch : Searcher) (ctx : SinkContext)
+    (P : CoreResult Bool E → S → Prop)
+    (h_inner : inst.context self srch ctx ⦃ (r : CoreResult Bool E) (s1 : S) => P r s1 ⦄) :
+    boxSinkContext inst self srch ctx ⦃ (r : CoreResult Bool E) (s1 : S) => P r s1 ⦄
 
 recall BoxSink.context_break_spec {S E : Type _} (inst : Sink S E)
-    (self : S) (srch : Searcher) :
-    boxSinkContextBreak inst self srch = inst.context_break self srch
+    (self : S) (srch : Searcher)
+    (P : CoreResult Bool E → S → Prop)
+    (h_inner : inst.context_break self srch ⦃ (r : CoreResult Bool E) (s1 : S) => P r s1 ⦄) :
+    boxSinkContextBreak inst self srch ⦃ (r : CoreResult Bool E) (s1 : S) => P r s1 ⦄
 
 recall BoxSink.binary_data_spec {S E : Type _} (inst : Sink S E)
-    (self : S) (srch : Searcher) (off : U64) :
-    boxSinkBinaryData inst self srch off = inst.binary_data self srch off
+    (self : S) (srch : Searcher) (off : U64)
+    (P : CoreResult Bool E → S → Prop)
+    (h_inner : inst.binary_data self srch off ⦃ (r : CoreResult Bool E) (s1 : S) => P r s1 ⦄) :
+    boxSinkBinaryData inst self srch off ⦃ (r : CoreResult Bool E) (s1 : S) => P r s1 ⦄
 
 recall BoxSink.begin_spec {S E : Type _} (inst : Sink S E)
-    (self : S) (srch : Searcher) :
-    boxSinkBegin inst self srch = inst.begin self srch
+    (self : S) (srch : Searcher)
+    (P : CoreResult Bool E → S → Prop)
+    (h_inner : inst.begin self srch ⦃ (r : CoreResult Bool E) (s1 : S) => P r s1 ⦄) :
+    boxSinkBegin inst self srch ⦃ (r : CoreResult Bool E) (s1 : S) => P r s1 ⦄
 
 recall BoxSink.finish_spec {S E : Type _} (inst : Sink S E)
-    (self : S) (srch : Searcher) (sf : SinkFinish) :
-    boxSinkFinish inst self srch sf = inst.finish self srch sf
+    (self : S) (srch : Searcher) (sf : SinkFinish)
+    (P : CoreResult Unit E → S → Prop)
+    (h_inner : inst.finish self srch sf ⦃ (r : CoreResult Unit E) (s1 : S) => P r s1 ⦄) :
+    boxSinkFinish inst self srch sf ⦃ (r : CoreResult Unit E) (s1 : S) => P r s1 ⦄
 
 recall SinkFinish.byte_count_spec (self : SinkFinish) :
     SinkFinish.impl.byte_count self ⦃ (result : U64) =>
@@ -100,9 +112,10 @@ recall SinkMatch.bytes_spec (self : SinkMatch) :
     SinkMatch.impl.bytes self ⦃ (result : Slice U8) =>
       result = self.bytes ⦄
 
-recall SinkMatch.lines_spec (self : SinkMatch) (h_lt : LtMetadataClause) :
+recall SinkMatch.lines_spec (env : GsEnv) (self : SinkMatch)
+    (h_lt : LtMetadataClause env) :
     SinkMatch.lines self ⦃ (result : LineIter) =>
-      ltByteView self.line_term = some result.stepper.line_term ∧
+      result.stepper.line_term = env.ltByte self.line_term ∧
       result.bytes = self.bytes ∧
       result.stepper.pos = 0#usize ∧
       iterEnd result = self.bytes.length ⦄
@@ -142,82 +155,72 @@ recall SinkContext.line_number_spec (self : SinkContext) :
 
 section RecallsUtf8
 open sinks.UTF8.Insts
-recall sinks.UTF8.matched_spec {F : Type _}
+recall sinks.UTF8.matched_spec (env : GsEnv) {F : Type _}
     (fnInst : FnMut F (U64 × Str) (CoreResult Bool IoError))
     (self : sinks.UTF8 F) (srch : Searcher) (mat : SinkMatch)
-    (h_core : SearcherCoreContract)
-    (h_alloc : SearcherAllocContract)
-    (h_other : IoErrorOtherContract)
+    (h_utf8 : Utf8FromBytesClause env)
+    (h_err_u8 : isValidUtf8BytesBool mat.bytes.val = false →
+      ToStrUtf8ErrClause env ∧ IoErrorOtherContract env)
+    (h_err_ln : isValidUtf8BytesBool mat.bytes.val = true → mat.line_number = none →
+      ToStrStrClause ∧ IoErrorOtherContract env)
     (h_cb : ∀ (ln : U64) (s : Str),
-      mat.line_number = some ln → utf8FromBytesView mat.bytes = some (.Ok s) →
+      isValidUtf8BytesBool mat.bytes.val = true → mat.line_number = some ln →
+      s.val = mat.bytes.val →
       fnInst.call_mut self (ln, s)
         ⦃ (_ : CoreResult Bool IoError) (_ : sinks.UTF8 F) => True ⦄) :
     Grep_searcherSinkSinkError.matched fnInst self srch mat
       ⦃ (res : CoreResult Bool IoError) (self1 : sinks.UTF8 F) =>
-        match utf8FromBytesView mat.bytes with
-        | some (.Err uerr) =>
-          self1 = self ∧
-          ∃ e msg, res = .Err e ∧
-            toStringView Utf8Error.Insts.CoreFmtDisplay uerr = some msg ∧
-            ioErrIsOther e msg
-        | some (.Ok s) =>
+        if isValidUtf8BytesBool mat.bytes.val then
           match mat.line_number with
-          | none =>
-            self1 = self ∧
-            ∃ e msg, res = .Err e ∧
-              toStringView (Shared0T.Insts.CoreFmtDisplay Str.Insts.CoreFmtDisplay)
-                (toStr "line numbers not enabled") = some msg ∧
-              ioErrIsOther e msg
-          | some ln => fnInst.call_mut self (ln, s) = ok (res, self1)
-        | none => False ⦄
+          | none => missingLineNumberErrPost env self res self1
+          | some ln =>
+            ∃ s : Str, s.val = mat.bytes.val ∧ fnInst.call_mut self (ln, s) = ok (res, self1)
+        else
+          self1 = self ∧
+          ∃ (uerr : Utf8Err) (e : IoError),
+            utf8FromBytesView mat.bytes = some (.Err uerr) ∧
+            res = .Err e ∧ ioErrIsOther env e (env.utf8ErrMsg uerr) ⦄
 end RecallsUtf8
 
 section RecallsLossy
 open sinks.Lossy.Insts
-recall sinks.Lossy.matched_spec {F : Type _}
+recall sinks.Lossy.matched_spec (env : GsEnv) {F : Type _}
     (fnInst : FnMut F (U64 × Str) (CoreResult Bool IoError))
     (self : sinks.Lossy F) (srch : Searcher) (mat : SinkMatch)
-    (h_fit : lossyUtf8FitsIsize mat.bytes)
-    (h_core : SearcherCoreContract)
-    (h_alloc : SearcherAllocContract)
-    (h_other : IoErrorOtherContract)
+    (h_utf8 : Utf8FromBytesClause env)
+    (h_lossy : isValidUtf8BytesBool mat.bytes.val = false →
+      lossyUtf8FitsIsize mat.bytes ∧ LossyUtf8DecodeClause)
+    (h_err_ln : mat.line_number = none →
+      ToStrStrClause ∧ IoErrorOtherContract env)
     (h_cb : ∀ (ln : U64) (s : Str),
-      mat.line_number = some ln → lossyUtf8StrView mat.bytes = some s →
+      mat.line_number = some ln → s.val = decodeUtf8LossyBytes mat.bytes.val →
       fnInst.call_mut self (ln, s)
         ⦃ (_ : CoreResult Bool IoError) (_ : sinks.Lossy F) => True ⦄) :
     Grep_searcherSinkSinkError.matched fnInst self srch mat
       ⦃ (res : CoreResult Bool IoError) (self1 : sinks.Lossy F) =>
         match mat.line_number with
-        | none =>
-          self1 = self ∧
-          ∃ e msg, res = .Err e ∧
-            toStringView (Shared0T.Insts.CoreFmtDisplay Str.Insts.CoreFmtDisplay)
-              (toStr "line numbers not enabled") = some msg ∧
-            ioErrIsOther e msg
+        | none => missingLineNumberErrPost env self res self1
         | some ln =>
-          ∃ s : Str, lossyUtf8StrView mat.bytes = some s ∧
+          ∃ s : Str,
+            s.val = (if isValidUtf8BytesBool mat.bytes.val then mat.bytes.val
+                     else decodeUtf8LossyBytes mat.bytes.val) ∧
             fnInst.call_mut self (ln, s) = ok (res, self1) ⦄
 end RecallsLossy
 
 section RecallsBytes
 open sinks.Bytes.Insts
-recall sinks.Bytes.matched_spec {F : Type _}
+recall sinks.Bytes.matched_spec (env : GsEnv) {F : Type _}
     (fnInst : FnMut F (U64 × Slice U8) (CoreResult Bool IoError))
     (self : sinks.Bytes F) (srch : Searcher) (mat : SinkMatch)
     (h_err : mat.line_number = none →
-      SearcherAllocContract ∧ IoErrorOtherContract)
+      ToStrStrClause ∧ IoErrorOtherContract env)
     (h_cb : ∀ ln : U64, mat.line_number = some ln →
       fnInst.call_mut self (ln, mat.bytes)
         ⦃ (_ : CoreResult Bool IoError) (_ : sinks.Bytes F) => True ⦄) :
     Grep_searcherSinkSinkError.matched fnInst self srch mat
       ⦃ (res : CoreResult Bool IoError) (self1 : sinks.Bytes F) =>
         match mat.line_number with
-        | none =>
-          self1 = self ∧
-          ∃ e msg, res = .Err e ∧
-            toStringView (Shared0T.Insts.CoreFmtDisplay Str.Insts.CoreFmtDisplay)
-              (toStr "line numbers not enabled") = some msg ∧
-            ioErrIsOther e msg
+        | none => missingLineNumberErrPost env self res self1
         | some ln => fnInst.call_mut self (ln, mat.bytes) = ok (res, self1) ⦄
 end RecallsBytes
 

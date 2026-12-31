@@ -36,18 +36,16 @@ recall BinaryDetection.convert_byte_spec (self : BinaryDetection) :
       | .Convert b => result = some b
       | .None | .Quit _ => result = Option.none ⦄
 
-recall SearcherBuilder.new_spec (h_lt : LtDefaultLfClause) :
+recall SearcherBuilder.new_spec (env : GsEnv) (h_lt : LtDefaultLfClause env) :
     SearcherBuilder.new ⦃ (result : SearcherBuilder) =>
       ∃ lt : LineTerminator,
-        ltDefault = ok lt ∧
-        ltByteView lt = some 10#u8 ∧
+        isDefaultLfTerm env lt ∧
         result.config = defaultSearcherConfig lt ⦄
 
-recall SearcherBuilder.default_spec (h_lt : LtDefaultLfClause) :
+recall SearcherBuilder.default_spec (env : GsEnv) (h_lt : LtDefaultLfClause env) :
     sbDefault ⦃ (result : SearcherBuilder) =>
       ∃ lt : LineTerminator,
-        ltDefault = ok lt ∧
-        ltByteView lt = some 10#u8 ∧
+        isDefaultLfTerm env lt ∧
         result.config = defaultSearcherConfig lt ⦄
 
 recall SearcherBuilder.line_terminator_spec
@@ -140,17 +138,16 @@ recall SearcherBuilder.max_bytes_spec
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
         searcherSetterPost { self.config with max_bytes := limit } res back ⦄
 
-recall SearcherBuilder.build_spec (self : SearcherBuilder)
-    (h_deps : SearcherBuildDeps) :
+recall SearcherBuilder.build_spec (env : GsEnv) (self : SearcherBuilder)
+    (h_deps : SearcherBuildDeps env) :
     SearcherBuilder.build self ⦃ (result : Searcher) =>
-      searcherBuiltInvariant self.config result ⦄
+      searcherBuiltInvariant env self.config result ⦄
 
-recall Searcher.new_spec (h_deps : SearcherBuildDeps) :
+recall Searcher.new_spec (env : GsEnv) (h_deps : SearcherBuildDeps env) :
     Searcher.new ⦃ (result : Searcher) =>
       ∃ lt : LineTerminator,
-        ltDefault = ok lt ∧
-        ltByteView lt = some 10#u8 ∧
-        searcherBuiltInvariant (defaultSearcherConfig lt) result ⦄
+        isDefaultLfTerm env lt ∧
+        searcherBuiltInvariant env (defaultSearcherConfig lt) result ⦄
 
 recall Searcher.line_terminator_spec (self : Searcher) :
     Searcher.line_terminator self ⦃ (result : LineTerminator) =>
@@ -192,49 +189,51 @@ recall Searcher.passthru_spec (self : Searcher) :
     Searcher.passthru self ⦃ (result : Bool) =>
       result = self.config.passthru ⦄
 
-recall Searcher.multi_line_with_matcher_spec {M C E : Type _}
+recall Searcher.multi_line_with_matcher_spec (env : GsEnv) {M C E : Type _}
     (mInst : Matcher M C E) (self : Searcher) (matcher : M)
     (h_meta : matcherMetadataWellBehaved mInst matcher)
-    (h_lt : LtMetadataClause) :
+    (h_lt : LtMetadataClause env) :
     Searcher.multi_line_with_matcher mInst self matcher ⦃ (result : Bool) =>
       ∃ ltOpt nmbOpt,
         mInst.line_terminator matcher = ok ltOpt ∧
         mInst.non_matching_bytes matcher = ok nmbOpt ∧
-        result = multiLineDecision self.config ltOpt nmbOpt ⦄
+        result = multiLineDecision env self.config ltOpt nmbOpt ⦄
 
-recall Searcher.search_slice_config_err_spec {M S C ME SE : Type _}
+recall Searcher.search_slice_config_err_spec (env : GsEnv) {M S C ME SE : Type _}
     (mInst : Matcher M C ME) (sInst : Sink S SE)
     (self : Searcher) (matcher : M) (slice : Slice U8) (write_to : S)
     (ltOpt : Option LineTerminator) (cerr : ConfigError)
     (h_lt : mInst.line_terminator matcher = ok ltOpt)
     (h_cerr : checkConfigOutcome self.config ltOpt = .Err cerr)
     (h_err_cfg : sInst.SinkErrorInst.error_config cerr ⦃ (_ : SE) => True ⦄)
-    (h_core : SearcherCoreContract)
-    (h_gm : SearcherGrepMatcherContract)
+    (h_core : SearcherCoreContract env)
+    (h_lt_meta : LtMetadataClause env)
     (h_shared : SearcherSharedMatcherContract) :
     Searcher.search_slice mInst sInst self matcher slice write_to
       ⦃ (res : CoreResult Unit SE) (self1 : Searcher) =>
         self1 = self ∧
-        ∃ e : SE, sInst.SinkErrorInst.error_config cerr = ok e ∧
-          res = .Err e ⦄
+        ∃ e : SE,
+          sInst.SinkErrorInst.error_config cerr = ok e ∧
+          res = .Err e ∧
+          sinkReplayValid sInst self write_to [] res ⦄
 
-recall Searcher.search_slice_by_line_spec {M S C ME SE : Type _}
+recall Searcher.search_slice_by_line_spec (env : GsEnv) {M S C ME SE : Type _}
     (mInst : Matcher M C ME) (sInst : Sink S SE)
-    (mErrDisp : core.fmt.Display ME)
     (self : Searcher) (matcher : M) (slice : Slice U8) (write_to : S)
     (ltOpt : Option LineTerminator) (nmbOpt : Option ByteSet)
     (h_lt : mInst.line_terminator matcher = ok ltOpt)
     (h_nmb : mInst.non_matching_bytes matcher = ok nmbOpt)
     (h_cfg : checkConfigOutcome self.config ltOpt = .Ok ())
-    (h_no_tc : Searcher.slice_needs_transcoding self slice = ok false)
-    (h_no_ml : multiLineDecision self.config ltOpt nmbOpt = false)
-    (h_m : matcherWellBehaved mInst matcher)
-    (h_s : sinkWellBehaved sInst mErrDisp)
-    (h_deps : SliceByLineDeps) :
+    (h_no_tc : noTranscodingRequired self.config slice.val)
+    (h_no_ml : multiLineDecision env self.config ltOpt nmbOpt = false)
+    (h_m : matcherWellBehaved env mInst matcher)
+    (h_s : sinkWellBehaved env mInst sInst self slice)
+    (h_deps : SliceByLineDeps env) :
     Searcher.search_slice mInst sInst self matcher slice write_to
       ⦃ (res : CoreResult Unit SE) (self1 : Searcher) =>
         self1 = self ∧
-        ∃ sbl, SliceByLine.new mInst sInst self matcher write_to = ok sbl ∧
-          SliceByLine.run mInst sInst sbl self slice = ok res ⦄
+        ∃ evs : List SearchEvent,
+          validDirectSearchTrace env self slice evs res ∧
+          sinkReplayValid sInst self write_to evs res ⦄
 
 end Specs.GrepSearcher.Searcher

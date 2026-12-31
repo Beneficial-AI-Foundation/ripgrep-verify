@@ -7,11 +7,12 @@ import Proofs.GrepSearcher.Lines
 # Sink, SinkError, Forwarding, and Convenience Adapter Specs (`grep_searcher::sink`)
 
 Covers `SinkError` defaults & `io::Error` impl, `Sink` default methods,
-`<Box<S> as Sink>` forwarding impls (all 6 methods), `SinkFinish`/`SinkMatch`/
-`SinkContext` accessors, and `sinks::{UTF8, Lossy, Bytes}`. Note: the dynamic
-error impl (`Box<dyn Error>`, `opaque-038-grep_searcher-sink-dyn_error_impl`)
-and `&mut S` forwarding impl (`opaque-039-grep_searcher-sink-mut_sink_impl`)
-are opaque in the extraction and deferred accordingly.
+`<Box<S> as Sink>` forwarding impls (all 6 methods with tagged returning
+triples), `SinkFinish`/`SinkMatch`/`SinkContext` accessors, and path-sensitive
+`sinks::{UTF8, Lossy, Bytes}`. Note: the dynamic error impl (`Box<dyn Error>`,
+`opaque-038-grep_searcher-sink-dyn_error_impl`) and `&mut S` forwarding impl
+(`opaque-039-grep_searcher-sink-mut_sink_impl`) are opaque in the extraction
+and deferred accordingly.
 -/
 
 open Aeneas Aeneas.Std Result
@@ -31,7 +32,7 @@ namespace grep_searcher.sink
 Delegates `err` to `SinkError::error_message` with `io::Error`'s `Display`
 dictionary, preserving its formatted message observation `errView`.
 Claim: `conditional`, `opaque-passthrough` (abstract callee:
-`SinkError::error_message`; assumed model: `sinkErrorMessageModel`). -/
+`SinkError::error_message`; conditional on `h_txt`, `h_model`). -/
 @[step]
 theorem SinkError.error_io_default_spec {Self : Type _}
     (inst : SinkError Self) (errView : Self → Option String)
@@ -47,7 +48,7 @@ theorem SinkError.error_io_default_spec {Self : Type _}
 Delegates `err` to `SinkError::error_message` with `ConfigError`'s `Display`
 dictionary, preserving its formatted message observation `errView`.
 Claim: `conditional`, `opaque-passthrough` (abstract callee:
-`SinkError::error_message`; assumed model: `sinkErrorMessageModel`). -/
+`SinkError::error_message`; conditional on `h_txt`, `h_model`). -/
 @[step]
 theorem SinkError.error_config_default_spec {Self : Type _}
     (inst : SinkError Self) (errView : Self → Option String)
@@ -70,17 +71,17 @@ theorem IoError.error_io_spec (err : IoError) :
 /-- **Spec theorem for `<io::Error as SinkError>::error_message`**
 
 Formats `message` via `ToString` and wraps the formatted string into
-`io::ErrorKind::Other` via `sink::io_error_other` (`ioErrIsOther result msg`).
+`io::ErrorKind::Other` via `sink::io_error_other` (`ioErrIsOther env result msg`).
 Claim: `conditional`, `opaque-passthrough` (opaque callees:
-`ToString::to_string`, `sink::io_error_other`; assumed contracts: `h_to_str`,
-`IoErrorOtherContract`). -/
+`ToString::to_string`, `sink::io_error_other`; conditional on `h_to_str`,
+`h_other`). -/
 @[step]
-theorem IoError.error_message_spec {T : Type _}
+theorem IoError.error_message_spec (env : GsEnv) {T : Type _}
     (dispInst : core.fmt.Display T) (message : T) (msg : String)
     (h_to_str : toStringBlanket dispInst message ⦃ (s : String) => s = msg ⦄)
-    (h_other : IoErrorOtherContract) :
+    (h_other : IoErrorOtherContract env) :
     ioErrErrorMsg dispInst message ⦃ (result : IoError) =>
-      ioErrIsOther result msg ⦄ := by
+      ioErrIsOther env result msg ⦄ := by
   sorry
 
 -- ============================================================================
@@ -94,7 +95,7 @@ theorem Sink.context_default_spec {Self : Type _} (E : Type _)
     (self : Self) (srch : Searcher) (ctx : SinkContext) :
     Sink.context.default E self srch ctx
       ⦃ (res : CoreResult Bool E) (self1 : Self) =>
-        res = .Ok true ∧ self1 = self ⦄ := by
+        defaultSinkOkPost self res self1 ⦄ := by
   sorry
 
 /-- **Spec theorem for `Sink::context_break` (default method)**
@@ -104,7 +105,7 @@ theorem Sink.context_break_default_spec {Self : Type _} (E : Type _)
     (self : Self) (srch : Searcher) :
     Sink.context_break.default E self srch
       ⦃ (res : CoreResult Bool E) (self1 : Self) =>
-        res = .Ok true ∧ self1 = self ⦄ := by
+        defaultSinkOkPost self res self1 ⦄ := by
   sorry
 
 /-- **Spec theorem for `Sink::binary_data` (default method)**
@@ -114,7 +115,7 @@ theorem Sink.binary_data_default_spec {Self : Type _} (E : Type _)
     (self : Self) (srch : Searcher) (off : U64) :
     Sink.binary_data.default E self srch off
       ⦃ (res : CoreResult Bool E) (self1 : Self) =>
-        res = .Ok true ∧ self1 = self ⦄ := by
+        defaultSinkOkPost self res self1 ⦄ := by
   sorry
 
 /-- **Spec theorem for `Sink::begin` (default method)**
@@ -124,7 +125,7 @@ theorem Sink.begin_default_spec {Self : Type _} (E : Type _)
     (self : Self) (srch : Searcher) :
     Sink.begin.default E self srch
       ⦃ (res : CoreResult Bool E) (self1 : Self) =>
-        res = .Ok true ∧ self1 = self ⦄ := by
+        defaultSinkOkPost self res self1 ⦄ := by
   sorry
 
 /-- **Spec theorem for `Sink::finish` (default method)**
@@ -138,49 +139,91 @@ theorem Sink.finish_default_spec {Self : Type _} (E : Type _)
   sorry
 
 -- ============================================================================
--- `<Box<S> as Sink<E>>` forwarding impl (all 6 methods)
+-- `<Box<S> as Sink<E>>` forwarding impl (all 6 methods, tagged triples)
 -- ============================================================================
 
 /-- **Spec theorem for `<Box<S> as Sink<E>>::matched`**
-Forwards identically to `inst.matched`. Claim: `exact`. -/
+
+Forwards `matched` through the boxed trait object directly to `inst.matched`,
+preserving any returning postcondition `P`.
+Claim: `conditional`, `opaque-passthrough` (abstract callee: `inst.matched`;
+conditional on `h_inner`). -/
+@[step]
 theorem BoxSink.matched_spec {S E : Type _} (inst : Sink S E)
-    (self : S) (srch : Searcher) (mat : SinkMatch) :
-    boxSinkMatched inst self srch mat = inst.matched self srch mat := by
+    (self : S) (srch : Searcher) (mat : SinkMatch)
+    (P : CoreResult Bool E → S → Prop)
+    (h_inner : inst.matched self srch mat ⦃ (r : CoreResult Bool E) (s1 : S) => P r s1 ⦄) :
+    boxSinkMatched inst self srch mat ⦃ (r : CoreResult Bool E) (s1 : S) => P r s1 ⦄ := by
   sorry
 
 /-- **Spec theorem for `<Box<S> as Sink<E>>::context`**
-Forwards identically to `inst.context`. Claim: `exact`. -/
+
+Forwards `context` through the boxed trait object directly to `inst.context`,
+preserving any returning postcondition `P`.
+Claim: `conditional`, `opaque-passthrough` (abstract callee: `inst.context`;
+conditional on `h_inner`). -/
+@[step]
 theorem BoxSink.context_spec {S E : Type _} (inst : Sink S E)
-    (self : S) (srch : Searcher) (ctx : SinkContext) :
-    boxSinkContext inst self srch ctx = inst.context self srch ctx := by
+    (self : S) (srch : Searcher) (ctx : SinkContext)
+    (P : CoreResult Bool E → S → Prop)
+    (h_inner : inst.context self srch ctx ⦃ (r : CoreResult Bool E) (s1 : S) => P r s1 ⦄) :
+    boxSinkContext inst self srch ctx ⦃ (r : CoreResult Bool E) (s1 : S) => P r s1 ⦄ := by
   sorry
 
 /-- **Spec theorem for `<Box<S> as Sink<E>>::context_break`**
-Forwards identically to `inst.context_break`. Claim: `exact`. -/
+
+Forwards `context_break` through the boxed trait object directly to
+`inst.context_break`, preserving any returning postcondition `P`.
+Claim: `conditional`, `opaque-passthrough` (abstract callee:
+`inst.context_break`; conditional on `h_inner`). -/
+@[step]
 theorem BoxSink.context_break_spec {S E : Type _} (inst : Sink S E)
-    (self : S) (srch : Searcher) :
-    boxSinkContextBreak inst self srch = inst.context_break self srch := by
+    (self : S) (srch : Searcher)
+    (P : CoreResult Bool E → S → Prop)
+    (h_inner : inst.context_break self srch ⦃ (r : CoreResult Bool E) (s1 : S) => P r s1 ⦄) :
+    boxSinkContextBreak inst self srch ⦃ (r : CoreResult Bool E) (s1 : S) => P r s1 ⦄ := by
   sorry
 
 /-- **Spec theorem for `<Box<S> as Sink<E>>::binary_data`**
-Forwards identically to `inst.binary_data`. Claim: `exact`. -/
+
+Forwards `binary_data` through the boxed trait object directly to
+`inst.binary_data`, preserving any returning postcondition `P`.
+Claim: `conditional`, `opaque-passthrough` (abstract callee:
+`inst.binary_data`; conditional on `h_inner`). -/
+@[step]
 theorem BoxSink.binary_data_spec {S E : Type _} (inst : Sink S E)
-    (self : S) (srch : Searcher) (off : U64) :
-    boxSinkBinaryData inst self srch off = inst.binary_data self srch off := by
+    (self : S) (srch : Searcher) (off : U64)
+    (P : CoreResult Bool E → S → Prop)
+    (h_inner : inst.binary_data self srch off ⦃ (r : CoreResult Bool E) (s1 : S) => P r s1 ⦄) :
+    boxSinkBinaryData inst self srch off ⦃ (r : CoreResult Bool E) (s1 : S) => P r s1 ⦄ := by
   sorry
 
 /-- **Spec theorem for `<Box<S> as Sink<E>>::begin`**
-Forwards identically to `inst.begin`. Claim: `exact`. -/
+
+Forwards `begin` through the boxed trait object directly to `inst.begin`,
+preserving any returning postcondition `P`.
+Claim: `conditional`, `opaque-passthrough` (abstract callee: `inst.begin`;
+conditional on `h_inner`). -/
+@[step]
 theorem BoxSink.begin_spec {S E : Type _} (inst : Sink S E)
-    (self : S) (srch : Searcher) :
-    boxSinkBegin inst self srch = inst.begin self srch := by
+    (self : S) (srch : Searcher)
+    (P : CoreResult Bool E → S → Prop)
+    (h_inner : inst.begin self srch ⦃ (r : CoreResult Bool E) (s1 : S) => P r s1 ⦄) :
+    boxSinkBegin inst self srch ⦃ (r : CoreResult Bool E) (s1 : S) => P r s1 ⦄ := by
   sorry
 
 /-- **Spec theorem for `<Box<S> as Sink<E>>::finish`**
-Forwards identically to `inst.finish`. Claim: `exact`. -/
+
+Forwards `finish` through the boxed trait object directly to `inst.finish`,
+preserving any returning postcondition `P`.
+Claim: `conditional`, `opaque-passthrough` (abstract callee: `inst.finish`;
+conditional on `h_inner`). -/
+@[step]
 theorem BoxSink.finish_spec {S E : Type _} (inst : Sink S E)
-    (self : S) (srch : Searcher) (sf : SinkFinish) :
-    boxSinkFinish inst self srch sf = inst.finish self srch sf := by
+    (self : S) (srch : Searcher) (sf : SinkFinish)
+    (P : CoreResult Unit E → S → Prop)
+    (h_inner : inst.finish self srch sf ⦃ (r : CoreResult Unit E) (s1 : S) => P r s1 ⦄) :
+    boxSinkFinish inst self srch sf ⦃ (r : CoreResult Unit E) (s1 : S) => P r s1 ⦄ := by
   sorry
 
 -- ============================================================================
@@ -213,13 +256,14 @@ theorem SinkMatch.bytes_spec (self : SinkMatch) :
 
 /-- **Spec theorem for `SinkMatch::lines`**
 
-Returns a `LineIter` over `self.bytes` using the byte representation
-`ltByteView self.line_term` (byte `10` for default LF or CRLF terminators).
-Claim: `conditional` on `h_lt` (`LtMetadataClause`). -/
+Returns a `LineIter` over `self.bytes` using the primary byte
+`env.ltByte self.line_term` (byte `10` for default LF or CRLF terminators).
+Claim: `conditional` on `h_lt` (`LtMetadataClause env`). -/
 @[step]
-theorem SinkMatch.lines_spec (self : SinkMatch) (h_lt : LtMetadataClause) :
+theorem SinkMatch.lines_spec (env : GsEnv) (self : SinkMatch)
+    (h_lt : LtMetadataClause env) :
     SinkMatch.lines self ⦃ (result : LineIter) =>
-      ltByteView self.line_term = some result.stepper.line_term ∧
+      result.stepper.line_term = env.ltByte self.line_term ∧
       result.bytes = self.bytes ∧
       result.stepper.pos = 0#usize ∧
       iterEnd result = self.bytes.length ⦄ := by
@@ -253,8 +297,7 @@ theorem SinkMatch.buffer_spec (self : SinkMatch) :
 
 Clones `self.bytes_range_in_buffer` via `Range<usize>::clone`.
 Claim: `conditional`, `opaque-passthrough` (opaque callee:
-`Range<usize>::clone`; assumed clause: `RangeUsizeCloneClause` from
-`SearcherCoreContract`). -/
+`Range<usize>::clone`; conditional on `h_clone`). -/
 @[step]
 theorem SinkMatch.bytes_range_in_buffer_spec (self : SinkMatch)
     (h_clone : RangeUsizeCloneClause) :
@@ -303,43 +346,42 @@ open sinks.UTF8.Insts
 
 /-- **Spec theorem for `<sinks::UTF8<F> as Sink>::matched`**
 
-Validates `mat.bytes` via `from_utf8` first:
-- on invalid UTF-8 (`Err uerr`), returns `Err e` (`ioErrIsOther`) leaving `self`
-  unchanged without invoking `F`;
-- on valid UTF-8 (`Ok s`) with `mat.line_number = none`, returns `Err e`
-  (`ioErrIsOther`) leaving `self` unchanged without invoking `F`;
-- on valid UTF-8 (`Ok s`) with `mat.line_number = some ln`, invokes `F` on
-  `(ln, s)` and propagates its exact `(res, self1)`.
-Claim: `conditional` on `h_core`, `h_alloc`, `h_other`, and branch-scoped `h_cb`. -/
+Validates `mat.bytes` against RFC 3629 (`isValidUtf8BytesBool`) first, using
+path-sensitive premises only on reached branches:
+- on invalid UTF-8 (`isValidUtf8BytesBool mat.bytes.val = false`), formats
+  `Utf8Error` and returns `Err e` (`ioErrIsOther env e (env.utf8ErrMsg uerr)`)
+  leaving `self` unchanged without invoking `F`;
+- on valid UTF-8 with `mat.line_number = none`, returns
+  `missingLineNumberErrPost env` leaving `self` unchanged without invoking `F`;
+- on valid UTF-8 with `mat.line_number = some ln`, invokes `F` on `(ln, s)`
+  (`s.val = mat.bytes.val`) and propagates its exact `(res, self1)`.
+Claim: `conditional` on `h_utf8`, `h_err_u8`, `h_err_ln`, and `h_cb`. -/
 @[step]
-theorem sinks.UTF8.matched_spec {F : Type _}
+theorem sinks.UTF8.matched_spec (env : GsEnv) {F : Type _}
     (fnInst : FnMut F (U64 × Str) (CoreResult Bool IoError))
     (self : sinks.UTF8 F) (srch : Searcher) (mat : SinkMatch)
-    (h_core : SearcherCoreContract)
-    (h_alloc : SearcherAllocContract)
-    (h_other : IoErrorOtherContract)
+    (h_utf8 : Utf8FromBytesClause env)
+    (h_err_u8 : isValidUtf8BytesBool mat.bytes.val = false →
+      ToStrUtf8ErrClause env ∧ IoErrorOtherContract env)
+    (h_err_ln : isValidUtf8BytesBool mat.bytes.val = true → mat.line_number = none →
+      ToStrStrClause ∧ IoErrorOtherContract env)
     (h_cb : ∀ (ln : U64) (s : Str),
-      mat.line_number = some ln → utf8FromBytesView mat.bytes = some (.Ok s) →
+      isValidUtf8BytesBool mat.bytes.val = true → mat.line_number = some ln →
+      s.val = mat.bytes.val →
       fnInst.call_mut self (ln, s)
         ⦃ (_ : CoreResult Bool IoError) (_ : sinks.UTF8 F) => True ⦄) :
     Grep_searcherSinkSinkError.matched fnInst self srch mat
       ⦃ (res : CoreResult Bool IoError) (self1 : sinks.UTF8 F) =>
-        match utf8FromBytesView mat.bytes with
-        | some (.Err uerr) =>
-          self1 = self ∧
-          ∃ e msg, res = .Err e ∧
-            toStringView Utf8Error.Insts.CoreFmtDisplay uerr = some msg ∧
-            ioErrIsOther e msg
-        | some (.Ok s) =>
+        if isValidUtf8BytesBool mat.bytes.val then
           match mat.line_number with
-          | none =>
-            self1 = self ∧
-            ∃ e msg, res = .Err e ∧
-              toStringView (Shared0T.Insts.CoreFmtDisplay Str.Insts.CoreFmtDisplay)
-                (toStr "line numbers not enabled") = some msg ∧
-              ioErrIsOther e msg
-          | some ln => fnInst.call_mut self (ln, s) = ok (res, self1)
-        | none => False ⦄ := by
+          | none => missingLineNumberErrPost env self res self1
+          | some ln =>
+            ∃ s : Str, s.val = mat.bytes.val ∧ fnInst.call_mut self (ln, s) = ok (res, self1)
+        else
+          self1 = self ∧
+          ∃ (uerr : Utf8Err) (e : IoError),
+            utf8FromBytesView mat.bytes = some (.Err uerr) ∧
+            res = .Err e ∧ ioErrIsOther env e (env.utf8ErrMsg uerr) ⦄ := by
   sorry
 
 end SinkUtf8
@@ -349,37 +391,35 @@ open sinks.Lossy.Insts
 
 /-- **Spec theorem for `<sinks::Lossy<F> as Sink>::matched`**
 
-Checks `from_utf8 mat.bytes` first; on invalid UTF-8 converts via
-`String::from_utf8_lossy` + `Cow::into_owned` (under `lossyUtf8FitsIsize`)
-before inspecting `mat.line_number`. Returns `Err e` (`ioErrIsOther`) leaving
-`self` unchanged when `mat.line_number = none` without invoking `F`, and
-otherwise invokes `F` on `(ln, decodedStr)` (exact UTF-8 or U+FFFD-replaced
-lossy text) propagating its exact `(res, self1)`.
-Claim: `conditional` on `h_fit`, `h_core`, `h_alloc`, `h_other`, and
-branch-scoped `h_cb`. -/
+Checks `from_utf8 mat.bytes` first; on invalid UTF-8 decodes via
+`String::from_utf8_lossy` + `Cow::into_owned` (under `lossyUtf8FitsIsize`,
+producing exact `decodeUtf8LossyBytes mat.bytes.val`) BEFORE inspecting
+`mat.line_number` (preserving source evaluation order). Returns
+`missingLineNumberErrPost env` leaving `self` unchanged when
+`mat.line_number = none` without invoking `F`, and otherwise invokes `F` on
+`(ln, s)` (`s.val = decodeUtf8LossyBytes mat.bytes.val`) propagating `(res, self1)`.
+Claim: `conditional` on `h_utf8`, `h_lossy`, `h_err_ln`, and `h_cb`. -/
 @[step]
-theorem sinks.Lossy.matched_spec {F : Type _}
+theorem sinks.Lossy.matched_spec (env : GsEnv) {F : Type _}
     (fnInst : FnMut F (U64 × Str) (CoreResult Bool IoError))
     (self : sinks.Lossy F) (srch : Searcher) (mat : SinkMatch)
-    (h_fit : lossyUtf8FitsIsize mat.bytes)
-    (h_core : SearcherCoreContract)
-    (h_alloc : SearcherAllocContract)
-    (h_other : IoErrorOtherContract)
+    (h_utf8 : Utf8FromBytesClause env)
+    (h_lossy : isValidUtf8BytesBool mat.bytes.val = false →
+      lossyUtf8FitsIsize mat.bytes ∧ LossyUtf8DecodeClause)
+    (h_err_ln : mat.line_number = none →
+      ToStrStrClause ∧ IoErrorOtherContract env)
     (h_cb : ∀ (ln : U64) (s : Str),
-      mat.line_number = some ln → lossyUtf8StrView mat.bytes = some s →
+      mat.line_number = some ln → s.val = decodeUtf8LossyBytes mat.bytes.val →
       fnInst.call_mut self (ln, s)
         ⦃ (_ : CoreResult Bool IoError) (_ : sinks.Lossy F) => True ⦄) :
     Grep_searcherSinkSinkError.matched fnInst self srch mat
       ⦃ (res : CoreResult Bool IoError) (self1 : sinks.Lossy F) =>
         match mat.line_number with
-        | none =>
-          self1 = self ∧
-          ∃ e msg, res = .Err e ∧
-            toStringView (Shared0T.Insts.CoreFmtDisplay Str.Insts.CoreFmtDisplay)
-              (toStr "line numbers not enabled") = some msg ∧
-            ioErrIsOther e msg
+        | none => missingLineNumberErrPost env self res self1
         | some ln =>
-          ∃ s : Str, lossyUtf8StrView mat.bytes = some s ∧
+          ∃ s : Str,
+            s.val = (if isValidUtf8BytesBool mat.bytes.val then mat.bytes.val
+                     else decodeUtf8LossyBytes mat.bytes.val) ∧
             fnInst.call_mut self (ln, s) = ok (res, self1) ⦄ := by
   sorry
 
@@ -390,29 +430,24 @@ open sinks.Bytes.Insts
 
 /-- **Spec theorem for `<sinks::Bytes<F> as Sink>::matched`**
 
-Returns `Err e` (`ioErrIsOther`) leaving `self` unchanged when
+Returns `missingLineNumberErrPost env` leaving `self` unchanged when
 `mat.line_number = none` without invoking `F`; otherwise invokes `F` directly
-on `(ln, mat.bytes)` propagating its exact `(res, self1)` without touching
-string formatting.
-Claim: `conditional` on branch-scoped `h_err` / `h_cb`. -/
+on `(ln, mat.bytes)` propagating `(res, self1)` without touching string
+conversion or formatting.
+Claim: `conditional` on branch-scoped `h_err` and `h_cb`. -/
 @[step]
-theorem sinks.Bytes.matched_spec {F : Type _}
+theorem sinks.Bytes.matched_spec (env : GsEnv) {F : Type _}
     (fnInst : FnMut F (U64 × Slice U8) (CoreResult Bool IoError))
     (self : sinks.Bytes F) (srch : Searcher) (mat : SinkMatch)
     (h_err : mat.line_number = none →
-      SearcherAllocContract ∧ IoErrorOtherContract)
+      ToStrStrClause ∧ IoErrorOtherContract env)
     (h_cb : ∀ ln : U64, mat.line_number = some ln →
       fnInst.call_mut self (ln, mat.bytes)
         ⦃ (_ : CoreResult Bool IoError) (_ : sinks.Bytes F) => True ⦄) :
     Grep_searcherSinkSinkError.matched fnInst self srch mat
       ⦃ (res : CoreResult Bool IoError) (self1 : sinks.Bytes F) =>
         match mat.line_number with
-        | none =>
-          self1 = self ∧
-          ∃ e msg, res = .Err e ∧
-            toStringView (Shared0T.Insts.CoreFmtDisplay Str.Insts.CoreFmtDisplay)
-              (toStr "line numbers not enabled") = some msg ∧
-            ioErrIsOther e msg
+        | none => missingLineNumberErrPost env self res self1
         | some ln => fnInst.call_mut self (ln, mat.bytes) = ok (res, self1) ⦄ := by
   sorry
 

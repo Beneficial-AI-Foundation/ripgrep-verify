@@ -54,12 +54,12 @@ recall LineIter.new_spec (line_term : U8) (bytes : Slice U8) :
       result.stepper.pos = 0#usize ∧
       iterEnd result = bytes.length ⦄
 
-recall LineIter.next_spec (self : LineIter)
+recall LineIter.next_spec (env : GsEnv) (self : LineIter)
     (h_pos : iterPos self ≤ iterEnd self)
     (h_end : iterEnd self ≤ self.bytes.length)
     (h_memchr : MemchrForwardClause)
-    (h_match : SearcherMatchNewClause)
-    (h_idx : SearcherSliceU8Contract) :
+    (h_match : SearcherMatchNewClause env)
+    (h_idx : SearcherSliceU8Contract env) :
     CoreIterTraitsIteratorIteratorSharedBSliceU8.next self
       ⦃ (res : Option (Slice U8)) (nextIter : LineIter) =>
         nextIter.bytes = self.bytes ∧

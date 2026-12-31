@@ -11,10 +11,10 @@ open LineIter.Insts
 /-- **Spec theorem for `grep_searcher::LineStep::new`**
 
 Constructs a `LineStep` cursor over byte range `[start, end)` with line
-terminator `line_term`. Note (upstream doc-vs-code quirk): upstream `lines.rs`
-documents a panic for `start > end`, whereas the implementation stores both
-values unchanged and validates bounds lazily in `LineStep::next` (allowing
-`advance_to` to repair the cursor first).
+terminator `line_term`. Note (upstream doc-vs-code quirk, `AR-0037`): upstream
+`lines.rs` documents a panic for `start > end`, whereas the implementation
+stores both values unchanged and validates bounds lazily in `LineStep::next`
+(allowing `advance_to` to repair the cursor first).
 Claim: `exact`. -/
 @[step]
 theorem LineStep.new_spec (line_term : U8) (start endPos : Usize) :
@@ -111,14 +111,14 @@ theorem LineIter.new_spec (line_term : U8) (bytes : Slice U8) :
 Yields the next non-empty line slice `bytes[s..e]` matching `nextLineRange`
 (via `LineStep::next_match`, `Match::new`, and `<[u8] as Index<Match>>::index`)
 and advances `stepper.pos` to `e`, or yields `none` when exhausted.
-Claim: `conditional` on cursor bounds, `h_memchr`, `h_match`, and `h_idx`. -/
+Claim: `conditional` on `h_pos`, `h_end`, `h_memchr`, `h_match`, and `h_idx`. -/
 @[step]
-theorem LineIter.next_spec (self : LineIter)
+theorem LineIter.next_spec (env : GsEnv) (self : LineIter)
     (h_pos : iterPos self ≤ iterEnd self)
     (h_end : iterEnd self ≤ self.bytes.length)
     (h_memchr : MemchrForwardClause)
-    (h_match : SearcherMatchNewClause)
-    (h_idx : SearcherSliceU8Contract) :
+    (h_match : SearcherMatchNewClause env)
+    (h_idx : SearcherSliceU8Contract env) :
     CoreIterTraitsIteratorIteratorSharedBSliceU8.next self
       ⦃ (res : Option (Slice U8)) (nextIter : LineIter) =>
         nextIter.bytes = self.bytes ∧

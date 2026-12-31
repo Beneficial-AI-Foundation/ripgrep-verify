@@ -12,17 +12,25 @@ Covers `BinaryDetection` (6 methods), `SearcherBuilder` (constructor, default,
 15 setters, `build`), `Searcher` (constructor, 10 pure accessors,
 `multi_line_with_matcher`), and the non-`RefCell` paths of
 `Searcher::search_slice` (`check_config` rejection and direct non-transcoding
-`SliceByLine` execution).
+`SliceByLine` execution with an independent ordered event-trace specification).
 
-## Deferred Items (Aeneas `RefCell` Interior-Mutability Loss & Opaque Types)
-- `Searcher::set_binary_detection`, `Searcher::search_reader`,
-  `Searcher::search_file`, `Searcher::search_path`, and the transcoding /
-  multiline `RefCell`-backed paths of `Searcher::search_slice` are deferred
-  because pinned Aeneas does not thread `RefCell` interior-mutable buffer
-  updates back into `Searcher`.
-- `Encoding::new` / `UnknownEncoding` live inside the opaque `encoding_opaque`
-  boundary (`opaque-047-grep_searcher-searcher-encoding_opaque`) and have no
-  extracted constructor body.
+## Deferred Scope (Separated Explicitly)
+1. **Aeneas `RefCell` interior-mutability erasure (`AR-0024`/`AR-0007`):**
+   `Searcher::set_binary_detection` (drops `line_buffer` mutation),
+   `Searcher::search_reader`, `Searcher::search_file`, `Searcher::search_path`,
+   and the transcoding path of `Searcher::search_slice` (which delegates to
+   `search_reader`) are deferred because pinned Aeneas does not thread `RefCell`
+   buffer mutations back into `Searcher`.
+2. **Direct non-transcoding multiline `search_slice` (`AR-0012`):**
+   Separated explicitly from the `RefCell` deferral because it invokes
+   `MultiLine::run` directly on `slice` without `RefCell`; deferred
+   independently pending owner disposition on three documented upstream Rust
+   edge cases (`AR-0013` final multiline match discarding sink stop before
+   trailing context, `AR-0040` multiline bypassing `stop_on_nonmatch`, and
+   `AR-0011` direct-slice `max_bytes` bypass).
+3. **Opaque encoding constructor (`opaque-047`):**
+   `Encoding::new` resides inside `encoding_opaque`; `UnknownEncoding` is a
+   public type in `searcher/encoding.rs` without an extracted constructor call.
 -/
 
 open Aeneas Aeneas.Std Result
@@ -96,27 +104,26 @@ theorem BinaryDetection.convert_byte_spec (self : BinaryDetection) :
 /-- **Spec theorem for `SearcherBuilder::new`**
 
 Initializes a builder with `defaultSearcherConfig lt` where `lt` is the default
-LF terminator (`ltByteView lt = some 10#u8`).
-Claim: `conditional` on `h_lt` (`LtDefaultLfClause`). -/
+singleton LF terminator (`isDefaultLfTerm env lt`).
+Claim: `conditional` on `h_lt` (`LtDefaultLfClause env`). -/
 @[step]
-theorem SearcherBuilder.new_spec (h_lt : LtDefaultLfClause) :
+theorem SearcherBuilder.new_spec (env : GsEnv) (h_lt : LtDefaultLfClause env) :
     SearcherBuilder.new ⦃ (result : SearcherBuilder) =>
       ∃ lt : LineTerminator,
-        ltDefault = ok lt ∧
-        ltByteView lt = some 10#u8 ∧
+        isDefaultLfTerm env lt ∧
         result.config = defaultSearcherConfig lt ⦄ := by
   sorry
 
 /-- **Spec theorem for `<SearcherBuilder as Default>::default`**
 
-Initializes the same default LF builder configuration as `SearcherBuilder::new`.
-Claim: `conditional` on `h_lt` (`LtDefaultLfClause`). -/
+Initializes the same default singleton LF builder configuration as
+`SearcherBuilder::new`.
+Claim: `conditional` on `h_lt` (`LtDefaultLfClause env`). -/
 @[step]
-theorem SearcherBuilder.default_spec (h_lt : LtDefaultLfClause) :
+theorem SearcherBuilder.default_spec (env : GsEnv) (h_lt : LtDefaultLfClause env) :
     sbDefault ⦃ (result : SearcherBuilder) =>
       ∃ lt : LineTerminator,
-        ltDefault = ok lt ∧
-        ltByteView lt = some 10#u8 ∧
+        isDefaultLfTerm env lt ∧
         result.config = defaultSearcherConfig lt ⦄ := by
   sorry
 
@@ -272,16 +279,17 @@ theorem SearcherBuilder.max_bytes_spec
 
 /-- **Spec theorem for `SearcherBuilder::build`**
 
-Builds a `Searcher` establishing `searcherBuiltInvariant self.config result`
-(effective normalized config with `before_context = after_context = 0` when
-`passthru = true`, configured `DecodeReaderBytesBuilder`, and initialized
-`RefCell` buffers).
-Claim: `conditional` on `h_deps` (`SearcherBuildDeps`). -/
+Builds a `Searcher` establishing `searcherBuiltInvariant env self.config result`:
+effective normalized config (`before_context = after_context = 0` when
+`passthru = true`), configured `DecodeReaderBytesBuilder` (including
+`Option::as_ref` borrowing of `self.config.encoding`), 8 KiB zeroed
+`decode_buffer`, `line_buffer`, and empty `multi_line_buffer`.
+Claim: `conditional` on `h_deps` (`SearcherBuildDeps env`). -/
 @[step]
-theorem SearcherBuilder.build_spec (self : SearcherBuilder)
-    (h_deps : SearcherBuildDeps) :
+theorem SearcherBuilder.build_spec (env : GsEnv) (self : SearcherBuilder)
+    (h_deps : SearcherBuildDeps env) :
     SearcherBuilder.build self ⦃ (result : Searcher) =>
-      searcherBuiltInvariant self.config result ⦄ := by
+      searcherBuiltInvariant env self.config result ⦄ := by
   sorry
 
 -- ============================================================================
@@ -290,16 +298,15 @@ theorem SearcherBuilder.build_spec (self : SearcherBuilder)
 
 /-- **Spec theorem for `Searcher::new`**
 
-Builds a default LF `Searcher` (`ltByteView lt = some 10#u8`) satisfying
-`searcherBuiltInvariant (defaultSearcherConfig lt) result`.
-Claim: `conditional` on `h_deps` (`SearcherBuildDeps`). -/
+Builds a default singleton LF `Searcher` (`isDefaultLfTerm env lt`) satisfying
+`searcherBuiltInvariant env (defaultSearcherConfig lt) result`.
+Claim: `conditional` on `h_deps` (`SearcherBuildDeps env`). -/
 @[step]
-theorem Searcher.new_spec (h_deps : SearcherBuildDeps) :
+theorem Searcher.new_spec (env : GsEnv) (h_deps : SearcherBuildDeps env) :
     Searcher.new ⦃ (result : Searcher) =>
       ∃ lt : LineTerminator,
-        ltDefault = ok lt ∧
-        ltByteView lt = some 10#u8 ∧
-        searcherBuiltInvariant (defaultSearcherConfig lt) result ⦄ := by
+        isDefaultLfTerm env lt ∧
+        searcherBuiltInvariant env (defaultSearcherConfig lt) result ⦄ := by
   sorry
 
 /-- **Spec theorem for `Searcher::line_terminator`**
@@ -384,22 +391,22 @@ theorem Searcher.passthru_spec (self : Searcher) :
 
 /-- **Spec theorem for `Searcher::multi_line_with_matcher`**
 
-Exact decision `multiLineDecision self.config ltOpt nmbOpt`: returns `true` iff
-`self.config.multi_line = true`, the matcher's `line_terminator` does not equal
-`self.config.line_term`, and the matcher's `non_matching_bytes` does not
-contain `self.config.line_term.as_byte()`. Depends only on matcher metadata.
+Exact decision `multiLineDecision env self.config ltOpt nmbOpt`: returns `true`
+iff `self.config.multi_line = true`, the matcher's `line_terminator` does not
+equal `self.config.line_term`, and the matcher's `non_matching_bytes` does not
+contain `env.ltByte self.config.line_term`. Depends only on matcher metadata.
 Claim: `conditional` on `h_meta` (`matcherMetadataWellBehaved`) and `h_lt`
-(`LtMetadataClause`). -/
+(`LtMetadataClause env`). -/
 @[step]
-theorem Searcher.multi_line_with_matcher_spec {M C E : Type _}
+theorem Searcher.multi_line_with_matcher_spec (env : GsEnv) {M C E : Type _}
     (mInst : Matcher M C E) (self : Searcher) (matcher : M)
     (h_meta : matcherMetadataWellBehaved mInst matcher)
-    (h_lt : LtMetadataClause) :
+    (h_lt : LtMetadataClause env) :
     Searcher.multi_line_with_matcher mInst self matcher ⦃ (result : Bool) =>
       ∃ ltOpt nmbOpt,
         mInst.line_terminator matcher = ok ltOpt ∧
         mInst.non_matching_bytes matcher = ok nmbOpt ∧
-        result = multiLineDecision self.config ltOpt nmbOpt ⦄ := by
+        result = multiLineDecision env self.config ltOpt nmbOpt ⦄ := by
   sorry
 
 /-- **Configuration-rejection spec for `Searcher::search_slice`**
@@ -407,63 +414,70 @@ theorem Searcher.multi_line_with_matcher_spec {M C E : Type _}
 Whenever `checkConfigOutcome self.config ltOpt = Err cerr` (either
 `SearchUnavailable` for `heap_limit = some 0 ∧ mmap = Never`, or
 `MismatchedLineTerminators` for an unequal matcher terminator), `search_slice`
-immediately maps `cerr` via `SinkError::error_config` and returns
-`(.Err e, self)` without invoking any `Sink` lifecycle callback.
-Claim: `conditional` on `h_meta`, `h_cerr`, `h_err_cfg`, `h_core`, `h_gm`,
+immediately maps `cerr` via `SinkError::error_config`, returning `(.Err e, self)`
+with an empty sink event trace (`events = []`, zero sink callbacks invoked).
+Claim: `conditional` on `h_lt`, `h_cerr`, `h_err_cfg`, `h_core`, `h_lt_meta`,
 and `h_shared`. -/
 @[step]
-theorem Searcher.search_slice_config_err_spec {M S C ME SE : Type _}
+theorem Searcher.search_slice_config_err_spec (env : GsEnv) {M S C ME SE : Type _}
     (mInst : Matcher M C ME) (sInst : Sink S SE)
     (self : Searcher) (matcher : M) (slice : Slice U8) (write_to : S)
     (ltOpt : Option LineTerminator) (cerr : ConfigError)
     (h_lt : mInst.line_terminator matcher = ok ltOpt)
     (h_cerr : checkConfigOutcome self.config ltOpt = .Err cerr)
     (h_err_cfg : sInst.SinkErrorInst.error_config cerr ⦃ (_ : SE) => True ⦄)
-    (h_core : SearcherCoreContract)
-    (h_gm : SearcherGrepMatcherContract)
+    (h_core : SearcherCoreContract env)
+    (h_lt_meta : LtMetadataClause env)
     (h_shared : SearcherSharedMatcherContract) :
     Searcher.search_slice mInst sInst self matcher slice write_to
       ⦃ (res : CoreResult Unit SE) (self1 : Searcher) =>
         self1 = self ∧
-        ∃ e : SE, sInst.SinkErrorInst.error_config cerr = ok e ∧
-          res = .Err e ⦄ := by
+        ∃ e : SE,
+          sInst.SinkErrorInst.error_config cerr = ok e ∧
+          res = .Err e ∧
+          sinkReplayValid sInst self write_to [] res ⦄ := by
   sorry
 
 /-- **Direct non-transcoding `SliceByLine` spec for `Searcher::search_slice`**
 
-When `checkConfigOutcome` succeeds, `slice_needs_transcoding = false`, and
-`multi_line_with_matcher = false`, `search_slice` runs `SliceByLine::run`
-directly on `slice` without `RefCell` interior mutation, preserving `self.config`
-and returning the exact `SliceByLine::run` outcome (including `begin`/`finish`
-lifecycle, valid non-empty producer events, matcher-error propagation via
-`error_message`, and early sink stop).
-Notes on upstream implementation semantics:
-- Direct non-transcoding slice dispatch passes `slice` directly without
-  applying `self.config.max_bytes`.
+When `checkConfigOutcome` succeeds, `noTranscodingRequired self.config slice.val`
+holds (no configured encoding and no UTF-8/UTF-16 BOM when `bom_sniffing = true`),
+and `multiLineDecision env self.config ltOpt nmbOpt = false`, `search_slice`
+executes direct line-by-line search on `slice` without `RefCell` interior
+mutation, preserving `self` and producing an independent ordered event trace
+`evs` (`validDirectSearchTrace` + `sinkReplayValid`):
+- begins with `begin`, emits only valid single-line non-empty producer events
+  (`validSinkMatchFor`, `validSinkContextFor`), respects `max_matches` and early
+  sink stop (emitting `finish` immediately on `Ok false` with no subsequent
+  events), and on matcher or sink error returns `Err e` without `finish`
+  (converting matcher errors via `mInst.corefmtDisplayInst`).
+
+Documented upstream Rust behaviors:
+- Direct non-transcoding slice dispatch passes `slice` verbatim without
+  applying `self.config.max_bytes` (`AR-0011`).
 - `BinaryDetection::Convert` records binary byte offsets and notifies
-  `Sink::binary_data` on whole-slice searches (in-place byte replacement is
-  confined to rolling buffers).
-Claim: `conditional` on `h_cfg`, `h_no_tc`, `h_no_ml`, `h_m`, `h_s`, and
-`h_deps` (`SliceByLineDeps`). -/
+  `Sink::binary_data` on whole-slice searches (`AR-0039`).
+Claim: `conditional` on `h_lt`, `h_nmb`, `h_cfg`, `h_no_tc`, `h_no_ml`, `h_m`,
+`h_s`, and `h_deps`. -/
 @[step]
-theorem Searcher.search_slice_by_line_spec {M S C ME SE : Type _}
+theorem Searcher.search_slice_by_line_spec (env : GsEnv) {M S C ME SE : Type _}
     (mInst : Matcher M C ME) (sInst : Sink S SE)
-    (mErrDisp : core.fmt.Display ME)
     (self : Searcher) (matcher : M) (slice : Slice U8) (write_to : S)
     (ltOpt : Option LineTerminator) (nmbOpt : Option ByteSet)
     (h_lt : mInst.line_terminator matcher = ok ltOpt)
     (h_nmb : mInst.non_matching_bytes matcher = ok nmbOpt)
     (h_cfg : checkConfigOutcome self.config ltOpt = .Ok ())
-    (h_no_tc : Searcher.slice_needs_transcoding self slice = ok false)
-    (h_no_ml : multiLineDecision self.config ltOpt nmbOpt = false)
-    (h_m : matcherWellBehaved mInst matcher)
-    (h_s : sinkWellBehaved sInst mErrDisp)
-    (h_deps : SliceByLineDeps) :
+    (h_no_tc : noTranscodingRequired self.config slice.val)
+    (h_no_ml : multiLineDecision env self.config ltOpt nmbOpt = false)
+    (h_m : matcherWellBehaved env mInst matcher)
+    (h_s : sinkWellBehaved env mInst sInst self slice)
+    (h_deps : SliceByLineDeps env) :
     Searcher.search_slice mInst sInst self matcher slice write_to
       ⦃ (res : CoreResult Unit SE) (self1 : Searcher) =>
         self1 = self ∧
-        ∃ sbl, SliceByLine.new mInst sInst self matcher write_to = ok sbl ∧
-          SliceByLine.run mInst sInst sbl self slice = ok res ⦄ := by
+        ∃ evs : List SearchEvent,
+          validDirectSearchTrace env self slice evs res ∧
+          sinkReplayValid sInst self write_to evs res ⦄ := by
   sorry
 
 end grep_searcher.searcher
