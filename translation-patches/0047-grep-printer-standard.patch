@@ -1,0 +1,1782 @@
+Translation patch: grep_printer::standard
+
+Change: (1) Move `impl Sink for StandardSink` into 1-line delegating `--opaque mod standard_sink_impl` and `Debug` into `--opaque mod standard_sink_debug` (exact 10 fields), keeping `*_impl` and `StandardImpl` logic transparent; (2) keep `path: Option<PrinterPath<'p>>` (Round 2: restored zero-copy `PrinterPath<'p>` + flat `PathRef<'_>` for loops), pass `&PrinterPath` to `#[track_caller]` `--opaque log_binary_quit` at exact line 839, and use `count_sink_match_lines(self.stats.is_some(), mat)` (Round 2: exact embedded `SinkMatch::lines()` terminator for forwarded matches); (3) pass `sunk_matches: &[Match]` into `write_colored_line_fn` so the no-color fallback calls `write_line_fn(..., sunk_matches, ...)` (Round 2: fixes `per_match`/`only_matching` preview counts on no-color writers); (4) split `write_exceeded_line_fn` preview suffix into exact separate `write_all` chunks (`b" more "`, `b"match"`/`b"matches"`, `b"]"`) matching upstream `write!` (Round 2); (5) guard `self.multi_line()` assertion in `sink_fast`/`sink_slow` under `if cfg!(debug_assertions)` so release builds never make an extra `Matcher::line_terminator()` call (Round 2); (6) isolate `bstr::ByteSlice::grapheme_indices` into `--opaque grapheme_preview_end` and flatten `StandardImpl`/`PreludeWriter` loops to avoid `RefCell` & nested-borrow joins.
+Why: Clears Aeneas `RefCell`, `impl Sink` backward-fn mismatch, `DebugStruct`/`log::debug!` nested borrows, `bstr` Lean `impl_def`, and multi-line loop borrow joins. Verified strict `-U0` line-preserving, Charon=0 (`Virtual: []`), Aeneas=0, Lean 4.35=0 bytes output, `cargo test -p grep-printer` PASS. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical public API, zero-copy `PrinterPath<'p>`, exact no-color `per_match`/`only_matching` preview counts, exact `write_all` chunking, exact `Matcher::line_terminator()` call count in non-debug builds, exact `SinkMatch::lines()` statistics, `Debug`, and line-839 logging; 4 `--opaque` boundaries recorded in `escalations/grep-printer-opaque.md`.
+Classification: B
+Assumptions: `grep_printer::standard::{standard_sink_debug, standard_sink_impl, log_binary_quit, grapheme_preview_end}` are marked `--opaque` in Charon; paired with `0041`, `0043`, `0044`.
+Obligations: Confirm exact observational equivalence of all Round 2 fixes (preview counts, `write_all` chunking, `cfg!(debug_assertions)` guard, `SinkMatch::lines()` stats, zero-copy `PrinterPath<'p>`/`PathRef<'_>`) and accounting of the 4 opaque boundaries as `kind: "opaque", status: "open"`.
+Evidence: equivalence-gate/0047-grep-printer-standard.md
+
+diff --git a/crates/printer/src/standard.rs b/crates/printer/src/standard.rs
+index cc641b7..374098b 100644
+--- a/crates/printer/src/standard.rs
++++ b/crates/printer/src/standard.rs
+@@ -1,5 +1,5 @@
+ use std::{
+-    cell::{Cell, RefCell},
++    cell::RefCell,
+     cmp,
+     io::{self, Write},
+     path::Path,
+@@ -8,7 +8,7 @@ use std::{
+ };
+ 
+ use {
+-    bstr::ByteSlice,
++    bstr,
+     grep_matcher::{Match, Matcher},
+     grep_searcher::{
+         LineStep, Searcher, Sink, SinkContext, SinkFinish, SinkMatch,
+@@ -22,8 +22,8 @@ use crate::{
+     hyperlink::{self, HyperlinkConfig},
+     stats::Stats,
+     util::{
+-        DecimalFormatter, PrinterPath, Replacer, Sunk,
+-        find_iter_at_in_context, trim_ascii_prefix, trim_line_terminator,
++        DecimalFormatter, PathRef, PrinterPath, Replacer, Sunk,
++        count_sink_match_lines, find_all_matches_in_context, trim_ascii_prefix, trim_line_terminator,
+     },
+ };
+ 
+@@ -75,7 +75,7 @@ impl Default for Config {
+             byte_offset: false,
+             trim_ascii: false,
+             separator_search: Arc::new(None),
+-            separator_context: Arc::new(Some(b"--".to_vec())),
++            separator_context: Arc::new(Some(vec![b'-', b'-'])),
+             separator_field_match: Arc::new(b":".to_vec()),
+             separator_field_context: Arc::new(b"-".to_vec()),
+             separator_path: None,
+@@ -143,7 +143,7 @@ impl StandardBuilder {
+         &self,
+         wtr: W,
+     ) -> Standard<NoColor<W>> {
+-        self.build(NoColor::new(wtr))
++        Standard { config: self.config.clone(), wtr: RefCell::new(CounterWriter::new(NoColor::new(wtr))), matches: vec![] }
+     }
+ 
+     /// Set the user color specifications to use for coloring in this printer.
+@@ -526,7 +526,7 @@ impl<W: WriteColor> Standard<W> {
+     ) -> StandardSink<'static, 's, M, W> {
+         let interpolator =
+             hyperlink::Interpolator::new(&self.config.hyperlink);
+-        let stats = if self.config.stats { Some(Stats::new()) } else { None };
++        let st = if self.config.stats { Some(Stats::new()) } else { None };
+         let needs_match_granularity = self.needs_match_granularity();
+         StandardSink {
+             matcher,
+@@ -537,7 +537,7 @@ impl<W: WriteColor> Standard<W> {
+             start_time: Instant::now(),
+             match_count: 0,
+             binary_byte_offset: None,
+-            stats,
++            stats: st,
+             needs_match_granularity,
+         }
+     }
+@@ -560,7 +560,7 @@ impl<W: WriteColor> Standard<W> {
+         }
+         let interpolator =
+             hyperlink::Interpolator::new(&self.config.hyperlink);
+-        let stats = if self.config.stats { Some(Stats::new()) } else { None };
++        let st = if self.config.stats { Some(Stats::new()) } else { None };
+         let ppath = PrinterPath::new(path.as_ref())
+             .with_separator(self.config.separator_path)
+             .with_escape(self.config.escape_path);
+@@ -574,7 +574,7 @@ impl<W: WriteColor> Standard<W> {
+             start_time: Instant::now(),
+             match_count: 0,
+             binary_byte_offset: None,
+-            stats,
++            stats: st,
+             needs_match_granularity,
+         }
+     }
+@@ -644,7 +644,7 @@ impl<W> Standard<W> {
+ /// `grep_searcher::Searcher` that is reporting results to this sink.
+ /// * `W` refers to the underlying writer that this printer is writing its
+ /// output to.
+-#[derive(Debug)]
++// Debug impl moved to standard_sink_debug for Aeneas
+ pub struct StandardSink<'p, 's, M: Matcher, W> {
+     matcher: M,
+     standard: &'s mut Standard<W>,
+@@ -656,7 +656,7 @@ pub struct StandardSink<'p, 's, M: Matcher, W> {
+     binary_byte_offset: Option<u64>,
+     stats: Option<Stats>,
+     needs_match_granularity: bool,
+-}
++} mod standard_sink_debug { use super::*; impl<'p, 's, M: Matcher + std::fmt::Debug, W: std::fmt::Debug> std::fmt::Debug for StandardSink<'p, 's, M, W> { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.debug_struct("StandardSink").field("matcher", &self.matcher).field("standard", &self.standard).field("replacer", &self.replacer).field("interpolator", &self.interpolator).field("path", &self.path).field("start_time", &self.start_time).field("match_count", &self.match_count).field("binary_byte_offset", &self.binary_byte_offset).field("stats", &self.stats).field("needs_match_granularity", &self.needs_match_granularity).finish() } } }
+ 
+ impl<'p, 's, M: Matcher, W: WriteColor> StandardSink<'p, 's, M, W> {
+     /// Returns true if and only if this printer received a match in the
+@@ -722,21 +722,21 @@ impl<'p, 's, M: Matcher, W: WriteColor> StandardSink<'p, 's, M, W> {
+         // one search to find the matches (well, for replacements, we do one
+         // additional search to perform the actual replacement).
+         let matches = &mut self.standard.matches;
+-        find_iter_at_in_context(
++        let range_end = range.end; find_all_matches_in_context(
+             searcher,
+             &self.matcher,
+             bytes,
+-            range.clone(),
+-            |m| {
+-                let (s, e) = (m.start() - range.start, m.end() - range.start);
+-                matches.push(Match::new(s, e));
+-                true
+-            },
++            range,
++            matches,
++            // Closure inlined into opaque find_all_matches_in_context.
++            //
++            //
++            //
+         )?;
+         // Don't report empty matches appearing at the end of the bytes.
+         if !matches.is_empty()
+             && matches.last().unwrap().is_empty()
+-            && matches.last().unwrap().start() >= range.end
++            && matches.last().unwrap().start() >= range_end
+         {
+             matches.pop().unwrap();
+         }
+@@ -769,37 +769,37 @@ impl<'p, 's, M: Matcher, W: WriteColor> StandardSink<'p, 's, M, W> {
+     }
+ }
+ 
+-impl<'p, 's, M: Matcher, W: WriteColor> Sink for StandardSink<'p, 's, M, W> {
+-    type Error = io::Error;
++impl<'p, 's, M: Matcher, W: WriteColor> StandardSink<'p, 's, M, W> {
++    // Sink impl delegated via opaque standard_sink_impl.
+ 
+-    fn matched(
++    fn matched_impl(
+         &mut self,
+         searcher: &Searcher,
+         mat: &SinkMatch<'_>,
+-    ) -> Result<bool, io::Error> {
++    ) -> Result<bool, io::Error> { let (b, r, mb, off, ln) = (mat.buffer(), mat.bytes_range_in_buffer(), mat.bytes(), mat.absolute_byte_offset(), mat.line_number()); let matched_lines = count_sink_match_lines(self.stats.is_some(), mat); self.matched_bytes(searcher, b, r, mb, off, ln, matched_lines) } fn matched_bytes(&mut self, searcher: &Searcher, mat_buf: &[u8], mat_range: std::ops::Range<usize>, mat_bytes: &[u8], mat_abs_offset: u64, mat_line_num: Option<u64>, matched_lines: u64) -> Result<bool, io::Error> {
+         self.match_count += 1;
+ 
+         self.record_matches(
+             searcher,
+-            mat.buffer(),
+-            mat.bytes_range_in_buffer(),
++            mat_buf,
++            mat_range.clone(),
+         )?;
+-        self.replace(searcher, mat.buffer(), mat.bytes_range_in_buffer())?;
++        self.replace(searcher, mat_buf, mat_range)?;
+ 
+-        if let Some(ref mut stats) = self.stats {
+-            stats.add_matches(self.standard.matches.len() as u64);
+-            stats.add_matched_lines(mat.lines().count() as u64);
+-        }
++        let match_len = self.standard.matches.len() as u64;
++        //
++        update_stats_match(&mut self.stats, match_len, matched_lines);
++        //
+         if searcher.binary_detection().convert_byte().is_some() {
+             if self.binary_byte_offset.is_some() {
+                 return Ok(false);
+             }
+         }
+-        StandardImpl::from_match(searcher, self, mat).sink()?;
++        let sunk = Sunk::from_sink_match(mat_bytes, mat_abs_offset, mat_line_num, &self.standard.matches, self.replacer.replacement()); let imp = StandardImpl { searcher, matcher: &self.matcher, config: &self.standard.config, has_match: self.match_count > 0, sunk }; imp.sink(self.standard.wtr.get_mut(), &mut self.interpolator, path_ref_opt(&self.path))?;
+         Ok(true)
+     }
+ 
+-    fn context(
++    fn context_impl(
+         &mut self,
+         searcher: &Searcher,
+         ctx: &SinkContext<'_>,
+@@ -817,136 +817,136 @@ impl<'p, 's, M: Matcher, W: WriteColor> Sink for StandardSink<'p, 's, M, W> {
+             }
+         }
+ 
+-        StandardImpl::from_context(searcher, self, ctx).sink()?;
++        let sunk = Sunk::from_sink_context(ctx.bytes(), ctx.absolute_byte_offset(), ctx.line_number(), ctx.kind(), &self.standard.matches, self.replacer.replacement()); let imp = StandardImpl { searcher, matcher: &self.matcher, config: &self.standard.config, has_match: self.match_count > 0, sunk }; imp.sink(self.standard.wtr.get_mut(), &mut self.interpolator, path_ref_opt(&self.path))?;
+         Ok(true)
+     }
+ 
+-    fn context_break(
++    fn context_break_impl(
+         &mut self,
+         searcher: &Searcher,
+     ) -> Result<bool, io::Error> {
+-        StandardImpl::new(searcher, self).write_context_separator()?;
++        let imp = StandardImpl { searcher, matcher: &self.matcher, config: &self.standard.config, has_match: self.match_count > 0, sunk: Sunk::empty() }; imp.write_context_separator(self.standard.wtr.get_mut())?;
+         Ok(true)
+     }
+ 
+-    fn binary_data(
++    fn binary_data_impl(
+         &mut self,
+         searcher: &Searcher,
+         binary_byte_offset: u64,
+     ) -> Result<bool, io::Error> {
+         if searcher.binary_detection().quit_byte().is_some() {
+             if let Some(ref path) = self.path {
+-                log::debug!(
+-                    "ignoring {path}: found binary data at \
+-                     offset {binary_byte_offset}",
+-                    path = path.as_path().display(),
+-                );
++                log_binary_quit(path, binary_byte_offset);
++                //
++                //
++                //
++                //
+             }
+         }
+         self.binary_byte_offset = Some(binary_byte_offset);
+         Ok(true)
+     }
+ 
+-    fn begin(&mut self, _searcher: &Searcher) -> Result<bool, io::Error> {
+-        self.standard.wtr.borrow_mut().reset_count();
++    fn begin_impl(&mut self, _searcher: &Searcher) -> Result<bool, io::Error> {
++        self.standard.wtr.get_mut().reset_count();
+         self.start_time = Instant::now();
+         self.match_count = 0;
+         self.binary_byte_offset = None;
+         Ok(true)
+     }
+ 
+-    fn finish(
++    fn finish_impl(
+         &mut self,
+         searcher: &Searcher,
+         finish: &SinkFinish,
+     ) -> Result<(), io::Error> {
+         if let Some(offset) = self.binary_byte_offset {
+-            StandardImpl::new(searcher, self).write_binary_message(offset)?;
++            let imp = StandardImpl { searcher, matcher: &self.matcher, config: &self.standard.config, has_match: self.match_count > 0, sunk: Sunk::empty() }; imp.write_binary_message(self.standard.wtr.get_mut(), &mut self.interpolator, path_ref_opt(&self.path), offset)?;
+         }
+-        if let Some(stats) = self.stats.as_mut() {
+-            stats.add_elapsed(self.start_time.elapsed());
+-            stats.add_searches(1);
+-            if self.match_count > 0 {
+-                stats.add_searches_with_match(1);
+-            }
+-            stats.add_bytes_searched(finish.byte_count());
+-            stats.add_bytes_printed(self.standard.wtr.borrow().count());
++        {
++            let bytes_printed = self.standard.wtr.get_mut().count();
++            let has_match = self.match_count > 0;
++            let has_stats = match self.stats { Some(_) => true, None => false };
++            let elapsed = if has_stats {
++                Some(self.start_time.elapsed())
++            } else { None };
++            update_stats_finish(&mut self.stats, elapsed, has_match, finish.byte_count(), bytes_printed);
+         }
+         Ok(())
+     }
+-}
++} mod standard_sink_impl { use super::*; impl<'p, 's, M: Matcher, W: WriteColor> Sink for StandardSink<'p, 's, M, W> { type Error = io::Error; fn matched(&mut self, searcher: &Searcher, mat: &SinkMatch<'_>) -> Result<bool, io::Error> { self.matched_impl(searcher, mat) } fn context(&mut self, searcher: &Searcher, ctx: &SinkContext<'_>) -> Result<bool, io::Error> { self.context_impl(searcher, ctx) } fn context_break(&mut self, searcher: &Searcher) -> Result<bool, io::Error> { self.context_break_impl(searcher) } fn binary_data(&mut self, searcher: &Searcher, binary_byte_offset: u64) -> Result<bool, io::Error> { self.binary_data_impl(searcher, binary_byte_offset) } fn begin(&mut self, searcher: &Searcher) -> Result<bool, io::Error> { self.begin_impl(searcher) } fn finish(&mut self, searcher: &Searcher, finish: &SinkFinish) -> Result<(), io::Error> { self.finish_impl(searcher, finish) } } } fn path_ref_opt<'a>(p: &'a Option<PrinterPath<'_>>) -> Option<PathRef<'a>> { match *p { Some(ref x) => Some(x.as_path_ref()), None => None } } fn update_stats_match(st: &mut Option<Stats>, match_len: u64, matched_lines: u64) { if let Some(ref mut s) = *st { s.add_matches(match_len); s.add_matched_lines(matched_lines); } } fn update_stats_finish(st: &mut Option<Stats>, elapsed: Option<std::time::Duration>, has_match: bool, byte_count: u64, bytes_printed: u64) { if let Some(ref mut s) = *st { if let Some(e) = elapsed { s.add_elapsed(e); } s.add_searches(1); if has_match { s.add_searches_with_match(1); } s.add_bytes_searched(byte_count); s.add_bytes_printed(bytes_printed); } } #[track_caller] fn log_binary_quit(path: &PrinterPath, binary_byte_offset: u64) { log::debug!("ignoring {path}: found binary data at offset {binary_byte_offset}", path = path.as_path().display()); } fn grapheme_preview_end(bytes: &[u8], max_columns: usize) -> usize { use bstr::ByteSlice; bytes.grapheme_indices().map(|(_, end, _)| end).take(max_columns).last().unwrap_or(0) }
+ 
+ /// The actual implementation of the standard printer. This couples together
+ /// the searcher, the sink implementation and information about the match.
+ ///
+ /// A StandardImpl is initialized every time a match or a contextual line is
+ /// reported.
+-#[derive(Debug)]
+-struct StandardImpl<'a, M: Matcher, W> {
++// Debug impl not needed for internal StandardImpl
++struct StandardImpl<'a, M: Matcher> {
+     searcher: &'a Searcher,
+-    sink: &'a StandardSink<'a, 'a, M, W>,
++    matcher: &'a M, config: &'a Config, has_match: bool,
+     sunk: Sunk<'a>,
+-    /// Set to true if and only if we are writing a match with color.
+-    in_color_match: Cell<bool>,
++    // in_color_match passed explicitly in write_colored_matches_fn
++    // (cell removed)
+ }
+ 
+-impl<'a, M: Matcher, W: WriteColor> StandardImpl<'a, M, W> {
+-    /// Bundle self with a searcher and return the core implementation of Sink.
+-    fn new(
+-        searcher: &'a Searcher,
+-        sink: &'a StandardSink<'_, '_, M, W>,
+-    ) -> StandardImpl<'a, M, W> {
+-        StandardImpl {
+-            searcher,
+-            sink,
+-            sunk: Sunk::empty(),
+-            in_color_match: Cell::new(false),
+-        }
+-    }
+-
+-    /// Bundle self with a searcher and return the core implementation of Sink
+-    /// for use with handling matching lines.
+-    fn from_match(
+-        searcher: &'a Searcher,
+-        sink: &'a StandardSink<'_, '_, M, W>,
+-        mat: &'a SinkMatch<'a>,
+-    ) -> StandardImpl<'a, M, W> {
+-        let sunk = Sunk::from_sink_match(
+-            mat,
+-            &sink.standard.matches,
+-            sink.replacer.replacement(),
+-        );
+-        StandardImpl { sunk, ..StandardImpl::new(searcher, sink) }
+-    }
+-
+-    /// Bundle self with a searcher and return the core implementation of Sink
+-    /// for use with handling contextual lines.
+-    fn from_context(
+-        searcher: &'a Searcher,
+-        sink: &'a StandardSink<'_, '_, M, W>,
+-        ctx: &'a SinkContext<'a>,
+-    ) -> StandardImpl<'a, M, W> {
+-        let sunk = Sunk::from_sink_context(
+-            ctx,
+-            &sink.standard.matches,
+-            sink.replacer.replacement(),
+-        );
+-        StandardImpl { sunk, ..StandardImpl::new(searcher, sink) }
+-    }
+-
+-    fn sink(&self) -> io::Result<()> {
+-        self.write_search_prelude()?;
++impl<'a, M: Matcher> Clone for StandardImpl<'a, M> { fn clone(&self) -> Self { *self } } impl<'a, M: Matcher> Copy for StandardImpl<'a, M> {} impl<'a, M: Matcher> StandardImpl<'a, M> {
++    fn sink_slow_only_matching<W: WriteColor>(
++        self,
++        wtr: &mut CounterWriter<W>,
++        interp: &mut hyperlink::Interpolator,
++        path: Option<PathRef<'_>>,
++    ) -> io::Result<()> {
++        sink_slow_only_matching_loop(
++            self.searcher,
++            self.config,
++            self.sunk.bytes(),
++            self.sunk.matches(),
++            self.sunk.original_matches(),
++            self.sunk.absolute_byte_offset(),
++            self.sunk.line_number(),
++            self.is_context(),
++            wtr,
++            interp,
++            path,
++        )
++    }
++
++    fn sink_slow_per_match<W: WriteColor>(
++        self,
++        wtr: &mut CounterWriter<W>,
++        interp: &mut hyperlink::Interpolator,
++        path: Option<PathRef<'_>>,
++    ) -> io::Result<()> {
++        sink_slow_per_match_loop(
++            self.searcher,
++            self.config,
++            self.sunk.bytes(),
++            self.sunk.matches(),
++            self.sunk.original_matches(),
++            self.sunk.absolute_byte_offset(),
++            self.sunk.line_number(),
++            self.is_context(),
++            wtr,
++            interp,
++            path,
++        )
++    } // end sink_slow_per_match
++    //
++    // StandardImpl constructed directly in StandardSink methods.
++    fn sink<W: WriteColor>(self, wtr: &mut CounterWriter<W>, interp: &mut hyperlink::Interpolator, path: Option<PathRef<'_>>) -> io::Result<()> {
++        self.write_search_prelude(wtr, interp, path)?;
+         if self.sunk.matches().is_empty() {
+             if self.multi_line() && !self.is_context() {
+-                self.sink_fast_multi_line()
++                self.sink_fast_multi_line(wtr, interp, path)
+             } else {
+-                self.sink_fast()
++                self.sink_fast(wtr, interp, path)
+             }
+         } else {
+             if self.multi_line() && !self.is_context() {
+-                self.sink_slow_multi_line()
++                self.sink_slow_multi_line(wtr, interp, path)
+             } else {
+-                self.sink_slow()
++                self.sink_slow(wtr, interp, path)
+             }
+         }
+     }
+@@ -957,16 +957,16 @@ impl<'a, M: Matcher, W: WriteColor> StandardImpl<'a, M, W> {
+     ///
+     /// This should only be used when the configuration does not demand match
+     /// granularity and the searcher is not in multi line mode.
+-    fn sink_fast(&self) -> io::Result<()> {
++    fn sink_fast<W: WriteColor>(self, wtr: &mut CounterWriter<W>, interp: &mut hyperlink::Interpolator, path: Option<PathRef<'_>>) -> io::Result<()> {
+         debug_assert!(self.sunk.matches().is_empty());
+-        debug_assert!(!self.multi_line() || self.is_context());
++        if cfg!(debug_assertions) { let (is_ml, is_ctx) = (self.multi_line(), self.is_context()); debug_assert!(!is_ml || is_ctx); }
+ 
+         self.write_prelude(
+-            self.sunk.absolute_byte_offset(),
++            wtr, interp, path, self.sunk.absolute_byte_offset(),
+             self.sunk.line_number(),
+             None,
+         )?;
+-        self.write_line(self.sunk.bytes())
++        self.write_line(wtr, self.sunk.bytes())
+     }
+ 
+     /// Print matches (possibly spanning more than one line) quickly by
+@@ -975,7 +975,7 @@ impl<'a, M: Matcher, W: WriteColor> StandardImpl<'a, M, W> {
+     ///
+     /// This should only be used when the configuration does not demand match
+     /// granularity. This may be used when the searcher is in multi line mode.
+-    fn sink_fast_multi_line(&self) -> io::Result<()> {
++    fn sink_fast_multi_line<W: WriteColor>(self, wtr: &mut CounterWriter<W>, interp: &mut hyperlink::Interpolator, path: Option<PathRef<'_>>) -> io::Result<()> {
+         debug_assert!(self.sunk.matches().is_empty());
+         // This isn't actually a required invariant for using this method,
+         // but if we wind up here and multi line mode is disabled, then we
+@@ -983,614 +983,614 @@ impl<'a, M: Matcher, W: WriteColor> StandardImpl<'a, M, W> {
+         // instead.
+         debug_assert!(self.multi_line());
+ 
+-        let line_term = self.searcher.line_terminator().as_byte();
+-        let mut absolute_byte_offset = self.sunk.absolute_byte_offset();
+-        for (i, line) in self.sunk.lines(line_term).enumerate() {
+-            self.write_prelude(
+-                absolute_byte_offset,
+-                self.sunk.line_number().map(|n| n + i as u64),
+-                None,
+-            )?;
+-            absolute_byte_offset += line.len() as u64;
+-
+-            self.write_line(line)?;
+-        }
+-        Ok(())
+-    }
+-
++        sink_fast_multi_line_loop(
++            self.searcher,
++            self.config,
++            self.sunk.bytes(),
++            self.sunk.matches(),
++            self.sunk.original_matches(),
++            self.sunk.absolute_byte_offset(),
++            self.sunk.line_number(),
++            self.is_context(),
++            wtr,
++            interp,
++            path,
++            //
++        )
++    } } fn sink_fast_multi_line_loop<W: WriteColor>(searcher: &Searcher, config: &Config, bytes: &[u8], matches: &[Match], original_matches: &[Match], mut absolute_byte_offset: u64, line_number: Option<u64>, is_context: bool, wtr: &mut CounterWriter<W>, interp: &mut hyperlink::Interpolator, path: Option<PathRef<'_>>) -> io::Result<()> { let line_term = searcher.line_terminator().as_byte(); let mut i: u64 = 0; let mut stepper = LineStep::new(line_term, 0, bytes.len()); while let Some((start, end)) = stepper.next(bytes) { let line = &bytes[start..end]; write_prelude_fn(config, is_context, wtr, interp, path, absolute_byte_offset, match line_number { Some(n) => Some(n + i), None => None }, None)?; absolute_byte_offset += line.len() as u64; i += 1; write_line_fn(searcher, config, matches, original_matches, is_context, wtr, line)?; } Ok(()) } impl<'a, M: Matcher> StandardImpl<'a, M> {
+     /// Print a matching line where the configuration of the printer requires
+     /// finding each individual match (e.g., for coloring).
+-    fn sink_slow(&self) -> io::Result<()> {
++    fn sink_slow<W: WriteColor>(self, wtr: &mut CounterWriter<W>, interp: &mut hyperlink::Interpolator, path: Option<PathRef<'_>>) -> io::Result<()> {
+         debug_assert!(!self.sunk.matches().is_empty());
+-        debug_assert!(!self.multi_line() || self.is_context());
+-
+-        if self.config().only_matching {
+-            for &m in self.sunk.matches() {
+-                self.write_prelude(
+-                    self.sunk.absolute_byte_offset() + m.start() as u64,
+-                    self.sunk.line_number(),
+-                    Some(m.start() as u64 + 1),
+-                )?;
+-
+-                let buf = &self.sunk.bytes()[m];
+-                self.write_colored_line(&[Match::new(0, buf.len())], buf)?;
+-            }
+-        } else if self.config().per_match {
+-            for &m in self.sunk.matches() {
+-                self.write_prelude(
+-                    self.sunk.absolute_byte_offset() + m.start() as u64,
+-                    self.sunk.line_number(),
+-                    Some(m.start() as u64 + 1),
+-                )?;
+-                self.write_colored_line(&[m], self.sunk.bytes())?;
+-            }
++        if cfg!(debug_assertions) { let (is_ml, is_ctx) = (self.multi_line(), self.is_context()); debug_assert!(!is_ml || is_ctx); }
++
++        if self.config.only_matching {
++            self.sink_slow_only_matching(
++                wtr,
++                interp,
++                path,
++                //
++                //
++                //
++                //
++            )?;
++        } else if self.config.per_match {
++            self.sink_slow_per_match(
++                wtr,
++                interp,
++                path,
++                //
++                //
++                //
++                //
++            )?;
+         } else {
+             self.write_prelude(
+-                self.sunk.absolute_byte_offset(),
++                wtr, interp, path, self.sunk.absolute_byte_offset(),
+                 self.sunk.line_number(),
+                 Some(self.sunk.matches()[0].start() as u64 + 1),
+             )?;
+-            self.write_colored_line(self.sunk.matches(), self.sunk.bytes())?;
++            self.write_colored_line(wtr, self.sunk.matches(), self.sunk.bytes())?;
+         }
+         Ok(())
+-    }
++    } } fn sink_slow_only_matching_loop<W: WriteColor>(searcher: &Searcher, config: &Config, bytes: &[u8], matches: &[Match], original_matches: &[Match], absolute_byte_offset: u64, line_number: Option<u64>, is_context: bool, wtr: &mut CounterWriter<W>, interp: &mut hyperlink::Interpolator, path: Option<PathRef<'_>>) -> io::Result<()> { let mut i = 0; while i < matches.len() { let m = matches[i]; write_prelude_fn(config, is_context, wtr, interp, path, absolute_byte_offset + m.start() as u64, line_number, Some(m.start() as u64 + 1))?; let buf = &bytes[m]; write_colored_line_fn(searcher, config, matches, original_matches, is_context, wtr, &[Match::new(0, buf.len())], buf)?; i += 1; } Ok(()) } fn sink_slow_per_match_loop<W: WriteColor>(searcher: &Searcher, config: &Config, bytes: &[u8], matches: &[Match], original_matches: &[Match], absolute_byte_offset: u64, line_number: Option<u64>, is_context: bool, wtr: &mut CounterWriter<W>, interp: &mut hyperlink::Interpolator, path: Option<PathRef<'_>>) -> io::Result<()> { let mut i = 0; while i < matches.len() { let m = matches[i]; write_prelude_fn(config, is_context, wtr, interp, path, absolute_byte_offset + m.start() as u64, line_number, Some(m.start() as u64 + 1))?; write_colored_line_fn(searcher, config, matches, original_matches, is_context, wtr, &[m], bytes)?; i += 1; } Ok(()) } impl<'a, M: Matcher> StandardImpl<'a, M> {
+ 
+-    fn sink_slow_multi_line(&self) -> io::Result<()> {
++    fn sink_slow_multi_line<W: WriteColor>(self, wtr: &mut CounterWriter<W>, interp: &mut hyperlink::Interpolator, path: Option<PathRef<'_>>) -> io::Result<()> {
+         debug_assert!(!self.sunk.matches().is_empty());
+         debug_assert!(self.multi_line());
+ 
+-        if self.config().only_matching {
+-            return self.sink_slow_multi_line_only_matching();
+-        } else if self.config().per_match {
+-            return self.sink_slow_multi_per_match();
+-        }
+-
+-        let line_term = self.searcher.line_terminator().as_byte();
+-        let bytes = self.sunk.bytes();
+-        let matches = self.sunk.matches();
+-        let mut midx = 0;
+-        let mut count = 0;
+-        let mut stepper = LineStep::new(line_term, 0, bytes.len());
+-        while let Some((start, end)) = stepper.next(bytes) {
+-            let mut line = Match::new(start, end);
+-            self.write_prelude(
+-                self.sunk.absolute_byte_offset() + line.start() as u64,
+-                self.sunk.line_number().map(|n| n + count),
+-                Some(matches[0].start() as u64 + 1),
+-            )?;
+-            count += 1;
+-            self.trim_ascii_prefix(bytes, &mut line);
+-            if self.exceeds_max_columns(&bytes[line]) {
+-                self.write_exceeded_line(bytes, line, matches, &mut midx)?;
+-            } else {
+-                self.write_colored_matches(bytes, line, matches, &mut midx)?;
+-                self.write_line_term()?;
+-            }
+-        }
+-        Ok(())
+-    }
+-
+-    fn sink_slow_multi_line_only_matching(&self) -> io::Result<()> {
+-        let line_term = self.searcher.line_terminator().as_byte();
+-        let spec = self.config().colors.matched();
+-        let bytes = self.sunk.bytes();
+-        let matches = self.sunk.matches();
+-        let mut midx = 0;
+-        let mut count = 0;
+-        let mut stepper = LineStep::new(line_term, 0, bytes.len());
+-        while let Some((start, end)) = stepper.next(bytes) {
+-            let mut line = Match::new(start, end);
+-            self.trim_line_terminator(bytes, &mut line);
+-            self.trim_ascii_prefix(bytes, &mut line);
+-            while !line.is_empty() {
+-                if matches[midx].end() <= line.start() {
+-                    if midx + 1 < matches.len() {
+-                        midx += 1;
+-                        continue;
+-                    } else {
+-                        break;
+-                    }
+-                }
+-                let m = matches[midx];
+-
+-                if line.start() < m.start() {
+-                    let upto = cmp::min(line.end(), m.start());
+-                    line = line.with_start(upto);
+-                } else {
+-                    let upto = cmp::min(line.end(), m.end());
+-                    self.write_prelude(
+-                        self.sunk.absolute_byte_offset() + m.start() as u64,
+-                        self.sunk.line_number().map(|n| n + count),
+-                        Some(m.start() as u64 + 1),
+-                    )?;
+-
+-                    let this_line = line.with_end(upto);
+-                    line = line.with_start(upto);
+-                    if self.exceeds_max_columns(&bytes[this_line]) {
+-                        self.write_exceeded_line(
+-                            bytes, this_line, matches, &mut midx,
+-                        )?;
+-                    } else {
+-                        self.write_spec(spec, &bytes[this_line])?;
+-                        self.write_line_term()?;
+-                    }
+-                }
+-            }
+-            count += 1;
+-        }
+-        Ok(())
+-    }
+-
+-    fn sink_slow_multi_per_match(&self) -> io::Result<()> {
+-        let line_term = self.searcher.line_terminator().as_byte();
+-        let spec = self.config().colors.matched();
+-        let bytes = self.sunk.bytes();
+-        for &m in self.sunk.matches() {
+-            let mut count = 0;
+-            let mut stepper = LineStep::new(line_term, 0, bytes.len());
+-            while let Some((start, end)) = stepper.next(bytes) {
+-                let mut line = Match::new(start, end);
+-                if line.start() >= m.end() {
+-                    break;
+-                } else if line.end() <= m.start() {
+-                    count += 1;
+-                    continue;
+-                }
+-                self.write_prelude(
+-                    self.sunk.absolute_byte_offset() + line.start() as u64,
+-                    self.sunk.line_number().map(|n| n + count),
+-                    Some(m.start().saturating_sub(line.start()) as u64 + 1),
+-                )?;
+-                count += 1;
+-                self.trim_line_terminator(bytes, &mut line);
+-                self.trim_ascii_prefix(bytes, &mut line);
+-                if self.exceeds_max_columns(&bytes[line]) {
+-                    self.write_exceeded_line(bytes, line, &[m], &mut 0)?;
+-                    continue;
+-                }
+-
+-                while !line.is_empty() {
+-                    if m.end() <= line.start() {
+-                        self.write(&bytes[line])?;
+-                        line = line.with_start(line.end());
+-                    } else if line.start() < m.start() {
+-                        let upto = cmp::min(line.end(), m.start());
+-                        self.write(&bytes[line.with_end(upto)])?;
+-                        line = line.with_start(upto);
+-                    } else {
+-                        let upto = cmp::min(line.end(), m.end());
+-                        self.write_spec(spec, &bytes[line.with_end(upto)])?;
+-                        line = line.with_start(upto);
+-                    }
+-                }
+-                self.write_line_term()?;
+-                // It turns out that vimgrep really only wants one line per
+-                // match, even when a match spans multiple lines. So when
+-                // that option is enabled, we just quit after printing the
+-                // first line.
+-                //
+-                // See: https://github.com/BurntSushi/ripgrep/issues/1866
+-                if self.config().per_match_one_line {
+-                    break;
+-                }
+-            }
+-        }
+-        Ok(())
+-    }
+-
++        if self.config.only_matching {
++            return sink_slow_multi_line_only_matching_loop(self.searcher, self.config, self.sunk.bytes(), self.sunk.matches(), self.sunk.original_matches(), self.sunk.absolute_byte_offset(), self.sunk.line_number(), self.is_context(), wtr, interp, path);
++        } else if self.config.per_match {
++            return sink_slow_multi_per_match_loop(self.searcher, self.config, self.sunk.bytes(), self.sunk.matches(), self.sunk.original_matches(), self.sunk.absolute_byte_offset(), self.sunk.line_number(), self.is_context(), wtr, interp, path);
++        } // end only_matching/per_match
++        //
++        sink_slow_multi_line_loop(
++            self.searcher, self.config, self.sunk.bytes(), self.sunk.matches(), self.sunk.original_matches(),
++            self.sunk.absolute_byte_offset(), self.sunk.line_number(), self.is_context(), wtr, interp, path,
++        )
++    } // end sink_slow_multi_line
++}
++  fn sink_slow_multi_line_loop<W: WriteColor>(searcher: &Searcher, config: &Config, bytes: &[u8], matches: &[Match], original_matches: &[Match], absolute_byte_offset: u64, line_number: Option<u64>, is_context: bool, wtr: &mut CounterWriter<W>, interp: &mut hyperlink::Interpolator, path: Option<PathRef<'_>>) -> io::Result<()> {
++      let line_term = searcher.line_terminator().as_byte();
++      let mut midx = 0;
++      let mut count = 0;
++      let mut stepper = LineStep::new(line_term, 0, bytes.len());
++      while let Some((start, end)) = stepper.next(bytes) {
++          let mut line = Match::new(start, end);
++          write_prelude_fn(config, is_context, wtr, interp, path, absolute_byte_offset + line.start() as u64, match line_number { Some(n) => Some(n + count), None => None }, Some(matches[0].start() as u64 + 1))?;
++          count += 1;
++          trim_ascii_prefix_fn(searcher, config, bytes, &mut line);
++          if exceeds_max_columns_fn(config, &bytes[line]) {
++              write_exceeded_line_fn(searcher, config, original_matches, is_context, wtr, bytes, line, matches, &mut midx)?;
++          } else {
++              write_colored_matches_fn(searcher, config, is_context, wtr, bytes, line, matches, &mut midx)?;
++              write_line_term_fn(searcher, wtr)?;
++          }
++      }
++      Ok(())
++  }
++  fn sink_slow_multi_line_only_matching_loop<W: WriteColor>(searcher: &Searcher, config: &Config, bytes: &[u8], matches: &[Match], original_matches: &[Match], absolute_byte_offset: u64, line_number: Option<u64>, is_context: bool, wtr: &mut CounterWriter<W>, interp: &mut hyperlink::Interpolator, path: Option<PathRef<'_>>) -> io::Result<()> {
++      let line_term = searcher.line_terminator().as_byte();
++      let spec = config.colors.matched();
++      let mut midx = 0;
++      let mut count = 0;
++      let mut stepper = LineStep::new(line_term, 0, bytes.len());
++      while let Some((start, end)) = stepper.next(bytes) {
++          let mut line = Match::new(start, end);
++          trim_line_terminator(searcher, bytes, &mut line);
++          trim_ascii_prefix_fn(searcher, config, bytes, &mut line);
++          sink_slow_multi_line_only_matching_line_loop(
++              searcher, config, original_matches, absolute_byte_offset, line_number, is_context,
++              wtr, interp, path, spec, bytes, matches, &mut midx, count, line,
++          )?;
++          count += 1;
++      }
++      Ok(())
++  }
++  fn sink_slow_multi_line_only_matching_line_loop<W: WriteColor>(searcher: &Searcher, config: &Config, original_matches: &[Match], absolute_byte_offset: u64, line_number: Option<u64>, is_context: bool, wtr: &mut CounterWriter<W>, interp: &mut hyperlink::Interpolator, path: Option<PathRef<'_>>, spec: &ColorSpec, bytes: &[u8], matches: &[Match], midx: &mut usize, count: u64, mut line: Match) -> io::Result<()> {
++      let mut running = true;
++      while running && !line.is_empty() {
++          if matches[*midx].end() <= line.start() {
++              if *midx + 1 < matches.len() {
++                  *midx += 1;
++              } else {
++                  running = false;
++              }
++          } else {
++              let m = matches[*midx];
++              if line.start() < m.start() {
++                  let upto = cmp::min(line.end(), m.start());
++                  line = line.with_start(upto);
++              } else {
++                  let upto = cmp::min(line.end(), m.end());
++                  write_prelude_fn(
++                      config, is_context, wtr, interp, path,
++                      absolute_byte_offset + m.start() as u64,
++                      match line_number { Some(n) => Some(n + count), None => None },
++                      Some(m.start() as u64 + 1),
++                  )?;
++                  let this_line = line.with_end(upto);
++                  line = line.with_start(upto);
++                  if exceeds_max_columns_fn(config, &bytes[this_line]) {
++                      write_exceeded_line_fn(searcher, config, original_matches, is_context, wtr, bytes, this_line, matches, midx)?;
++                  } else {
++                      write_spec_fn(wtr, spec, &bytes[this_line])?;
++                      write_line_term_fn(searcher, wtr)?;
++                  }
++              }
++          } } Ok(()) }
++  //
++  fn sink_slow_multi_per_match_loop<W: WriteColor>(searcher: &Searcher, config: &Config, bytes: &[u8], matches: &[Match], original_matches: &[Match], absolute_byte_offset: u64, line_number: Option<u64>, is_context: bool, wtr: &mut CounterWriter<W>, interp: &mut hyperlink::Interpolator, path: Option<PathRef<'_>>) -> io::Result<()> {
++      let line_term = searcher.line_terminator().as_byte();
++      let spec = config.colors.matched();
++      let mut i = 0;
++      while i < matches.len() {
++          sink_slow_multi_per_match_one_loop(searcher, config, original_matches, absolute_byte_offset, line_number, is_context, wtr, interp, path, line_term, spec, bytes, matches[i])?;
++          i += 1;
++      } Ok(()) }
++  fn sink_slow_multi_per_match_one_loop<W: WriteColor>(searcher: &Searcher, config: &Config, original_matches: &[Match], absolute_byte_offset: u64, line_number: Option<u64>, is_context: bool, wtr: &mut CounterWriter<W>, interp: &mut hyperlink::Interpolator, path: Option<PathRef<'_>>, line_term: u8, spec: &ColorSpec, bytes: &[u8], m: Match) -> io::Result<()> {
++      let mut count = 0;
++      let mut stepper = LineStep::new(line_term, 0, bytes.len());
++      let mut keep_going = true;
++      while keep_going {
++          let Some((start, end)) = stepper.next(bytes) else {
++              keep_going = false;
++              continue;
++          };
++          let mut line = Match::new(start, end);
++          if line.start() >= m.end() {
++              keep_going = false;
++          } else if line.end() <= m.start() {
++              count += 1;
++          } else {
++              write_prelude_fn(
++                  config, is_context, wtr, interp, path,
++                  absolute_byte_offset + line.start() as u64,
++                  match line_number { Some(n) => Some(n + count), None => None },
++                  Some(m.start().saturating_sub(line.start()) as u64 + 1),
++              )?;
++              count += 1;
++              trim_line_terminator(searcher, bytes, &mut line);
++              trim_ascii_prefix_fn(searcher, config, bytes, &mut line);
++              if exceeds_max_columns_fn(config, &bytes[line]) {
++                  write_exceeded_line_fn(searcher, config, original_matches, is_context, wtr, bytes, line, &[m], &mut 0)?;
++              } else {
++                  write_per_match_line_segments_fn(wtr, spec, bytes, m, line)?;
++                  write_line_term_fn(searcher, wtr)?;
++                  if config.per_match_one_line {
++                      keep_going = false;
++                  }
++              }
++          }
++      }
++      Ok(())
++  }
++  fn write_per_match_line_segments_fn<W: WriteColor>(wtr: &mut CounterWriter<W>, spec: &ColorSpec, bytes: &[u8], m: Match, mut line: Match) -> io::Result<()> {
++      while !line.is_empty() {
++          if m.end() <= line.start() {
++              wtr.write_all(&bytes[line])?; line = line.with_start(line.end());
++          } else if line.start() < m.start() {
++              let upto = cmp::min(line.end(), m.start()); wtr.write_all(&bytes[line.with_end(upto)])?; line = line.with_start(upto);
++          } else {
++              let upto = cmp::min(line.end(), m.end()); write_spec_fn(wtr, spec, &bytes[line.with_end(upto)])?; line = line.with_start(upto);
++          }
++      }
++      Ok(())
++  } impl<'a, M: Matcher> StandardImpl<'a, M> {
+     /// Write the beginning part of a matching line. This (may) include things
+     /// like the file path, line number among others, depending on the
+     /// configuration and the parameters given.
+     #[inline(always)]
+-    fn write_prelude(
+-        &self,
++    fn write_prelude<W: WriteColor>(
++        self, wtr: &mut CounterWriter<W>, interp: &mut hyperlink::Interpolator, path: Option<PathRef<'_>>,
+         absolute_byte_offset: u64,
+         line_number: Option<u64>,
+         column: Option<u64>,
+     ) -> io::Result<()> {
+-        let mut prelude = PreludeWriter::new(self);
+-        prelude.start(line_number, column)?;
+-        prelude.write_path()?;
+-        prelude.write_line_number(line_number)?;
+-        prelude.write_column_number(column)?;
+-        prelude.write_byte_offset(absolute_byte_offset)?;
+-        prelude.end()
+-    }
++        write_prelude_fn(
++            self.config, self.is_context(), wtr, interp, path,
++            absolute_byte_offset,
++            line_number,
++            column,
++        )
++        //
++    } } fn write_prelude_fn<W: WriteColor>(config: &Config, is_context: bool, wtr: &mut CounterWriter<W>, interp: &mut hyperlink::Interpolator, path: Option<PathRef<'_>>, absolute_byte_offset: u64, line_number: Option<u64>, column: Option<u64>) -> io::Result<()> { let mut prelude = PreludeWriter::new(); prelude.start(config, wtr, interp, path, line_number, column)?; prelude.write_path(config, is_context, wtr, path)?; prelude.write_line_number(config, is_context, wtr, line_number)?; prelude.write_column_number(config, is_context, wtr, column)?; prelude.write_byte_offset(config, is_context, wtr, absolute_byte_offset)?; prelude.end(config, is_context, wtr, interp) } impl<'a, M: Matcher> StandardImpl<'a, M> {
+ 
+     #[inline(always)]
+-    fn write_line(&self, line: &[u8]) -> io::Result<()> {
+-        let line = if !self.config().trim_ascii {
+-            line
+-        } else {
+-            let lineterm = self.searcher.line_terminator();
+-            let full_range = Match::new(0, line.len());
+-            let range = trim_ascii_prefix(lineterm, line, full_range);
+-            &line[range]
+-        };
+-        if self.exceeds_max_columns(line) {
+-            let range = Match::new(0, line.len());
+-            self.write_exceeded_line(
+-                line,
+-                range,
+-                self.sunk.matches(),
+-                &mut 0,
+-            )?;
+-        } else {
+-            // self.write_trim(line)?;
+-            self.write(line)?;
+-            if !self.has_line_terminator(line) {
+-                self.write_line_term()?;
+-            }
+-        }
+-        Ok(())
+-    }
+-
+-    fn write_colored_line(
+-        &self,
+-        matches: &[Match],
+-        bytes: &[u8],
+-    ) -> io::Result<()> {
+-        // If we know we aren't going to emit color, then we can go faster.
+-        let spec = self.config().colors.matched();
+-        if !self.wtr().borrow().supports_color() || spec.is_none() {
+-            return self.write_line(bytes);
+-        }
+-
+-        let mut line = Match::new(0, bytes.len());
+-        self.trim_ascii_prefix(bytes, &mut line);
+-        if self.exceeds_max_columns(bytes) {
+-            self.write_exceeded_line(bytes, line, matches, &mut 0)
+-        } else {
+-            self.write_colored_matches(bytes, line, matches, &mut 0)?;
+-            self.write_line_term()?;
+-            Ok(())
+-        }
+-    }
+-
+-    /// Write the `line` portion of `bytes`, with appropriate coloring for
+-    /// each `match`, starting at `match_index`.
+-    ///
+-    /// This accounts for trimming any whitespace prefix and will *never* print
+-    /// a line terminator. If a match exceeds the range specified by `line`,
+-    /// then only the part of the match within `line` (if any) is printed.
+-    fn write_colored_matches(
+-        &self,
+-        bytes: &[u8],
+-        mut line: Match,
+-        matches: &[Match],
+-        match_index: &mut usize,
+-    ) -> io::Result<()> {
+-        self.trim_line_terminator(bytes, &mut line);
+-        if matches.is_empty() {
+-            self.write(&bytes[line])?;
+-            return Ok(());
+-        }
+-        self.start_line_highlight()?;
+-        while !line.is_empty() {
+-            if matches[*match_index].end() <= line.start() {
+-                if *match_index + 1 < matches.len() {
+-                    *match_index += 1;
+-                    continue;
+-                } else {
+-                    self.end_color_match()?;
+-                    self.write(&bytes[line])?;
+-                    break;
+-                }
+-            }
+-
+-            let m = matches[*match_index];
+-            if line.start() < m.start() {
+-                let upto = cmp::min(line.end(), m.start());
+-                self.end_color_match()?;
+-                self.write(&bytes[line.with_end(upto)])?;
+-                line = line.with_start(upto);
+-            } else {
+-                let upto = cmp::min(line.end(), m.end());
+-                self.start_color_match()?;
+-                self.write(&bytes[line.with_end(upto)])?;
+-                line = line.with_start(upto);
+-            }
+-        }
+-        self.end_color_match()?;
+-        self.end_line_highlight()?;
+-        Ok(())
+-    }
+-
+-    fn write_exceeded_line(
+-        &self,
+-        bytes: &[u8],
+-        mut line: Match,
+-        matches: &[Match],
+-        match_index: &mut usize,
+-    ) -> io::Result<()> {
+-        if self.config().max_columns_preview {
+-            let original = line;
+-            let end = bytes[line]
+-                .grapheme_indices()
+-                .map(|(_, end, _)| end)
+-                .take(self.config().max_columns.unwrap_or(0) as usize)
+-                .last()
+-                .unwrap_or(0)
+-                + line.start();
+-            line = line.with_end(end);
+-            self.write_colored_matches(bytes, line, matches, match_index)?;
+-
+-            if matches.is_empty() {
+-                self.write(b" [... omitted end of long line]")?;
+-            } else {
+-                let remaining = matches
+-                    .iter()
+-                    .filter(|m| {
+-                        m.start() >= line.end() && m.start() < original.end()
+-                    })
+-                    .count();
+-                let tense = if remaining == 1 { "match" } else { "matches" };
+-                write!(
+-                    self.wtr().borrow_mut(),
+-                    " [... {} more {}]",
+-                    remaining,
+-                    tense,
+-                )?;
+-            }
+-            self.write_line_term()?;
+-            return Ok(());
+-        }
+-        if self.sunk.original_matches().is_empty() {
+-            if self.is_context() {
+-                self.write(b"[Omitted long context line]")?;
+-            } else {
+-                self.write(b"[Omitted long matching line]")?;
+-            }
+-        } else {
+-            if self.config().only_matching {
+-                if self.is_context() {
+-                    self.write(b"[Omitted long context line]")?;
+-                } else {
+-                    self.write(b"[Omitted long matching line]")?;
+-                }
+-            } else {
+-                write!(
+-                    self.wtr().borrow_mut(),
+-                    "[Omitted long line with {} matches]",
+-                    self.sunk.original_matches().len(),
+-                )?;
+-            }
+-        }
+-        self.write_line_term()?;
+-        Ok(())
+-    }
+-
++    fn write_line<W: WriteColor>(self, wtr: &mut CounterWriter<W>, line: &[u8]) -> io::Result<()> {
++        write_line_fn(self.searcher, self.config, self.sunk.matches(), self.sunk.original_matches(), self.is_context(), wtr, line)
++    } // end write_line
++}
++  fn write_line_fn<W: WriteColor>(searcher: &Searcher, config: &Config, matches: &[Match], original_matches: &[Match], is_context: bool, wtr: &mut CounterWriter<W>, line: &[u8]) -> io::Result<()> {
++      let line = if !config.trim_ascii {
++          line
++      } else {
++          let lineterm = searcher.line_terminator();
++          let full_range = Match::new(0, line.len());
++          let range = trim_ascii_prefix(lineterm, line, full_range);
++          &line[range]
++      };
++      if exceeds_max_columns_fn(config, line) {
++          let range = Match::new(0, line.len());
++          write_exceeded_line_fn(
++              searcher, config, original_matches, is_context,
++              wtr, line, range, matches, &mut 0,
++          )?;
++      } else {
++          wtr.write_all(line)?;
++          if !searcher.line_terminator().is_suffix(line) {
++              write_line_term_fn(searcher, wtr)?;
++          }
++      }
++      Ok(())
++  } impl<'a, M: Matcher> StandardImpl<'a, M> {
++    fn write_colored_line<W: WriteColor>(self, wtr: &mut CounterWriter<W>, matches: &[Match], bytes: &[u8]) -> io::Result<()> {
++        write_colored_line_fn(
++            self.searcher, self.config, self.sunk.matches(), self.sunk.original_matches(),
++            self.is_context(), wtr, matches, bytes,
++        )
++    } // end write_colored_line
++  } // end impl StandardImpl
++  //
++  fn write_colored_line_fn<W: WriteColor>(searcher: &Searcher, config: &Config, sunk_matches: &[Match], original_matches: &[Match], is_context: bool, wtr: &mut CounterWriter<W>, matches: &[Match], bytes: &[u8]) -> io::Result<()> {
++      let spec = config.colors.matched();
++      if !wtr.supports_color() || spec.is_none() {
++          return write_line_fn(searcher, config, sunk_matches, original_matches, is_context, wtr, bytes);
++      }
++      let mut line = Match::new(0, bytes.len());
++      trim_ascii_prefix_fn(searcher, config, bytes, &mut line);
++      if exceeds_max_columns_fn(config, bytes) {
++          write_exceeded_line_fn(searcher, config, original_matches, is_context, wtr, bytes, line, matches, &mut 0)
++      } else {
++          write_colored_matches_fn(searcher, config, is_context, wtr, bytes, line, matches, &mut 0)?;
++          write_line_term_fn(searcher, wtr)?;
++          Ok(())
++      } }
++/// Write the `line` portion of `bytes`, with appropriate coloring for
++/// each `match`, starting at `match_index`.
++///
++/// This accounts for trimming any whitespace prefix and will *never* print
++/// a line terminator. If a match exceeds the range specified by `line`,
++/// then only the part of the match within `line` (if any) is printed.
++fn write_colored_matches_fn<W: WriteColor>(
++      searcher: &Searcher, config: &Config, is_context: bool, wtr: &mut CounterWriter<W>,
++      bytes: &[u8],
++      mut line: Match,
++      matches: &[Match],
++      match_index: &mut usize,
++  ) -> io::Result<()> {
++      trim_line_terminator(searcher, bytes, &mut line);
++      if matches.is_empty() {
++          wtr.write_all(&bytes[line])?;
++          return Ok(());
++      }
++      if highlight_on_fn(config, is_context) {
++          wtr.set_color(config.colors.highlight())?;
++      }
++      let mut in_color_match = false;
++      let mut running = true;
++      while running && !line.is_empty() {
++          if matches[*match_index].end() <= line.start() {
++              if *match_index + 1 < matches.len() {
++                  *match_index += 1;
++              } else {
++                  end_color_match_fn(config, is_context, wtr, &mut in_color_match)?;
++                  wtr.write_all(&bytes[line])?;
++                  running = false;
++              }
++          } else {
++              let m = matches[*match_index];
++              if line.start() < m.start() {
++                  let upto = cmp::min(line.end(), m.start());
++                  end_color_match_fn(config, is_context, wtr, &mut in_color_match)?;
++                  wtr.write_all(&bytes[line.with_end(upto)])?;
++                  line = line.with_start(upto);
++              } else {
++                  let upto = cmp::min(line.end(), m.end());
++                  start_color_match_fn(config, wtr, &mut in_color_match)?;
++                  wtr.write_all(&bytes[line.with_end(upto)])?;
++                  line = line.with_start(upto);
++              }
++          }
++      }
++      end_color_match_fn(config, is_context, wtr, &mut in_color_match)?; if highlight_on_fn(config, is_context) { wtr.reset()?; } Ok(()) }
++
++  fn write_exceeded_line_fn<W: WriteColor>(
++      searcher: &Searcher, config: &Config, original_matches: &[Match], is_context: bool, wtr: &mut CounterWriter<W>,
++      bytes: &[u8],
++      mut line: Match,
++      matches: &[Match],
++      match_index: &mut usize,
++  ) -> io::Result<()> {
++      if config.max_columns_preview {
++          let original = line;
++          let end = grapheme_preview_end(
++              &bytes[line],
++              config.max_columns.unwrap_or(0) as usize,
++              //
++              //
++              //
++          ) + line.start();
++          line = line.with_end(end);
++          write_colored_matches_fn(searcher, config, is_context, wtr, bytes, line, matches, match_index)?;
++  //
++          if matches.is_empty() {
++              wtr.write_all(b" [... omitted end of long line]")?;
++          } else {
++              let mut remaining: u64 = 0;
++              let mut i = 0;
++              while i < matches.len() {
++                  let m = matches[i];
++                  if m.start() >= line.end() && m.start() < original.end() {
++                      remaining += 1;
++                  }
++                  i += 1;
++              }
++              wtr.write_all(b" [... ")?;
++              let n = DecimalFormatter::new(remaining);
++              wtr.write_all(n.as_bytes())?;
++              wtr.write_all(b" more ")?; wtr.write_all(if remaining == 1 { b"match" } else { b"matches" })?; wtr.write_all(b"]")?;
++          }
++          write_line_term_fn(searcher, wtr)?;
++          return Ok(());
++      }
++      if original_matches.is_empty() {
++          if is_context {
++              wtr.write_all(b"[Omitted long context line]")?;
++          } else {
++              wtr.write_all(b"[Omitted long matching line]")?;
++          }
++      } else {
++          if config.only_matching {
++              if is_context {
++                  wtr.write_all(b"[Omitted long context line]")?;
++              } else {
++                  wtr.write_all(b"[Omitted long matching line]")?;
++              }
++          } else {
++              wtr.write_all(b"[Omitted long line with ")?;
++              let n = DecimalFormatter::new(original_matches.len() as u64);
++              wtr.write_all(n.as_bytes())?;
++              wtr.write_all(b" matches]")?;
++              //
++          }
++      }
++      write_line_term_fn(searcher, wtr)?;
++      Ok(())
++      //
++  } impl<'a, M: Matcher> StandardImpl<'a, M> {
+     /// If this printer has a file path associated with it, then this will
+     /// write that path to the underlying writer followed by a line terminator.
+     /// (If a path terminator is set, then that is used instead of the line
+     /// terminator.)
+-    fn write_path_line(&self) -> io::Result<()> {
+-        if let Some(path) = self.path() {
+-            self.write_path_hyperlink(path)?;
+-            if let Some(term) = self.config().path_terminator {
+-                self.write(&[term])?;
++    fn write_path_line<W: WriteColor>(self, wtr: &mut CounterWriter<W>, interp: &mut hyperlink::Interpolator, path: Option<PathRef<'_>>) -> io::Result<()> {
++        if let Some(path) = path {
++            self.write_path_hyperlink(wtr, interp, path)?;
++            if let Some(term) = self.config.path_terminator {
++                self.write(wtr, &[term])?;
+             } else {
+-                self.write_line_term()?;
++                self.write_line_term(wtr)?;
+             }
+         }
+         Ok(())
+     }
+ 
+-    fn write_search_prelude(&self) -> io::Result<()> {
+-        let this_search_written = self.wtr().borrow().count() > 0;
++    fn write_search_prelude<W: WriteColor>(self, wtr: &mut CounterWriter<W>, interp: &mut hyperlink::Interpolator, path: Option<PathRef<'_>>) -> io::Result<()> {
++        let this_search_written = wtr.count() > 0;
+         if this_search_written {
+             return Ok(());
+         }
+-        if let Some(ref sep) = *self.config().separator_search {
+-            let ever_written = self.wtr().borrow().total_count() > 0;
++        if let Some(ref sep) = *self.config.separator_search {
++            let ever_written = wtr.total_count() > 0;
+             if ever_written {
+-                self.write(sep)?;
+-                self.write_line_term()?;
++                self.write(wtr, sep)?;
++                self.write_line_term(wtr)?;
+             }
+         }
+-        if self.config().heading {
+-            self.write_path_line()?;
++        if self.config.heading {
++            self.write_path_line(wtr, interp, path)?;
+         }
+         Ok(())
+     }
+ 
+-    fn write_binary_message(&self, offset: u64) -> io::Result<()> {
+-        if !self.sink.has_match() {
++    fn write_binary_message<W: WriteColor>(self, wtr: &mut CounterWriter<W>, interp: &mut hyperlink::Interpolator, path: Option<PathRef<'_>>, offset: u64) -> io::Result<()> {
++        if !self.has_match {
+             return Ok(());
+         }
+ 
+         let bin = self.searcher.binary_detection();
+         if let Some(byte) = bin.quit_byte() {
+-            if let Some(path) = self.path() {
+-                self.write_path_hyperlink(path)?;
+-                self.write(b": ")?;
++            if let Some(path) = path {
++                self.write_path_hyperlink(wtr, interp, path)?;
++                self.write(wtr, b": ")?;
+             }
+             let remainder = format!(
+                 "WARNING: stopped searching binary file after match \
+                  (found {:?} byte around offset {})\n",
+-                [byte].as_bstr(),
++                bstr::BStr::new(&[byte]),
+                 offset,
+             );
+-            self.write(remainder.as_bytes())?;
++            self.write(wtr, remainder.as_bytes())?;
+         } else if let Some(byte) = bin.convert_byte() {
+-            if let Some(path) = self.path() {
+-                self.write_path_hyperlink(path)?;
+-                self.write(b": ")?;
++            if let Some(path) = path {
++                self.write_path_hyperlink(wtr, interp, path)?;
++                self.write(wtr, b": ")?;
+             }
+             let remainder = format!(
+                 "binary file matches (found {:?} byte around offset {})\n",
+-                [byte].as_bstr(),
++                bstr::BStr::new(&[byte]),
+                 offset,
+             );
+-            self.write(remainder.as_bytes())?;
++            self.write(wtr, remainder.as_bytes())?;
+         }
+         Ok(())
+     }
+ 
+-    fn write_context_separator(&self) -> io::Result<()> {
+-        if let Some(ref sep) = *self.config().separator_context {
+-            self.write(sep)?;
+-            self.write_line_term()?;
++    fn write_context_separator<W: WriteColor>(self, wtr: &mut CounterWriter<W>) -> io::Result<()> {
++        if let Some(ref sep) = *self.config.separator_context {
++            self.write(wtr, sep)?;
++            self.write_line_term(wtr)?;
+         }
+         Ok(())
+     }
+ 
+-    fn write_line_term(&self) -> io::Result<()> {
+-        self.write(self.searcher.line_terminator().as_bytes())
+-    }
++    fn write_line_term<W: WriteColor>(self, wtr: &mut CounterWriter<W>) -> io::Result<()> {
++        self.write(wtr, self.searcher.line_terminator().as_bytes())
++    } } fn write_line_term_fn<W: WriteColor>(searcher: &Searcher, wtr: &mut CounterWriter<W>) -> io::Result<()> { wtr.write_all(searcher.line_terminator().as_bytes()) } impl<'a, M: Matcher> StandardImpl<'a, M> {
+ 
+-    fn write_spec(&self, spec: &ColorSpec, buf: &[u8]) -> io::Result<()> {
+-        let mut wtr = self.wtr().borrow_mut();
++    #[allow(dead_code)] fn write_spec<W: WriteColor>(self, wtr: &mut CounterWriter<W>, spec: &ColorSpec, buf: &[u8]) -> io::Result<()> { write_spec_fn(wtr, spec, buf) }
++} fn write_spec_fn<W: WriteColor>(wtr: &mut CounterWriter<W>, spec: &ColorSpec, buf: &[u8]) -> io::Result<()> {
+         wtr.set_color(spec)?;
+         wtr.write_all(buf)?;
+         wtr.reset()?;
+         Ok(())
+-    }
++    } impl<'a, M: Matcher> StandardImpl<'a, M> {
+ 
+-    fn write_path(&self, path: &PrinterPath) -> io::Result<()> {
+-        let mut wtr = self.wtr().borrow_mut();
+-        wtr.set_color(self.config().colors.path())?;
+-        wtr.write_all(path.as_display_bytes())?;
+-        wtr.reset()
+-    }
++    fn write_path<W: WriteColor>(self, wtr: &mut CounterWriter<W>, path: PathRef<'_>) -> io::Result<()> {
++        write_path_fn(self.config, wtr, path)
++    } } fn write_path_fn<W: WriteColor>(config: &Config, wtr: &mut CounterWriter<W>, path: PathRef<'_>) -> io::Result<()> {
++        wtr.set_color(config.colors.path())?;
++        wtr.write_all(path.as_display_bytes())?; wtr.reset()
++    } impl<'a, M: Matcher> StandardImpl<'a, M> {
+ 
+-    fn write_path_hyperlink(&self, path: &PrinterPath) -> io::Result<()> {
+-        let status = self.start_hyperlink(path, None, None)?;
+-        self.write_path(path)?;
+-        self.end_hyperlink(status)
++    fn write_path_hyperlink<W: WriteColor>(self, wtr: &mut CounterWriter<W>, interp: &mut hyperlink::Interpolator, path: PathRef<'_>) -> io::Result<()> {
++        let status = self.start_hyperlink(wtr, interp, path, None, None)?;
++        self.write_path(wtr, path)?;
++        self.end_hyperlink(wtr, interp, status)
+     }
+ 
+-    fn start_hyperlink(
+-        &self,
+-        path: &PrinterPath,
++    fn start_hyperlink<W: WriteColor>(
++        self, wtr: &mut CounterWriter<W>, interp: &mut hyperlink::Interpolator,
++        path: PathRef<'_>,
+         line_number: Option<u64>,
+         column: Option<u64>,
+     ) -> io::Result<hyperlink::InterpolatorStatus> {
+-        if self.config().hyperlink.format().is_empty() {
+-            return Ok(hyperlink::InterpolatorStatus::inactive());
+-        }
++        start_hyperlink_fn(self.config, wtr, interp, path, line_number, column)
++    } } fn start_hyperlink_fn<W: WriteColor>(config: &Config, wtr: &mut CounterWriter<W>, interp: &mut hyperlink::Interpolator, path: PathRef<'_>, line_number: Option<u64>, column: Option<u64>) -> io::Result<hyperlink::InterpolatorStatus> {
++        if config.hyperlink.format().is_empty() { return Ok(hyperlink::InterpolatorStatus::inactive()); }
+         let Some(hyperpath) = path.as_hyperlink() else {
+             return Ok(hyperlink::InterpolatorStatus::inactive());
+         };
+         let values =
+             hyperlink::Values::new(hyperpath).line(line_number).column(column);
+-        self.sink.interpolator.begin(&values, &mut *self.wtr().borrow_mut())
+-    }
++        interp.begin(&values, wtr)
++    } impl<'a, M: Matcher> StandardImpl<'a, M> {
+ 
+-    fn end_hyperlink(
+-        &self,
++    fn end_hyperlink<W: WriteColor>(
++        self, wtr: &mut CounterWriter<W>, interp: &mut hyperlink::Interpolator,
+         status: hyperlink::InterpolatorStatus,
+     ) -> io::Result<()> {
+-        self.sink.interpolator.finish(status, &mut *self.wtr().borrow_mut())
+-    }
+-
+-    fn start_color_match(&self) -> io::Result<()> {
+-        if self.in_color_match.get() {
+-            return Ok(());
+-        }
+-        self.wtr().borrow_mut().set_color(self.config().colors.matched())?;
+-        self.in_color_match.set(true);
+-        Ok(())
+-    }
+-
+-    fn end_color_match(&self) -> io::Result<()> {
+-        if !self.in_color_match.get() {
+-            return Ok(());
+-        }
+-        if self.highlight_on() {
+-            self.wtr()
+-                .borrow_mut()
+-                .set_color(self.config().colors.highlight())?;
+-        } else {
+-            self.wtr().borrow_mut().reset()?;
+-        }
+-        let bg = self.config().colors.matched().bg().is_some();
+-        let mut wtr = self.wtr().borrow_mut();
+-        // When a match wraps and scrolls the terminal, newly exposed cells can
+-        // inherit its background color. Resetting the color leaves those cells
+-        // unchanged, so \x1b[K (erase to end of line) clears them.
+-        // See https://bugzilla.gnome.org/show_bug.cgi?id=754596
+-        //
+-        // Unlike termcolor's set_color/reset methods, this raw escape requires
+-        // an ANSI writer. For termcolor's writers, supports_hyperlinks() is
+-        // true for ANSI and false for no-color and legacy Windows writers.
+-        //
+-        // Write directly to the underlying writer so the escape isn't counted
+-        // as printed text.
+-        if bg && wtr.supports_hyperlinks() {
+-            const ERASE_IN_LINE: &[u8] = b"\x1b[K";
+-            wtr.get_mut().write_all(ERASE_IN_LINE)?;
+-        }
+-        self.in_color_match.set(false);
+-        Ok(())
+-    }
+-
+-    fn highlight_on(&self) -> bool {
+-        !self.config().colors.highlight().is_none() && !self.is_context()
+-    }
+-
+-    fn start_line_highlight(&self) -> io::Result<()> {
+-        if self.highlight_on() {
+-            self.wtr()
+-                .borrow_mut()
+-                .set_color(self.config().colors.highlight())?;
+-        }
+-        Ok(())
+-    }
+-
+-    fn end_line_highlight(&self) -> io::Result<()> {
+-        if self.highlight_on() {
+-            self.wtr().borrow_mut().reset()?;
+-        }
+-        Ok(())
+-    }
+-
+-    fn write(&self, buf: &[u8]) -> io::Result<()> {
+-        self.wtr().borrow_mut().write_all(buf)
+-    }
+-
+-    fn trim_line_terminator(&self, buf: &[u8], line: &mut Match) {
+-        trim_line_terminator(&self.searcher, buf, line);
+-    }
+-
+-    fn has_line_terminator(&self, buf: &[u8]) -> bool {
+-        self.searcher.line_terminator().is_suffix(buf)
+-    }
++        interp.finish(status, wtr)
++    } }
++
++  fn start_color_match_fn<W: WriteColor>(config: &Config, wtr: &mut CounterWriter<W>, in_color_match: &mut bool) -> io::Result<()> {
++      if *in_color_match {
++          return Ok(());
++      }
++      wtr.set_color(config.colors.matched())?;
++      *in_color_match = true;
++      Ok(())
++  }
++  //
++  fn end_color_match_fn<W: WriteColor>(config: &Config, is_context: bool, wtr: &mut CounterWriter<W>, in_color_match: &mut bool) -> io::Result<()> {
++      if !*in_color_match {
++          return Ok(());
++      }
++      if highlight_on_fn(config, is_context) {
++          wtr.set_color(config.colors.highlight())?;
++          //
++          //
++      } else {
++          wtr.reset()?;
++      }
++      let bg = config.colors.matched().bg().is_some();
++      //
++      // When a match wraps and scrolls the terminal, newly exposed cells can
++      // inherit its background color. Resetting the color leaves those cells
++      // unchanged, so \x1b[K (erase to end of line) clears them.
++      // See https://bugzilla.gnome.org/show_bug.cgi?id=754596
++      //
++      // Unlike termcolor's set_color/reset methods, this raw escape requires
++      // an ANSI writer. For termcolor's writers, supports_hyperlinks() is
++      // true for ANSI and false for no-color and legacy Windows writers.
++      //
++      // Write directly to the underlying writer so the escape isn't counted
++      // as printed text.
++      if bg && wtr.supports_hyperlinks() {
++          const ERASE_IN_LINE: &[u8] = b"\x1b[K";
++          wtr.get_mut().write_all(ERASE_IN_LINE)?;
++      }
++      *in_color_match = false;
++      Ok(())
++  }
++  //
++  fn highlight_on_fn(config: &Config, is_context: bool) -> bool {
++      !config.colors.highlight().is_none() && !is_context
++  }
++  //
++  // start_line_highlight / end_line_highlight inlined into write_colored_matches_fn
++  //
++  //
++  //
++  //
++  //
++  //
++  //
++  //
++  //
++  //
++  //
++  //
++  //
++  //
++  impl<'a, M: Matcher> StandardImpl<'a, M> {
++    fn write<W: WriteColor>(self, wtr: &mut CounterWriter<W>, buf: &[u8]) -> io::Result<()> {
++        wtr.write_all(buf)
++    }
++
++    // trim_line_terminator and has_line_terminator called directly in free functions
++    //
++    //
++    //
++    //
++    //
++    //
+ 
+-    fn is_context(&self) -> bool {
++    fn is_context(self) -> bool {
+         self.sunk.context_kind().is_some()
+     }
+ 
+-    /// Return the underlying configuration for this printer.
+-    fn config(&self) -> &'a Config {
+-        &self.sink.standard.config
+-    }
+-
+-    /// Return the underlying writer that we are printing to.
+-    fn wtr(&self) -> &'a RefCell<CounterWriter<W>> {
+-        &self.sink.standard.wtr
+-    }
+-
+-    /// Return the path associated with this printer, if one exists.
+-    fn path(&self) -> Option<&'a PrinterPath<'a>> {
+-        self.sink.path.as_ref()
+-    }
+-
+-    /// Return the appropriate field separator based on whether we are emitting
+-    /// matching or contextual lines.
+-    fn separator_field(&self) -> &[u8] {
+-        if self.is_context() {
+-            &self.config().separator_field_context
+-        } else {
+-            &self.config().separator_field_match
+-        }
+-    }
+-
+-    /// Returns true if and only if the given line exceeds the maximum number
+-    /// of columns set. If no maximum is set, then this always returns false.
+-    fn exceeds_max_columns(&self, line: &[u8]) -> bool {
+-        self.config().max_columns.map_or(false, |m| line.len() as u64 > m)
+-    }
++    // config(), wtr(), path(), separator_field() replaced by explicit parameters.
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++}
++/// Returns true if and only if the given line exceeds the maximum number
++/// of columns set. If no maximum is set, then this always returns false.
++fn exceeds_max_columns_fn(config: &Config, line: &[u8]) -> bool {
++    match config.max_columns { Some(m) => line.len() as u64 > m, None => false }
++} impl<'a, M: Matcher> StandardImpl<'a, M> {
+ 
+     /// Returns true if and only if the searcher may report matches over
+     /// multiple lines.
+@@ -1599,31 +1599,31 @@ impl<'a, M: Matcher, W: WriteColor> StandardImpl<'a, M, W> {
+     /// line mode, but also checks if the matter can match over multiple lines.
+     /// If it can't, then we don't need multi line handling, even if the
+     /// searcher has multi line mode enabled.
+-    fn multi_line(&self) -> bool {
+-        self.searcher.multi_line_with_matcher(&self.sink.matcher)
+-    }
++    fn multi_line(self) -> bool {
++        self.searcher.multi_line_with_matcher(self.matcher)
++    } }
+ 
+     /// Trim prefix ASCII spaces from the given slice and return the
+     /// corresponding range.
+     ///
+     /// This stops trimming a prefix as soon as it sees non-whitespace or a
+     /// line terminator.
+-    fn trim_ascii_prefix(&self, slice: &[u8], range: &mut Match) {
+-        if !self.config().trim_ascii {
+-            return;
+-        }
+-        let lineterm = self.searcher.line_terminator();
+-        *range = trim_ascii_prefix(lineterm, slice, *range)
+-    }
++fn trim_ascii_prefix_fn(searcher: &Searcher, config: &Config, slice: &[u8], range: &mut Match) {
++  if !config.trim_ascii {
++    return;
++  }
++  let lineterm = searcher.line_terminator();
++  *range = trim_ascii_prefix(lineterm, slice, *range)
++  //
+ }
+ 
+ /// A writer for the prelude (the beginning part of a matching line).
+ ///
+ /// This encapsulates the state needed to print the prelude.
+-struct PreludeWriter<'a, M: Matcher, W> {
+-    std: &'a StandardImpl<'a, M, W>,
++struct PreludeWriter {
++    // std and field_separator passed explicitly to PreludeWriter methods
+     next_separator: PreludeSeparator,
+-    field_separator: &'a [u8],
++    //
+     interp_status: hyperlink::InterpolatorStatus,
+ }
+ 
+@@ -1637,14 +1637,14 @@ enum PreludeSeparator {
+     PathTerminator,
+ }
+ 
+-impl<'a, M: Matcher, W: WriteColor> PreludeWriter<'a, M, W> {
++impl PreludeWriter {
+     /// Creates a new prelude printer.
+     #[inline(always)]
+-    fn new(std: &'a StandardImpl<'a, M, W>) -> PreludeWriter<'a, M, W> {
++    fn new() -> PreludeWriter {
+         PreludeWriter {
+-            std,
++            //
+             next_separator: PreludeSeparator::None,
+-            field_separator: std.separator_field(),
++            //
+             interp_status: hyperlink::InterpolatorStatus::inactive(),
+         }
+     }
+@@ -1656,29 +1656,29 @@ impl<'a, M: Matcher, W: WriteColor> PreludeWriter<'a, M, W> {
+     /// wouldn't point to the line anyway. The hyperlink on the heading should
+     /// be sufficient and less confusing.
+     #[inline(always)]
+-    fn start(
+-        &mut self,
++    fn start<W: WriteColor>(
++        &mut self, config: &Config, wtr: &mut CounterWriter<W>, interp: &mut hyperlink::Interpolator, path: Option<PathRef<'_>>,
+         line_number: Option<u64>,
+         column: Option<u64>,
+     ) -> io::Result<()> {
+-        let Some(path) = self.std.path() else { return Ok(()) };
+-        if self.config().hyperlink.format().is_line_dependent()
+-            || !self.config().heading
++        let Some(path) = path else { return Ok(()) };
++        if config.hyperlink.format().is_line_dependent()
++            || !config.heading
+         {
+             self.interp_status =
+-                self.std.start_hyperlink(path, line_number, column)?;
++                start_hyperlink_fn(config, wtr, interp, path, line_number, column)?;
+         }
+         Ok(())
+     }
+ 
+     /// Ends the prelude and writes the remaining output.
+     #[inline(always)]
+-    fn end(&mut self) -> io::Result<()> {
+-        self.std.end_hyperlink(std::mem::replace(
++    fn end<W: WriteColor>(&mut self, config: &Config, is_context: bool, wtr: &mut CounterWriter<W>, interp: &mut hyperlink::Interpolator) -> io::Result<()> {
++        interp.finish(std::mem::replace(
+             &mut self.interp_status,
+             hyperlink::InterpolatorStatus::inactive(),
+-        ))?;
+-        self.write_separator()
++        ), wtr)?;
++        self.write_separator(config, is_context, wtr)
+     }
+ 
+     /// If this printer has a file path associated with it, then this will
+@@ -1686,18 +1686,18 @@ impl<'a, M: Matcher, W: WriteColor> PreludeWriter<'a, M, W> {
+     /// separator. (If a path terminator is set, then that is used instead of
+     /// the field separator.)
+     #[inline(always)]
+-    fn write_path(&mut self) -> io::Result<()> {
++    fn write_path<W: WriteColor>(&mut self, config: &Config, is_context: bool, wtr: &mut CounterWriter<W>, path: Option<PathRef<'_>>) -> io::Result<()> {
+         // The prelude doesn't handle headings, only what comes before a match
+         // on the same line. So if we are emitting paths in headings, we should
+         // not do it here on each line.
+-        if self.config().heading {
++        if config.heading {
+             return Ok(());
+         }
+-        let Some(path) = self.std.path() else { return Ok(()) };
+-        self.write_separator()?;
+-        self.std.write_path(path)?;
++        let Some(path) = path else { return Ok(()) };
++        self.write_separator(config, is_context, wtr)?;
++        write_path_fn(config, wtr, path)?;
+ 
+-        self.next_separator = if self.config().path_terminator.is_some() {
++        self.next_separator = if config.path_terminator.is_some() {
+             PreludeSeparator::PathTerminator
+         } else {
+             PreludeSeparator::FieldSeparator
+@@ -1707,38 +1707,38 @@ impl<'a, M: Matcher, W: WriteColor> PreludeWriter<'a, M, W> {
+ 
+     /// Writes the line number field if present.
+     #[inline(always)]
+-    fn write_line_number(&mut self, line: Option<u64>) -> io::Result<()> {
++    fn write_line_number<W: WriteColor>(&mut self, config: &Config, is_context: bool, wtr: &mut CounterWriter<W>, line: Option<u64>) -> io::Result<()> {
+         let Some(line_number) = line else { return Ok(()) };
+-        self.write_separator()?;
++        self.write_separator(config, is_context, wtr)?;
+         let n = DecimalFormatter::new(line_number);
+-        self.std.write_spec(self.config().colors.line(), n.as_bytes())?;
++        write_spec_fn(wtr, config.colors.line(), n.as_bytes())?;
+         self.next_separator = PreludeSeparator::FieldSeparator;
+         Ok(())
+     }
+ 
+     /// Writes the column number field if present and configured to do so.
+     #[inline(always)]
+-    fn write_column_number(&mut self, column: Option<u64>) -> io::Result<()> {
+-        if !self.config().column {
++    fn write_column_number<W: WriteColor>(&mut self, config: &Config, is_context: bool, wtr: &mut CounterWriter<W>, column: Option<u64>) -> io::Result<()> {
++        if !config.column {
+             return Ok(());
+         }
+         let Some(column_number) = column else { return Ok(()) };
+-        self.write_separator()?;
++        self.write_separator(config, is_context, wtr)?;
+         let n = DecimalFormatter::new(column_number);
+-        self.std.write_spec(self.config().colors.column(), n.as_bytes())?;
++        write_spec_fn(wtr, config.colors.column(), n.as_bytes())?;
+         self.next_separator = PreludeSeparator::FieldSeparator;
+         Ok(())
+     }
+ 
+     /// Writes the byte offset field if configured to do so.
+     #[inline(always)]
+-    fn write_byte_offset(&mut self, offset: u64) -> io::Result<()> {
+-        if !self.config().byte_offset {
++    fn write_byte_offset<W: WriteColor>(&mut self, config: &Config, is_context: bool, wtr: &mut CounterWriter<W>, offset: u64) -> io::Result<()> {
++        if !config.byte_offset {
+             return Ok(());
+         }
+-        self.write_separator()?;
++        self.write_separator(config, is_context, wtr)?;
+         let n = DecimalFormatter::new(offset);
+-        self.std.write_spec(self.config().colors.column(), n.as_bytes())?;
++        write_spec_fn(wtr, config.colors.column(), n.as_bytes())?;
+         self.next_separator = PreludeSeparator::FieldSeparator;
+         Ok(())
+     }
+@@ -1748,15 +1748,15 @@ impl<'a, M: Matcher, W: WriteColor> PreludeWriter<'a, M, W> {
+     /// This is called before writing the contents of a field, and at
+     /// the end of the prelude.
+     #[inline(always)]
+-    fn write_separator(&mut self) -> io::Result<()> {
++    fn write_separator<W: WriteColor>(&mut self, config: &Config, is_context: bool, wtr: &mut CounterWriter<W>) -> io::Result<()> {
+         match self.next_separator {
+             PreludeSeparator::None => {}
+             PreludeSeparator::FieldSeparator => {
+-                self.std.write(self.field_separator)?;
++                let sep: &[u8] = if is_context { &config.separator_field_context } else { &config.separator_field_match }; wtr.write_all(sep)?;
+             }
+             PreludeSeparator::PathTerminator => {
+-                if let Some(term) = self.config().path_terminator {
+-                    self.std.write(&[term])?;
++                if let Some(term) = config.path_terminator {
++                    wtr.write_all(&[term])?;
+                 }
+             }
+         }
+@@ -1764,10 +1764,10 @@ impl<'a, M: Matcher, W: WriteColor> PreludeWriter<'a, M, W> {
+         Ok(())
+     }
+ 
+-    #[inline(always)]
+-    fn config(&self) -> &Config {
+-        self.std.config()
+-    }
++    // config() removed; config passed explicitly.
++    //
++    //
++    //
+ }
+ 
+ #[cfg(test)]

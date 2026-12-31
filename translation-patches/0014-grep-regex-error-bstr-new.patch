@@ -1,0 +1,40 @@
+Translation patch: grep_regex::error::{impl core::fmt::Display for grep_regex::error::Error}::fmt
+
+Change: Replace `use bstr::ByteSlice;` and `[byte].as_bstr()` with `use bstr::BStr;` and `BStr::new(&[byte])` in `Error::fmt`.
+Why: Clears Lean 4.35 `impl_def: could not resolve recursive fields: [as_bstr]` on external trait default method `bstr::ext_slice::ByteSlice::as_bstr.default`. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: `ByteSlice::as_bstr(&[byte])` is literally defined in `bstr` as `BStr::new(self.as_bytes())`; produces identical `&BStr` and identical `Display` output.
+Classification: B
+Obligations: Confirm `BStr::new(&[byte])` equals `[byte].as_bstr()` in `Error::fmt` under the recorded Observer set.
+Evidence: equivalence-gate/0014-grep-regex-error-bstr-new.md
+Independent: yes
+
+diff --git a/crates/regex/src/error.rs b/crates/regex/src/error.rs
+index a75f1f5..1830cd7 100644
+--- a/crates/regex/src/error.rs
++++ b/crates/regex/src/error.rs
+@@ -68,7 +68,7 @@ impl std::error::Error for Error {}
+ 
+ impl std::fmt::Display for Error {
+     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+-        use bstr::ByteSlice;
++        use bstr::BStr;
+ 
+         match self.kind {
+             ErrorKind::Regex(ref s) => write!(f, "{}", s),
+@@ -79,14 +79,14 @@ impl std::fmt::Display for Error {
+                 write!(
+                     f,
+                     "line terminators must be ASCII, but {byte:?} is not",
+-                    byte = [byte].as_bstr(),
++                    byte = BStr::new(&[byte]),
+                 )
+             }
+             ErrorKind::Banned(byte) => {
+                 write!(
+                     f,
+                     "pattern contains {byte:?} but it is impossible to match",
+-                    byte = [byte].as_bstr(),
++                    byte = BStr::new(&[byte]),
+                 )
+             }
+         }

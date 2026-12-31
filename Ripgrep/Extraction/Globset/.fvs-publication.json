@@ -1,0 +1,8 @@
+{
+  "schema": "fvs-extract-patches/publication",
+  "version": 1,
+  "files": {
+    "Globset.lean": "8d2da86b5d0b5d5f6dc5d1e8813daf9a1e0596a6a55402fc4d3e6a314e393503",
+    "translation.json": "10a32c6a041798cf99d78113b9ea4ec4c94b78a19d4c7b0106aeb4cbf20cf174"
+  }
+}

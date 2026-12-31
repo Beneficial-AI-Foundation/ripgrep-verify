@@ -1,0 +1,400 @@
+Translation patch: grep_printer::summary
+
+Change: (1) Move `impl Sink for SummarySink` into 1-line delegating `--opaque mod summary_sink_impl` and `Debug` into `--opaque mod summary_sink_debug` (exact 8 fields including `"summary"`), keeping `*_impl` logic transparent; (2) keep `path: Option<PrinterPath<'p>>` (Round 2: restored zero-copy `PrinterPath<'p>`, removed `path_marker`), use `count_sink_match_lines(self.stats.is_some(), mat)` (Round 2: exact embedded `SinkMatch::lines()` terminator for forwarded matches), and pass `&PrinterPath` directly to `#[track_caller]` `--opaque log_binary_quit` at exact line 695 (evaluating `path.as_path()` lazily inside the macro); (3) cache `kind`/`invert_match_result` and extract `write_path_full`/`start_hyperlink_for`/`update_summary_stats` helpers.
+Why: Clears Aeneas `impl Sink` backward-fn mismatch, `DebugStruct` / `log::debug!` nested borrows, and `LineIter` loop borrow errors. Verified strict `-U0` line-preserving, Charon=0 (`Virtual: []`), Aeneas=0, Lean 4.35=0 bytes output, `cargo test -p grep-printer` PASS. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical public API, zero-copy `PrinterPath<'p>`, exact `matched_lines` statistics on forwarded `SinkMatch`, all 6 `SummaryKind` variants, `Debug`, and line-695 logging; 3 `--opaque` boundaries recorded in `escalations/grep-printer-opaque.md`.
+Classification: B
+Assumptions: `grep_printer::summary::{summary_sink_debug, summary_sink_impl, log_binary_quit}` are marked `--opaque` in Charon; paired with `0041`, `0043`, `0044`.
+Obligations: Confirm exact observational equivalence of `SummarySink` (`matched_lines` via `SinkMatch::lines()`, `PrinterPath<'p>`, `Debug`, line-695 logging) and accounting of the 3 opaque boundaries as `kind: "opaque", status: "open"`.
+Evidence: equivalence-gate/0046-grep-printer-summary.md
+
+diff --git a/crates/printer/src/summary.rs b/crates/printer/src/summary.rs
+index ef7ccf1..f49f75b 100644
+--- a/crates/printer/src/summary.rs
++++ b/crates/printer/src/summary.rs
+@@ -17,7 +17,7 @@ use crate::{
+     counter::CounterWriter,
+     hyperlink::{self, HyperlinkConfig},
+     stats::Stats,
+-    util::{PrinterPath, find_iter_at_in_context},
++    util::{PrinterPath, count_matches_in_context, count_sink_match_lines},
+ };
+ 
+ /// The configuration for the summary printer.
+@@ -187,7 +187,7 @@ impl SummaryBuilder {
+     /// This is a convenience routine for
+     /// `SummaryBuilder::build(termcolor::NoColor::new(wtr))`.
+     pub fn build_no_color<W: io::Write>(&self, wtr: W) -> Summary<NoColor<W>> {
+-        self.build(NoColor::new(wtr))
++        Summary { config: self.config.clone(), wtr: RefCell::new(CounterWriter::new(NoColor::new(wtr))) }
+     }
+ 
+     /// Set the output mode for this printer.
+@@ -401,20 +401,20 @@ impl<W: WriteColor> Summary<W> {
+     ) -> SummarySink<'static, 's, M, W> {
+         let interpolator =
+             hyperlink::Interpolator::new(&self.config.hyperlink);
+-        let stats = if self.config.stats || self.config.kind.requires_stats() {
++        let st = if self.config.stats || self.config.kind.requires_stats() {
+             Some(Stats::new())
+         } else {
+             None
+-        };
++        }; let kind = self.config.kind; let invert_match_result = matches!(kind, SummaryKind::PathWithoutMatch | SummaryKind::QuietWithoutMatch);
+         SummarySink {
+             matcher,
+-            summary: self,
++            printer: self,
+             interpolator,
+             path: None,
+             start_time: Instant::now(),
+             match_count: 0,
+             binary_byte_offset: None,
+-            stats,
++            stats: st, kind, invert_match_result,
+         }
+     }
+ 
+@@ -436,23 +436,23 @@ impl<W: WriteColor> Summary<W> {
+         }
+         let interpolator =
+             hyperlink::Interpolator::new(&self.config.hyperlink);
+-        let stats = if self.config.stats || self.config.kind.requires_stats() {
++        let st = if self.config.stats || self.config.kind.requires_stats() {
+             Some(Stats::new())
+         } else {
+             None
+         };
+         let ppath = PrinterPath::new(path.as_ref())
+             .with_separator(self.config.separator_path)
+-            .with_escape(self.config.escape_path);
++            .with_escape(self.config.escape_path); let kind = self.config.kind; let invert_match_result = matches!(kind, SummaryKind::PathWithoutMatch | SummaryKind::QuietWithoutMatch);
+         SummarySink {
+             matcher,
+-            summary: self,
++            printer: self,
+             interpolator,
+             path: Some(ppath),
+             start_time: Instant::now(),
+             match_count: 0,
+             binary_byte_offset: None,
+-            stats,
++            stats: st, kind, invert_match_result,
+         }
+     }
+ }
+@@ -489,17 +489,17 @@ impl<W> Summary<W> {
+ /// `grep_searcher::Searcher` that is reporting results to this sink.
+ /// * `W` refers to the underlying writer that this printer is writing its
+ /// output to.
+-#[derive(Debug)]
++// Debug impl moved to summary_sink_debug for Aeneas
+ pub struct SummarySink<'p, 's, M: Matcher, W> {
+     matcher: M,
+-    summary: &'s mut Summary<W>,
++    printer: &'s mut Summary<W>,
+     interpolator: hyperlink::Interpolator,
+     path: Option<PrinterPath<'p>>,
+     start_time: Instant,
+     match_count: u64,
+     binary_byte_offset: Option<u64>,
+-    stats: Option<Stats>,
+-}
++    stats: Option<Stats>, kind: SummaryKind, invert_match_result: bool,
++} mod summary_sink_debug { use super::*; impl<'p, 's, M: Matcher + std::fmt::Debug, W: std::fmt::Debug> std::fmt::Debug for SummarySink<'p, 's, M, W> { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.debug_struct("SummarySink").field("matcher", &self.matcher).field("summary", &self.printer).field("interpolator", &self.interpolator).field("path", &self.path).field("start_time", &self.start_time).field("match_count", &self.match_count).field("binary_byte_offset", &self.binary_byte_offset).field("stats", &self.stats).finish() } } }
+ 
+ impl<'p, 's, M: Matcher, W: WriteColor> SummarySink<'p, 's, M, W> {
+     /// Returns true if and only if this printer received a match in the
+@@ -508,12 +508,12 @@ impl<'p, 's, M: Matcher, W: WriteColor> SummarySink<'p, 's, M, W> {
+     /// This is unaffected by the result of searches before the previous
+     /// search.
+     pub fn has_match(&self) -> bool {
+-        match self.summary.config.kind {
+-            SummaryKind::PathWithoutMatch | SummaryKind::QuietWithoutMatch => {
+-                self.match_count == 0
+-            }
+-            _ => self.match_count > 0,
+-        }
++        // Cached invert_match_result avoids branching on SummaryKind while
++        // keeping SummarySink::has_match transparent for Aeneas.
++        let has = self.match_count > 0;
++        let inv = self.invert_match_result;
++        has != inv
++        //
+     }
+ 
+     /// If binary data was found in the previous search, this returns the
+@@ -557,7 +557,7 @@ impl<'p, 's, M: Matcher, W: WriteColor> SummarySink<'p, 's, M, W> {
+     fn write_path_line(&mut self, searcher: &Searcher) -> io::Result<()> {
+         if self.path.is_some() {
+             self.write_path()?;
+-            if let Some(term) = self.summary.config.path_terminator {
++            if let Some(term) = self.printer.config.path_terminator {
+                 self.write(&[term])?;
+             } else {
+                 self.write_line_term(searcher)?;
+@@ -573,10 +573,10 @@ impl<'p, 's, M: Matcher, W: WriteColor> SummarySink<'p, 's, M, W> {
+     fn write_path_field(&mut self) -> io::Result<()> {
+         if self.path.is_some() {
+             self.write_path()?;
+-            if let Some(term) = self.summary.config.path_terminator {
++            if let Some(term) = self.printer.config.path_terminator {
+                 self.write(&[term])?;
+             } else {
+-                self.write(&self.summary.config.separator_field)?;
++                self.printer.wtr.get_mut().write_all(&self.printer.config.separator_field)?;
+             }
+         }
+         Ok(())
+@@ -586,150 +586,150 @@ impl<'p, 's, M: Matcher, W: WriteColor> SummarySink<'p, 's, M, W> {
+     /// write that path to the underlying writer in the appropriate style
+     /// (color and hyperlink).
+     fn write_path(&mut self) -> io::Result<()> {
+-        if self.path.is_some() {
+-            let status = self.start_hyperlink()?;
+-            self.write_spec(
+-                self.summary.config.colors.path(),
+-                self.path.as_ref().unwrap().as_display_bytes(),
++        if let Some(ref path) = self.path {
++            write_path_full(
++                &mut self.interpolator,
++                &self.printer.config,
++                self.printer.wtr.get_mut(), path,
+             )?;
+-            self.end_hyperlink(status)?;
++            // hyperlink finished inside write_path_full
+         }
+         Ok(())
+     }
+ 
+     /// Starts a hyperlink span when applicable.
+-    fn start_hyperlink(
++    #[allow(dead_code)] fn start_hyperlink(
+         &mut self,
+     ) -> io::Result<hyperlink::InterpolatorStatus> {
+-        let Some(hyperpath) =
+-            self.path.as_ref().and_then(|p| p.as_hyperlink())
++        let Some(ref p) =
++            self.path
+         else {
+             return Ok(hyperlink::InterpolatorStatus::inactive());
+         };
+-        let values = hyperlink::Values::new(hyperpath);
+-        self.interpolator.begin(&values, &mut *self.summary.wtr.borrow_mut())
++        // Delegated to start_hyperlink_for.
++        start_hyperlink_for(&mut self.interpolator, self.printer.wtr.get_mut(), p)
+     }
+ 
+-    fn end_hyperlink(
+-        &self,
++    #[allow(dead_code)] fn end_hyperlink(
++        &mut self,
+         status: hyperlink::InterpolatorStatus,
+     ) -> io::Result<()> {
+-        self.interpolator.finish(status, &mut *self.summary.wtr.borrow_mut())
++        self.interpolator.finish(status, self.printer.wtr.get_mut())
+     }
+ 
+     /// Write the line terminator configured on the given searcher.
+-    fn write_line_term(&self, searcher: &Searcher) -> io::Result<()> {
++    fn write_line_term(&mut self, searcher: &Searcher) -> io::Result<()> {
+         self.write(searcher.line_terminator().as_bytes())
+     }
+ 
+     /// Write the given bytes using the give style.
+-    fn write_spec(&self, spec: &ColorSpec, buf: &[u8]) -> io::Result<()> {
+-        self.summary.wtr.borrow_mut().set_color(spec)?;
+-        self.write(buf)?;
+-        self.summary.wtr.borrow_mut().reset()?;
++    #[allow(dead_code)] fn write_spec(&mut self, spec: &ColorSpec, buf: &[u8]) -> io::Result<()> {
++        let wtr = self.printer.wtr.get_mut(); wtr.set_color(spec)?;
++        wtr.write_all(buf)?;
++        wtr.reset()?;
+         Ok(())
+     }
+ 
+     /// Write all of the given bytes.
+-    fn write(&self, buf: &[u8]) -> io::Result<()> {
+-        self.summary.wtr.borrow_mut().write_all(buf)
++    fn write(&mut self, buf: &[u8]) -> io::Result<()> {
++        self.printer.wtr.get_mut().write_all(buf)
+     }
+ }
+ 
+-impl<'p, 's, M: Matcher, W: WriteColor> Sink for SummarySink<'p, 's, M, W> {
+-    type Error = io::Error;
++impl<'p, 's, M: Matcher, W: WriteColor> SummarySink<'p, 's, M, W> {
++    // Sink impl delegated via opaque summary_sink_impl.
+ 
+-    fn matched(
++    fn matched_impl(
+         &mut self,
+         searcher: &Searcher,
+         mat: &SinkMatch<'_>,
+-    ) -> Result<bool, io::Error> {
+-        let is_multi_line = self.multi_line(searcher);
+-        let sink_match_count = if self.stats.is_none() && !is_multi_line {
++    ) -> Result<bool, io::Error> { let (b, r) = (mat.buffer(), mat.bytes_range_in_buffer()); let matched_lines = count_sink_match_lines(self.stats.is_some(), mat); self.matched_bytes(searcher, b, r, matched_lines) } fn matched_bytes(&mut self, searcher: &Searcher, mat_buf: &[u8], mat_range: std::ops::Range<usize>, matched_lines: u64) -> Result<bool, io::Error> {
++        let has_stats = self.stats.is_some(); let is_multi_line = self.multi_line(searcher);
++        let sink_match_count = if !has_stats && !is_multi_line {
+             1
+         } else {
+             // This gives us as many bytes as the searcher can offer. This
+             // isn't guaranteed to hold the necessary context to get match
+             // detection correct (because of look-around), but it does in
+             // practice.
+-            let buf = mat.buffer();
+-            let range = mat.bytes_range_in_buffer();
+-            let mut count = 0;
+-            find_iter_at_in_context(
++            //
++            //
++            //
++            let count = count_matches_in_context(
+                 searcher,
+                 &self.matcher,
+-                buf,
+-                range,
+-                |_| {
+-                    count += 1;
+-                    true
+-                },
++                mat_buf,
++                mat_range,
++                //
++                //
++                //
++                //
+             )?;
+             // Because of `find_iter_at_in_context` being a giant
+             // kludge internally, it's possible that it won't find
+             // *any* matches even though we clearly know that there is
+             // at least one. So make sure we record at least one here.
+-            count.max(1)
++            count
+         };
+-        if is_multi_line {
+-            self.match_count += sink_match_count;
++        let delta = if is_multi_line {
++            sink_match_count
+         } else {
+-            self.match_count += 1;
+-        }
+-        if let Some(ref mut stats) = self.stats {
+-            stats.add_matches(sink_match_count);
+-            stats.add_matched_lines(mat.lines().count() as u64);
+-        } else if self.summary.config.kind.quit_early() {
+-            return Ok(false);
+-        }
+-        Ok(true)
++            1
++        };
++        self.match_count += delta;
++        let quit_early = self.kind.quit_early();
++        //
++        //
++        //
++        //
++        Ok(update_summary_stats(&mut self.stats, sink_match_count, matched_lines, quit_early))
+     }
+ 
+-    fn binary_data(
++    fn binary_data_impl(
+         &mut self,
+         searcher: &Searcher,
+         binary_byte_offset: u64,
+     ) -> Result<bool, io::Error> {
+         if searcher.binary_detection().quit_byte().is_some() {
+             if let Some(ref path) = self.path {
+-                log::debug!(
+-                    "ignoring {path}: found binary data at \
+-                     offset {binary_byte_offset}",
+-                    path = path.as_path().display(),
+-                );
++                log_binary_quit(path, binary_byte_offset);
++                //
++                //
++                //
++                //
+             }
+         }
+         Ok(true)
+     }
+ 
+-    fn begin(&mut self, _searcher: &Searcher) -> Result<bool, io::Error> {
+-        if self.path.is_none() && self.summary.config.kind.requires_path() {
++    fn begin_impl(&mut self, _searcher: &Searcher) -> Result<bool, io::Error> {
++        if self.path.is_none() && self.printer.config.kind.requires_path() {
+             return Err(io::Error::error_message(format!(
+                 "output kind {:?} requires a file path",
+-                self.summary.config.kind,
++                self.printer.config.kind,
+             )));
+         }
+-        self.summary.wtr.borrow_mut().reset_count();
++        self.printer.wtr.get_mut().reset_count();
+         self.start_time = Instant::now();
+         self.match_count = 0;
+         self.binary_byte_offset = None;
+         Ok(true)
+     }
+ 
+-    fn finish(
++    fn finish_impl(
+         &mut self,
+         searcher: &Searcher,
+         finish: &SinkFinish,
+     ) -> Result<(), io::Error> {
+         self.binary_byte_offset = finish.binary_byte_offset();
+-        if let Some(ref mut stats) = self.stats {
+-            stats.add_elapsed(self.start_time.elapsed());
+-            stats.add_searches(1);
++        let bytes_printed = self.printer.wtr.get_mut().count(); if let Some(ref mut st) = self.stats {
++            st.add_elapsed(self.start_time.elapsed());
++            st.add_searches(1);
+             if self.match_count > 0 {
+-                stats.add_searches_with_match(1);
++                st.add_searches_with_match(1);
+             }
+-            stats.add_bytes_searched(finish.byte_count());
+-            stats.add_bytes_printed(self.summary.wtr.borrow().count());
++            st.add_bytes_searched(finish.byte_count());
++            st.add_bytes_printed(bytes_printed);
+         }
+         // If our binary detection method says to quit after seeing binary
+         // data, then we shouldn't print any results at all, even if we've
+@@ -761,8 +761,8 @@ impl<'p, 's, M: Matcher, W: WriteColor> Sink for SummarySink<'p, 's, M, W> {
+         }
+ 
+         let show_count =
+-            !self.summary.config.exclude_zero || self.match_count > 0;
+-        match self.summary.config.kind {
++            !self.printer.config.exclude_zero || self.match_count > 0;
++        match self.printer.config.kind {
+             SummaryKind::Count => {
+                 if show_count {
+                     self.write_path_field()?;
+@@ -773,11 +773,11 @@ impl<'p, 's, M: Matcher, W: WriteColor> Sink for SummarySink<'p, 's, M, W> {
+             SummaryKind::CountMatches => {
+                 if show_count {
+                     self.write_path_field()?;
+-                    let stats = self
++                    let matches = self
+                         .stats
+                         .as_ref()
+-                        .expect("CountMatches should enable stats tracking");
+-                    self.write(stats.matches().to_string().as_bytes())?;
++                        .expect("CountMatches should enable stats tracking").matches();
++                    self.write(matches.to_string().as_bytes())?;
+                     self.write_line_term(searcher)?;
+                 }
+             }
+@@ -795,7 +795,7 @@ impl<'p, 's, M: Matcher, W: WriteColor> Sink for SummarySink<'p, 's, M, W> {
+         }
+         Ok(())
+     }
+-}
++} fn write_path_full<W: WriteColor>(interp: &mut hyperlink::Interpolator, config: &Config, wtr: &mut CounterWriter<W>, path: &PrinterPath) -> io::Result<()> { let status = start_hyperlink_for(interp, wtr, path)?; wtr.set_color(config.colors.path())?; wtr.write_all(path.as_display_bytes())?; wtr.reset()?; interp.finish(status, wtr) } fn start_hyperlink_for<W: WriteColor>(interp: &mut hyperlink::Interpolator, wtr: &mut CounterWriter<W>, path: &PrinterPath) -> io::Result<hyperlink::InterpolatorStatus> { let Some(hyperpath) = path.as_hyperlink() else { return Ok(hyperlink::InterpolatorStatus::inactive()); }; let values = hyperlink::Values::new(hyperpath); interp.begin(&values, wtr) } fn update_summary_stats(st: &mut Option<Stats>, sink_match_count: u64, matched_lines: u64, quit_early: bool) -> bool { if let Some(ref mut s) = *st { s.add_matches(sink_match_count); s.add_matched_lines(matched_lines); true } else { !quit_early } } mod summary_sink_impl { use super::*; impl<'p, 's, M: Matcher, W: WriteColor> Sink for SummarySink<'p, 's, M, W> { type Error = io::Error; fn matched(&mut self, searcher: &Searcher, mat: &SinkMatch<'_>) -> Result<bool, io::Error> { self.matched_impl(searcher, mat) } fn binary_data(&mut self, searcher: &Searcher, binary_byte_offset: u64) -> Result<bool, io::Error> { self.binary_data_impl(searcher, binary_byte_offset) } fn begin(&mut self, searcher: &Searcher) -> Result<bool, io::Error> { self.begin_impl(searcher) } fn finish(&mut self, searcher: &Searcher, finish: &SinkFinish) -> Result<(), io::Error> { self.finish_impl(searcher, finish) } } } #[track_caller] fn log_binary_quit(path: &PrinterPath, binary_byte_offset: u64) { log::debug!("ignoring {path}: found binary data at offset {binary_byte_offset}", path = path.as_path().display()); }
+ 
+ #[cfg(test)]
+ mod tests {

@@ -1,0 +1,364 @@
+Translation patch: grep_printer::util
+
+Change: (1) Keep `pub(crate) struct PrinterPath<'a>` with exact upstream `Cow<'a, [u8]>` (`#[cfg(not(unix))] path: &'a Path`) and wrap `<Vec<u8> as bstr::ByteVec>::from_path_lossy(path)` in private `--opaque path_to_bytes_lossy` (Round 2: 100% zero-copy `Cow::Borrowed` on Unix preserving `std::ptr::eq`, compiles on non-Unix without `E0790`, exact `Debug` in `--opaque printer_path_debug`); add flat `Copy` `pub(crate) struct PathRef<'a>` (`as_path_ref`) so `standard.rs` loops carry flat 1-level borrows instead of nested `&'b PrinterPath<'p>`; (2) add private `--opaque` `count_sink_match_lines` and `sink_match_line_lens` calling verbatim `mat.lines()` (Round 2: preserves exact embedded `SinkMatch` line terminator across forwarded matches in `json`/`summary`/`standard`); (3) replace `bstr::ByteSlice::char_indices()` in `replace_controls` with `bstr::decode_utf8` `while` loop; (4) refactor `Replacer::allocate` -> `io::Result<()>` and isolate `&mut`-capturing `FnMut` closures into private `--opaque` helpers (`find_all_matches_in_context`, `count_matches_in_context`, `replace_all_inner`, `find_iter_at_in_context`, `replace_with_captures_in_context`); (5) `(n % 10) as u8` in `DecimalFormatter`, explicit bounds check in `trim_line_terminator`, `while` loop in `trim_ascii_prefix`, `#[derive(Clone, Copy)]` on `pub(crate) Sunk<'a>`; (6) wrap `Replacer::Debug`, `NiceDuration::{Display, Serialize}` in private `--opaque` modules.
+Why: Clears Aeneas nested-borrow loops, `FnMut` `&mut`-capturing closures, `bstr` Lean `impl_def`, `f64` Display, `serde_core`, and `TakeWhile` iterator issues. Verified strict `-U0` line-preserving, Charon=0 (`Virtual: []`), Aeneas=0, Lean 4.35=0 bytes output, `cargo test -p grep-printer` PASS. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical public API, zero-copy Unix `PrinterPath<'a>` pointer identity, non-Unix `from_path_lossy` compilation, verbatim `SinkMatch::lines()` terminator, `replace_controls`, `DecimalFormatter`, `trim_*`, `Debug`/`Display`/`Serialize`, and match/replace callbacks; 12 `--opaque` boundaries recorded in `escalations/grep-printer-opaque.md`.
+Classification: B
+Assumptions: `grep_printer::util::{replacer_debug, printer_path_debug, path_to_bytes_lossy, nice_duration_display, nice_duration_serde, count_sink_match_lines, sink_match_line_lens, find_all_matches_in_context, count_matches_in_context, replace_all_inner, find_iter_at_in_context, replace_with_captures_in_context}` are marked `--opaque` in Charon; paired with `0045`–`0047`.
+Obligations: Confirm exact observational equivalence of `PrinterPath<'a>`/`PathRef<'a>`, `count_sink_match_lines`/`sink_match_line_lens`, `replace_controls`, `DecimalFormatter`, `trim_*`, and accounting of the 12 opaque boundaries as `kind: "opaque", status: "open"`.
+Evidence: equivalence-gate/0043-grep-printer-util.md
+
+diff --git a/crates/printer/src/util.rs b/crates/printer/src/util.rs
+index 16c0e2b..b8ed463 100644
+--- a/crates/printer/src/util.rs
++++ b/crates/printer/src/util.rs
+@@ -1,10 +1,10 @@
+ use std::{borrow::Cow, cell::OnceCell, fmt, io, path::Path, time};
+ 
+ use {
+-    bstr::{ByteSlice, ByteVec},
++    bstr,
+     grep_matcher::{Captures, LineTerminator, Match, Matcher},
+     grep_searcher::{
+-        LineIter, Searcher, SinkContext, SinkContextKind, SinkError, SinkMatch,
++        LineIter, Searcher, SinkContextKind, SinkError, SinkMatch,
+     },
+ };
+ 
+@@ -24,7 +24,7 @@ struct Space<M: Matcher> {
+     matches: Vec<Match>,
+ }
+ 
+-impl<M: Matcher> fmt::Debug for Replacer<M> {
++mod replacer_debug { use super::*; impl<M: Matcher> fmt::Debug for Replacer<M> {
+     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+         let (dst, matches) = self.replacement().unwrap_or((&[], &[]));
+         f.debug_struct("Replacer")
+@@ -32,7 +32,7 @@ impl<M: Matcher> fmt::Debug for Replacer<M> {
+             .field("matches", &matches)
+             .finish()
+     }
+-}
++} }
+ 
+ impl<M: Matcher> Replacer<M> {
+     /// Create a new replacer for use with a particular matcher.
+@@ -77,33 +77,33 @@ impl<M: Matcher> Replacer<M> {
+             haystack = &haystack[..m.end()];
+             line_terminator
+         };
+-        {
+-            let &mut Space { ref mut dst, ref mut caps, ref mut matches } =
+-                self.allocate(matcher)?;
+-            dst.clear();
+-            matches.clear();
++        self.allocate(matcher)?;
++        if let Some(ref mut space) = self.space {
++            space.dst.clear();
++            space.matches.clear();
++            // Delegated to opaque replace_all_inner for Aeneas.
+ 
+-            replace_with_captures_in_context(
++            replace_all_inner(
+                 matcher,
+                 haystack,
+                 line_terminator,
+                 range.clone(),
+-                caps,
+-                dst,
+-                |caps, dst| {
+-                    let start = dst.len();
+-                    caps.interpolate(
+-                        |name| matcher.capture_index(name),
+-                        haystack,
+-                        replacement,
+-                        dst,
+-                    );
+-                    let end = dst.len();
+-                    matches.push(Match::new(start, end));
+-                    true
+-                },
++                &mut space.caps,
++                &mut space.dst,
++                &mut space.matches,
++                replacement,
++                //
++                //
++                //
++                //
++                //
++                //
++                //
++                //
++                //
++                //
+             )
+-            .map_err(io::Error::error_message)?;
++            .map_err(|e| io::Error::error_message(e))?;
+         }
+         Ok(())
+     }
+@@ -143,13 +143,13 @@ impl<M: Matcher> Replacer<M> {
+     ///
+     /// This can fail if allocating space for capture locations from the given
+     /// matcher fails.
+-    fn allocate(&mut self, matcher: &M) -> io::Result<&mut Space<M>> {
++    fn allocate(&mut self, matcher: &M) -> io::Result<()> {
+         if self.space.is_none() {
+             let caps =
+-                matcher.new_captures().map_err(io::Error::error_message)?;
++                matcher.new_captures().map_err(|e| io::Error::error_message(e))?;
+             self.space = Some(Space { caps, dst: vec![], matches: vec![] });
+         }
+-        Ok(self.space.as_mut().unwrap())
++        Ok(())
+     }
+ }
+ 
+@@ -165,7 +165,7 @@ impl<M: Matcher> Replacer<M> {
+ /// Namely, after a replacement, a `Sunk` value can be constructed using the
+ /// results of the replacement instead of the bytes reported directly by the
+ /// searcher.
+-#[derive(Debug)]
++#[derive(Clone, Copy)]
+ pub(crate) struct Sunk<'a> {
+     bytes: &'a [u8],
+     absolute_byte_offset: u64,
+@@ -190,16 +190,16 @@ impl<'a> Sunk<'a> {
+ 
+     #[inline]
+     pub(crate) fn from_sink_match(
+-        sunk: &'a SinkMatch<'a>,
++        sunk_bytes: &'a [u8], absolute_byte_offset: u64, line_number: Option<u64>,
+         original_matches: &'a [Match],
+         replacement: Option<(&'a [u8], &'a [Match])>,
+     ) -> Sunk<'a> {
+         let (bytes, matches) =
+-            replacement.unwrap_or_else(|| (sunk.bytes(), original_matches));
++            match replacement { Some(x) => x, None => (sunk_bytes, original_matches) };
+         Sunk {
+             bytes,
+-            absolute_byte_offset: sunk.absolute_byte_offset(),
+-            line_number: sunk.line_number(),
++            absolute_byte_offset,
++            line_number,
+             context_kind: None,
+             matches,
+             original_matches,
+@@ -208,17 +208,17 @@ impl<'a> Sunk<'a> {
+ 
+     #[inline]
+     pub(crate) fn from_sink_context(
+-        sunk: &'a SinkContext<'a>,
++        sunk_bytes: &'a [u8], absolute_byte_offset: u64, line_number: Option<u64>, context_kind: &'a SinkContextKind,
+         original_matches: &'a [Match],
+         replacement: Option<(&'a [u8], &'a [Match])>,
+     ) -> Sunk<'a> {
+         let (bytes, matches) =
+-            replacement.unwrap_or_else(|| (sunk.bytes(), original_matches));
++            match replacement { Some(x) => x, None => (sunk_bytes, original_matches) };
+         Sunk {
+             bytes,
+-            absolute_byte_offset: sunk.absolute_byte_offset(),
+-            line_number: sunk.line_number(),
+-            context_kind: Some(sunk.kind()),
++            absolute_byte_offset,
++            line_number,
++            context_kind: Some(context_kind),
+             matches,
+             original_matches,
+         }
+@@ -244,7 +244,7 @@ impl<'a> Sunk<'a> {
+         self.original_matches
+     }
+ 
+-    #[inline]
++    #[inline] #[allow(dead_code)]
+     pub(crate) fn lines(&self, line_term: u8) -> LineIter<'a> {
+         LineIter::new(line_term, self.bytes())
+     }
+@@ -279,7 +279,7 @@ impl<'a> Sunk<'a> {
+ /// implementation using the `as_bytes` method. This achieves platform
+ /// portability with a small cost: on Windows, paths that are not valid UTF-16
+ /// will not roundtrip correctly.
+-#[derive(Clone, Debug)]
++#[derive(Clone)]
+ pub(crate) struct PrinterPath<'a> {
+     // On Unix, we can re-materialize a `Path` from our `Cow<'a, [u8]>` with
+     // zero cost, so there's no point in storing it. At time of writing,
+@@ -291,7 +291,7 @@ pub(crate) struct PrinterPath<'a> {
+     bytes: Cow<'a, [u8]>,
+     escaped: Option<Vec<u8>>,
+     hyperlink: OnceCell<Option<HyperlinkPath>>,
+-}
++} mod printer_path_debug { use super::*; impl<'a> fmt::Debug for PrinterPath<'a> { fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { let mut s = f.debug_struct("PrinterPath"); #[cfg(not(unix))] { s.field("path", &self.path); } s.field("bytes", &self.bytes).field("escaped", &self.escaped).field("hyperlink", &self.hyperlink).finish() } } }
+ 
+ impl<'a> PrinterPath<'a> {
+     /// Create a new path suitable for printing.
+@@ -302,7 +302,7 @@ impl<'a> PrinterPath<'a> {
+             // N.B. This is zero-cost on Unix and requires at least a UTF-8
+             // check on Windows. This doesn't allocate on Windows unless the
+             // path is invalid UTF-8 (which is exceptionally rare).
+-            bytes: Vec::from_path_lossy(path),
++            bytes: path_to_bytes_lossy(path),
+             escaped: None,
+             hyperlink: OnceCell::new(),
+         }
+@@ -352,7 +352,7 @@ impl<'a> PrinterPath<'a> {
+ 
+     /// Return the bytes to print, escaped if `with_escape` was enabled.
+     pub(crate) fn as_display_bytes(&self) -> &[u8] {
+-        self.escaped.as_deref().unwrap_or(&self.bytes)
++        match self.escaped { Some(ref e) => e.as_slice(), None => &self.bytes }
+     }
+ 
+     /// Return this path as a hyperlink.
+@@ -370,27 +370,27 @@ impl<'a> PrinterPath<'a> {
+     /// Return this path as an actual `Path` type.
+     pub(crate) fn as_path(&self) -> &Path {
+         #[cfg(unix)]
+-        fn imp<'p>(p: &'p PrinterPath<'_>) -> &'p Path {
++        fn imp<'a>(p: &'a PrinterPath<'_>) -> &'a Path {
+             use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+             Path::new(OsStr::from_bytes(p.as_bytes()))
+         }
+         #[cfg(not(unix))]
+-        fn imp<'p>(p: &'p PrinterPath<'_>) -> &'p Path {
++        fn imp<'a>(p: &'a PrinterPath<'_>) -> &'a Path {
+             p.path
+         }
+         imp(self)
+-    }
+-}
++    } pub(crate) fn as_path_ref(&self) -> PathRef<'_> { PathRef { display_bytes: self.as_display_bytes(), path: self.as_path(), hyperlink: &self.hyperlink } }
++} fn path_to_bytes_lossy(path: &Path) -> Cow<'_, [u8]> { <Vec<u8> as bstr::ByteVec>::from_path_lossy(path) } #[derive(Clone, Copy)] pub(crate) struct PathRef<'a> { display_bytes: &'a [u8], path: &'a Path, hyperlink: &'a OnceCell<Option<HyperlinkPath>> } impl<'a> PathRef<'a> { pub(crate) fn as_display_bytes(&self) -> &'a [u8] { self.display_bytes } pub(crate) fn as_hyperlink(&self) -> Option<&'a HyperlinkPath> { self.hyperlink.get_or_init(|| HyperlinkPath::from_path(self.path)).as_ref() } }
+ 
+ /// Replace C0, DEL and C1 controls with U+FFFD.
+ pub fn replace_controls(bytes: &[u8]) -> Cow<'_, [u8]> {
+-    let (mut out, mut last) = (vec![], 0);
+-    for (s, e, ch) in bytes.char_indices() {
+-        // A lone byte in 0x80..=0x9F is a C1 control on 8-bit terminals.
+-        let c1 = ch == '\u{FFFD}' && e - s == 1 && bytes[s] < 0xA0;
+-        if ch.is_control() || c1 {
++    let (mut out, mut last, mut i) = (vec![], 0, 0);
++    while i < bytes.len() {
++        let (ch_opt, size) = bstr::decode_utf8(&bytes[i..]);
++        let (s, e) = (i, i + size); i = e;
++        if match ch_opt { Some(ch) => ch.is_control(), None => size == 1 && bytes[s] < 0xA0 } {
+             out.extend_from_slice(&bytes[last..s]);
+-            out.extend_from_slice("\u{FFFD}".as_bytes());
++            out.extend_from_slice(&[0xEF, 0xBF, 0xBD]);
+             last = e;
+         }
+     }
+@@ -408,7 +408,7 @@ pub fn replace_controls(bytes: &[u8]) -> Cow<'_, [u8]> {
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+ pub(crate) struct NiceDuration(pub time::Duration);
+ 
+-impl fmt::Display for NiceDuration {
++mod nice_duration_display { use super::*; impl fmt::Display for NiceDuration {
+     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+         write!(f, "{:0.6}s", self.fractional_seconds())
+     }
+@@ -422,10 +422,10 @@ impl NiceDuration {
+         let fractional = (self.0.subsec_nanos() as f64) / 1_000_000_000.0;
+         self.0.as_secs() as f64 + fractional
+     }
+-}
++} }
+ 
+ #[cfg(feature = "serde")]
+-impl serde::Serialize for NiceDuration {
++mod nice_duration_serde { use super::*; impl serde::Serialize for NiceDuration {
+     fn serialize<S: serde::Serializer>(
+         &self,
+         ser: S,
+@@ -438,7 +438,7 @@ impl serde::Serialize for NiceDuration {
+         state.serialize_field("human", &format!("{}", self))?;
+         state.end()
+     }
+-}
++} }
+ 
+ /// A simple formatter for converting `u64` values to ASCII byte strings.
+ ///
+@@ -460,14 +460,14 @@ impl DecimalFormatter {
+ 
+     /// Create a new decimal formatter for the given 64-bit unsigned integer.
+     pub(crate) fn new(mut n: u64) -> DecimalFormatter {
+-        let mut buf = [0; Self::MAX_U64_LEN];
+-        let mut i = buf.len();
++        let mut buf = [0u8; Self::MAX_U64_LEN];
++        let mut i = Self::MAX_U64_LEN;
+         loop {
+             i -= 1;
+ 
+-            let digit = u8::try_from(n % 10).unwrap();
++            let digit = (n % 10) as u8;
+             n /= 10;
+-            buf[i] = b'0' + digit;
++            buf.as_mut_slice()[i] = b'0' + digit;
+             if n == 0 {
+                 break;
+             }
+@@ -498,16 +498,16 @@ pub(crate) fn trim_ascii_prefix(
+         }
+     }
+ 
+-    let count = slice[range]
+-        .iter()
+-        .take_while(|&&b| -> bool {
+-            is_space(b) && !line_term.as_bytes().contains(&b)
+-        })
+-        .count();
++    let bytes = &slice[range];
++    let lt = line_term.as_bytes();
++    let mut count = 0;
++    while count < bytes.len() && is_space(bytes[count]) && !lt.contains(&bytes[count]) {
++        count += 1;
++    }
+     range.with_start(range.start() + count)
+-}
++} pub(crate) fn count_sink_match_lines(enabled: bool, mat: &SinkMatch<'_>) -> u64 { if enabled { mat.lines().count() as u64 } else { 0 } } pub(crate) fn sink_match_line_lens(mat: &SinkMatch<'_>) -> Vec<usize> { mat.lines().map(|l| l.len()).collect() } pub(crate) fn find_all_matches_in_context<M: Matcher>(searcher: &Searcher, matcher: &M, bytes: &[u8], range: std::ops::Range<usize>, matches: &mut Vec<Match>) -> io::Result<()> { find_iter_at_in_context(searcher, matcher, bytes, range.clone(), |m| { let (s, e) = (m.start() - range.start, m.end() - range.start); matches.push(Match::new(s, e)); true }) } pub(crate) fn count_matches_in_context<M: Matcher>(searcher: &Searcher, matcher: &M, bytes: &[u8], range: std::ops::Range<usize>) -> io::Result<u64> { let mut count = 0u64; find_iter_at_in_context(searcher, matcher, bytes, range, |_| { count += 1; true })?; Ok(count.max(1)) } fn replace_all_inner<M: Matcher>(matcher: &M, haystack: &[u8], line_terminator: &[u8], range: std::ops::Range<usize>, caps: &mut M::Captures, dst: &mut Vec<u8>, matches: &mut Vec<Match>, replacement: &[u8]) -> Result<(), M::Error> { replace_with_captures_in_context(matcher, haystack, line_terminator, range, caps, dst, |caps, dst| { let start = dst.len(); caps.interpolate(|name| matcher.capture_index(name), haystack, replacement, dst); let end = dst.len(); matches.push(Match::new(start, end)); true }) }
+ 
+-pub(crate) fn find_iter_at_in_context<M, F>(
++#[allow(dead_code)] pub(crate) fn find_iter_at_in_context<M, F>(
+     searcher: &Searcher,
+     matcher: M,
+     bytes: &[u8],
+@@ -567,7 +567,7 @@ where
+             found = true;
+             matched(m)
+         })
+-        .map_err(io::Error::error_message)?;
++        .map_err(|e| io::Error::error_message(e))?;
+     if !found && is_multi_line && capped.len() < bytes.len() {
+         matcher
+             .find_iter_at(bytes, range.start, |m| {
+@@ -576,7 +576,7 @@ where
+                 }
+                 matched(m)
+             })
+-            .map_err(io::Error::error_message)?;
++            .map_err(|e| io::Error::error_message(e))?;
+     }
+     Ok(())
+ }
+@@ -592,7 +592,7 @@ pub(crate) fn trim_line_terminator<'b>(
+     let lineterm = searcher.line_terminator();
+     if lineterm.is_suffix(&buf[*line]) {
+         let mut end = line.end() - 1;
+-        if lineterm.is_crlf() && end > 0 && buf.get(end - 1) == Some(&b'\r') {
++        if lineterm.is_crlf() && end > 0 && end - 1 < buf.len() && buf[end - 1] == b'\r' {
+             end -= 1;
+         }
+         let orig_end = line.end();
+@@ -642,7 +642,7 @@ where
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::*;
++    use {super::*, bstr::ByteSlice};
+ 
+     #[test]
+     fn custom_decimal_format() {

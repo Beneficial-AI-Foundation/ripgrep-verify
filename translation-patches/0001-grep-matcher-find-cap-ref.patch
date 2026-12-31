@@ -1,0 +1,23 @@
+Translation patch: grep_matcher::interpolate::find_cap_ref
+
+Change: Replace `replacement.get(cap_end).map_or(false, is_valid_cap_letter)` with `cap_end < replacement.len() && is_valid_cap_letter(&replacement[cap_end])`.
+Why: Clears Aeneas Unimplemented error on higher-ranked fn-item `FnOnce<(&'_0 u8,), bool>` coercion (Translate.ml:390/298/583) and Interp.ml internal error in `find_cap_ref`. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Preserves exact return values, slice bounds safety (guard `cap_end < replacement.len()` prevents out-of-bounds panic), and control flow.
+Classification: B
+Obligations: Confirm equivalence of bounds-checked indexing loop condition against `Option::map_or` with `is_valid_cap_letter` under the recorded Observer set.
+Evidence: equivalence-gate/0001-grep-matcher-find-cap-ref.md
+Independent: yes
+
+diff --git a/crates/matcher/src/interpolate.rs b/crates/matcher/src/interpolate.rs
+index 2c66bcd..8fcb036 100644
+--- a/crates/matcher/src/interpolate.rs
++++ b/crates/matcher/src/interpolate.rs
+@@ -106,7 +106,7 @@ fn find_cap_ref(replacement: &[u8]) -> Option<CaptureRef<'_>> {
+         i += 1;
+     }
+     let mut cap_end = i;
+-    while replacement.get(cap_end).map_or(false, is_valid_cap_letter) {
++    while cap_end < replacement.len() && is_valid_cap_letter(&replacement[cap_end]) {
+         cap_end += 1;
+     }
+     if cap_end == i {

@@ -1,0 +1,107 @@
+Translation patch: grep_matcher::Captures::interpolate
+
+Change: Inline private `interpolate::interpolate` directly into `Captures::interpolate` using a private `resolve_cap` helper (`FnMut(&str) -> Option<usize>`) and a SINGLE `self.get(i)` call site placed on EXACT line 453 of `crates/matcher/src/lib.rs` (matching the original line 453 of `self.get(i)`), exposing `interpolate::{CaptureRef, Ref, find_cap_ref}` as `pub(crate)` and gating pub-in-private `interpolate::interpolate` under `#[cfg(test)]`.
+Why: Clears Aeneas Lean codegen `FnMut`-with-`&mut`-arg type mismatch (`A: FnMut(usize, &mut Vec<u8>)`) and `impl_def` recursive-field resolution failure on `NoCaptures::interpolate`, clears Aeneas borrow-context mismatch via `resolve_cap`, and preserves BOTH a single `self.get(i)` call site AND exact `Location::caller().line() == 453` for `#[track_caller]` `Captures::get` impls (fresh proposal authorized per #38/#39). Verified Charon=0, Aeneas=0, Lean=0 (0 errors, 0 warnings), `cargo test -p grep-matcher` PASS. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: `mod interpolate` is private (`interpolate::interpolate` is unreachable outside `grep_matcher` and only called by `Captures::interpolate` and `#[cfg(test)]` tests). The inlined loop executes the exact same `memchr`, `$$`, `find_cap_ref`, `name_to_index` (via `resolve_cap`), single `self.get(i)` call site at exact line 453, and `dst.extend` operations.
+Classification: B
+Obligations: Confirm exact observational equivalence of inlining `interpolate::interpolate` into `Captures::interpolate` (single `self.get(i)` call site on exact line 453) and non-reachability of pub-in-private `interpolate::interpolate` outside `#[cfg(test)]` under the recorded Observer set.
+Evidence: equivalence-gate/0008-grep-matcher-captures-interpolate.md
+
+diff --git a/crates/matcher/src/interpolate.rs b/crates/matcher/src/interpolate.rs
+index 491e0fe..b5b8ab9 100644
+--- a/crates/matcher/src/interpolate.rs
++++ b/crates/matcher/src/interpolate.rs
+@@ -1,4 +1,4 @@
+-use memchr::memchr;
++#[cfg(test)] use memchr::memchr;
+ 
+ /// Interpolate capture references in `replacement` and write the interpolation
+ /// result to `dst`. References in `replacement` take the form of $N or $name,
+@@ -10,7 +10,7 @@ use memchr::memchr;
+ /// of a capture group reference and is expected to resolve the index to its
+ /// corresponding matched text. If no such match exists, then `append` should
+ /// not write anything to its given buffer.
+-#[inline]
++#[cfg(test)] #[inline]
+ pub fn interpolate<A, N>(
+     mut replacement: &[u8],
+     mut append: A,
+@@ -61,16 +61,16 @@ pub fn interpolate<A, N>(
+ /// It is also tagged with the position in the text immediately proceeding the
+ /// capture reference.
+ #[cfg_attr(test, derive(Debug, Eq, PartialEq))] #[derive(Clone, Copy)]
+-struct CaptureRef<'a> {
+-    cap: Ref<'a>,
+-    end: usize,
++pub(crate) struct CaptureRef<'a> {
++    pub(crate) cap: Ref<'a>,
++    pub(crate) end: usize,
+ }
+ 
+ /// A reference to a capture group in some text.
+ ///
+ /// e.g., `$2`, `$foo`, `${foo}`.
+ #[cfg_attr(test, derive(Debug, Eq, PartialEq))] #[derive(Clone, Copy)]
+-enum Ref<'a> {
++pub(crate) enum Ref<'a> {
+     Named(&'a str),
+     Number(usize),
+ }
+@@ -94,7 +94,7 @@ impl From<usize> for Ref<'static> {
+ ///
+ /// If no such valid reference could be found, None is returned.
+ #[inline]
+-fn find_cap_ref(replacement: &[u8]) -> Option<CaptureRef<'_>> {
++pub(crate) fn find_cap_ref(replacement: &[u8]) -> Option<CaptureRef<'_>> {
+     let mut i = 0;
+     if replacement.len() <= 1 || replacement[0] != b'$' {
+         return None;
+diff --git a/crates/matcher/src/lib.rs b/crates/matcher/src/lib.rs
+index 15a0a7c..ddf691d 100644
+--- a/crates/matcher/src/lib.rs
++++ b/crates/matcher/src/lib.rs
+@@ -36,9 +36,9 @@ implementations.
+ 
+ #![deny(missing_docs)]
+ 
+-use crate::interpolate::interpolate;
++use crate::interpolate::{Ref as InterpRef, find_cap_ref};
+ 
+-mod interpolate;
++mod interpolate; fn resolve_cap<F: FnMut(&str) -> Option<usize>>(cap: InterpRef<'_>, f: &mut F) -> Option<usize> { match cap { InterpRef::Number(i) => Some(i), InterpRef::Named(name) => f(name) } }
+ 
+ /// The type of a match.
+ ///
+@@ -440,23 +440,23 @@ pub trait Captures {
+     #[inline]
+     fn interpolate<F>(
+         &self,
+-        name_to_index: F,
++        mut name_to_index: F,
+         haystack: &[u8],
+-        replacement: &[u8],
++        mut replacement: &[u8],
+         dst: &mut Vec<u8>,
+     ) where
+         F: FnMut(&str) -> Option<usize>,
+     {
+-        interpolate(
+-            replacement,
+-            |i, dst| {
++        while !replacement.is_empty() { match memchr::memchr(b'$', replacement) { None => break, Some(i) => { dst.extend(&replacement[..i]); replacement = &replacement[i..]; } }
++            if replacement.get(1).map_or(false, |&b| b == b'$') { dst.push(b'$'); replacement = &replacement[2..]; continue; }
++            let cap_ref = match find_cap_ref(replacement) { Some(r) => r, None => { dst.push(b'$'); replacement = &replacement[1..]; continue; } }; let end = cap_ref.end; let idx = resolve_cap(cap_ref.cap, &mut name_to_index); replacement = &replacement[end..]; if let Some(i) = idx {
+                 if let Some(range) = self.get(i) {
+                     dst.extend(&haystack[range]);
+                 }
+-            },
+-            name_to_index,
+-            dst,
+-        )
++            }
++        }
++        // line-preserving pad
++        dst.extend(replacement)
+     }
+ }
+ 

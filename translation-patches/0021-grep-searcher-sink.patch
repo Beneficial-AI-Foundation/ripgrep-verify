@@ -1,0 +1,107 @@
+Translation patch: grep_searcher::sink::{SinkError, Sink, sinks::Lossy}
+
+Change: Outline `io::Error::new(io::ErrorKind::Other, ...)` into private `--opaque` `io_error_other`, wrap `impl SinkError for Box<dyn std::error::Error>` in private `mod dyn_error_impl` and `impl<'a, S: Sink> Sink for &'a mut S` in private `mod mut_sink_impl`, and rewrite `sinks::Lossy::matched` without a `Cow<'_, str>` borrow crossing `match` while performing `std::str::from_utf8` / `String::from_utf8_lossy` BEFORE checking `mat.line_number()` (preserving exact capacity-overflow panic behavior per #45!) and routing both UTF-8 arms through a single `call_lossy` call site.
+Why: Clears Aeneas `Dynamic trait types are not supported yet` (`io::Error::new` and `Box<dyn Error>`), Aeneas Lean codegen `impl Trait for &mut S` backward-fn mismatch, and Aeneas `Nested borrows` in `sinks::Lossy::matched`. Resolves Round-1 objection from #45 by keeping UTF-8/lossy conversion ahead of `mat.line_number()`. Verified Charon=0 (0 Virtual files), Aeneas=0, Lean 4.35=0 errors/0 warnings, `cargo test -p grep-searcher` 82/82 + 1/1 doctest PASS. Known-issues check: none found / workaround (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical return values, error variants, panic behavior (including capacity-overflow order before `line_number`), and single-call-site invocation of `self.0`; introduces 3 minimal `--opaque` boundaries (`io_error_other`, `dyn_error_impl`, `mut_sink_impl`) recorded in `escalations/grep-searcher-opaque.md` and `externals.json` (`status: "open"`).
+Classification: B
+Assumptions: `grep_searcher::sink::{io_error_other, dyn_error_impl, mut_sink_impl}` are marked `--opaque` in Charon.
+Obligations: Confirm exact observational equivalence of `sinks::Lossy::matched` (including `from_utf8`/`from_utf8_lossy` before `mat.line_number()`) and module-wrapped trait impls, and confirm accounting of the 3 opaque boundaries as `kind: "opaque", status: "open"` in `externals.json`.
+Evidence: equivalence-gate/0021-grep-searcher-sink.md
+Independent: yes
+
+diff --git a/crates/searcher/src/sink.rs b/crates/searcher/src/sink.rs
+index 148a380..f918224 100644
+--- a/crates/searcher/src/sink.rs
++++ b/crates/searcher/src/sink.rs
+@@ -41,23 +41,23 @@ pub trait SinkError: Sized {
+ /// of the box.
+ impl SinkError for io::Error {
+     fn error_message<T: std::fmt::Display>(message: T) -> io::Error {
+-        io::Error::new(io::ErrorKind::Other, message.to_string())
++        io_error_other(message.to_string())
+     }
+ 
+     fn error_io(err: io::Error) -> io::Error {
+         err
+     }
+ }
+-
++fn io_error_other(msg: String) -> io::Error { io::Error::new(io::ErrorKind::Other, msg) }
+ /// A `Box<dyn std::error::Error>` can be used as an error for `Sink`
+ /// implementations out of the box.
+-impl SinkError for Box<dyn std::error::Error> {
++mod dyn_error_impl { use super::SinkError; impl SinkError for Box<dyn std::error::Error> {
+     fn error_message<T: std::fmt::Display>(
+         message: T,
+     ) -> Box<dyn std::error::Error> {
+         Box::<dyn std::error::Error>::from(message.to_string())
+     }
+-}
++} }
+ 
+ /// A trait that defines how results from searchers are handled.
+ ///
+@@ -222,7 +222,7 @@ pub trait Sink {
+     }
+ }
+ 
+-impl<'a, S: Sink> Sink for &'a mut S {
++mod mut_sink_impl { use super::*; impl<'a, S: Sink> Sink for &'a mut S {
+     type Error = S::Error;
+ 
+     #[inline]
+@@ -273,7 +273,7 @@ impl<'a, S: Sink> Sink for &'a mut S {
+     ) -> Result<(), S::Error> {
+         (**self).finish(searcher, sink_finish)
+     }
+-}
++} }
+ 
+ impl<S: Sink + ?Sized> Sink for Box<S> {
+     type Error = S::Error;
+@@ -600,27 +600,27 @@ pub mod sinks {
+             _searcher: &Searcher,
+             mat: &SinkMatch<'_>,
+         ) -> Result<bool, io::Error> {
+-            use std::borrow::Cow;
+-
+-            let matched = match std::str::from_utf8(mat.bytes()) {
+-                Ok(matched) => Cow::Borrowed(matched),
+-                // TODO: In theory, it should be possible to amortize
+-                // allocation here, but `std` doesn't provide such an API.
+-                // Regardless, this only happens on matches with invalid UTF-8,
+-                // which should be pretty rare.
+-                Err(_) => String::from_utf8_lossy(mat.bytes()),
+-            };
+-            let line_number = match mat.line_number() {
+-                Some(line_number) => line_number,
+-                None => {
+-                    let msg = "line numbers not enabled";
+-                    return Err(io::Error::error_message(msg));
++            match std::str::from_utf8(mat.bytes()) {
++                Ok(matched) => {
++                    let line_number = match mat.line_number() {
++                        Some(n) => n,
++                        None => return Err(io::Error::error_message("line numbers not enabled")),
++                    };
++                    call_lossy(&mut self.0, line_number, matched)
+                 }
+-            };
+-            (self.0)(line_number, &matched)
++                Err(_) => {
++                    let owned = String::from_utf8_lossy(mat.bytes()).into_owned();
++                    let line_number = match mat.line_number() {
++                        Some(n) => n,
++                        None => return Err(io::Error::error_message("line numbers not enabled")),
++                    };
++                    call_lossy(&mut self.0, line_number, &owned)
++                }
++                //
++            }
+         }
+     }
+-
++    fn call_lossy<F: FnMut(u64, &str) -> Result<bool, io::Error>>(f: &mut F, line_number: u64, s: &str) -> Result<bool, io::Error> { f(line_number, s) }
+     /// A sink that provides line numbers and matches as raw bytes while
+     /// ignoring everything else.
+     ///

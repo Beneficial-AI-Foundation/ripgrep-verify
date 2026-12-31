@@ -1,0 +1,108 @@
+Translation patch: rg::flags::lowargs
+
+Change: Wrap `bstr::ByteVec::unescape_bytes` in private `--opaque` `unescape_bytes` and `anyhow::bail!` in private `--opaque` `bail_utf8_sep`/`bail_sort_err` (Round 2: `bail_utf8_sep` uses `anyhow::Error::msg(msg)` instead of `anyhow::anyhow!("{msg}")` so `err.is::<&'static str>() == true` matches upstream `anyhow::bail!("literal")` identically); keep all 105 local functions in `lowargs.rs` transparent.
+Why: Clears Lean `impl_def` on external `bstr` trait default and `anyhow::bail!` nested borrows. Verified strict `-U0` line-preserving (13 hunks / 0 drift), Charon=0 (`Virtual: []`), Aeneas=0, Lean 4.35=0 bytes output, `cargo test --bin rg` 118/118 PASS. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical `LowArgs`, `ContextSeparator`, `FieldContextSeparator`, `SortMode`, and error messages/`&'static str` downcast type; 3 `--opaque` helpers recorded in `escalations/rg-core-pure-opaque.md`.
+Classification: B
+Assumptions: `rg::flags::lowargs::{unescape_bytes, bail_utf8_sep, bail_sort_err}` are marked `--opaque` in Charon.
+Obligations: Confirm exact observational equivalence of all `lowargs` conversions/errors (including `err.is::<&'static str>()`) and accounting of the 3 opaque helpers as `kind: "opaque", status: "open"`.
+Evidence: equivalence-gate/0049-rg-core-flags-lowargs.md
+Independent: yes
+
+diff --git a/crates/core/flags/lowargs.rs b/crates/core/flags/lowargs.rs
+index b7accc0..d19ef2d 100644
+--- a/crates/core/flags/lowargs.rs
++++ b/crates/core/flags/lowargs.rs
+@@ -485,12 +485,12 @@ impl ContextSeparator {
+     /// handles unescaping.
+     pub(crate) fn new(os: &OsStr) -> anyhow::Result<ContextSeparator> {
+         let Some(string) = os.to_str() else {
+-            anyhow::bail!(
++            return Err(bail_utf8_sep(
+                 "separator must be valid UTF-8 (use escape sequences \
+-                 to provide a separator that is not valid UTF-8)"
+-            )
++                 to provide a separator that is not valid UTF-8)",
++            ));
+         };
+-        Ok(ContextSeparator(Some(Vec::unescape_bytes(string).into())))
++        Ok(ContextSeparator(Some(unescape_bytes(string).into())))
+     }
+ 
+     /// Creates a new separator that instructs the printer to disable contextual
+@@ -563,12 +563,12 @@ impl FieldContextSeparator {
+     /// user. Unescaping it automatically handled.
+     pub(crate) fn new(os: &OsStr) -> anyhow::Result<FieldContextSeparator> {
+         let Some(string) = os.to_str() else {
+-            anyhow::bail!(
++            return Err(bail_utf8_sep(
+                 "separator must be valid UTF-8 (use escape sequences \
+-                 to provide a separator that is not valid UTF-8)"
+-            )
++                 to provide a separator that is not valid UTF-8)",
++            ));
+         };
+-        Ok(FieldContextSeparator(Vec::unescape_bytes(string).into()))
++        Ok(FieldContextSeparator(unescape_bytes(string).into()))
+     }
+ 
+     /// Return the raw bytes of this separator.
+@@ -597,12 +597,12 @@ impl FieldMatchSeparator {
+     /// user. Unescaping it automatically handled.
+     pub(crate) fn new(os: &OsStr) -> anyhow::Result<FieldMatchSeparator> {
+         let Some(string) = os.to_str() else {
+-            anyhow::bail!(
++            return Err(bail_utf8_sep(
+                 "separator must be valid UTF-8 (use escape sequences \
+-                 to provide a separator that is not valid UTF-8)"
+-            )
++                 to provide a separator that is not valid UTF-8)",
++            ));
+         };
+-        Ok(FieldMatchSeparator(Vec::unescape_bytes(string).into()))
++        Ok(FieldMatchSeparator(unescape_bytes(string).into()))
+     }
+ 
+     /// Return the raw bytes of this separator.
+@@ -745,31 +745,31 @@ impl SortMode {
+                     .and_then(|p| p.metadata())
+                     .and_then(|md| md.modified());
+                 let Err(err) = md else { return Ok(()) };
+-                anyhow::bail!(
+-                    "sorting by last modified isn't supported: {err}"
+-                );
++                return Err(bail_sort_err(
++                    "sorting by last modified isn't supported", err,
++                ));
+             }
+             SortModeKind::LastAccessed => {
+                 let md = std::env::current_exe()
+                     .and_then(|p| p.metadata())
+                     .and_then(|md| md.accessed());
+                 let Err(err) = md else { return Ok(()) };
+-                anyhow::bail!(
+-                    "sorting by last accessed isn't supported: {err}"
+-                );
++                return Err(bail_sort_err(
++                    "sorting by last accessed isn't supported", err,
++                ));
+             }
+             SortModeKind::Created => {
+                 let md = std::env::current_exe()
+                     .and_then(|p| p.metadata())
+                     .and_then(|md| md.created());
+                 let Err(err) = md else { return Ok(()) };
+-                anyhow::bail!(
+-                    "sorting by creation time isn't supported: {err}"
+-                );
++                return Err(bail_sort_err(
++                    "sorting by creation time isn't supported", err,
++                ));
+             }
+         }
+     }
+-}
++} fn unescape_bytes(s: &str) -> Vec<u8> { Vec::unescape_bytes(s) } fn bail_utf8_sep(msg: &'static str) -> anyhow::Error { anyhow::Error::msg(msg) } fn bail_sort_err(prefix: &'static str, err: std::io::Error) -> anyhow::Error { anyhow::anyhow!("{prefix}: {err}") }
+ 
+ /// A single instance of either a change or a selection of one ripgrep's
+ /// file types.

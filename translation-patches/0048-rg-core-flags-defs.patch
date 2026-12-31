@@ -1,0 +1,45 @@
+Translation patch: rg::flags::defs::convert
+
+Change: Replace `anyhow::bail!(...)` in `mod convert` with `return Err(err_msg(...))` delegating to private `--opaque` `err_msg(msg: &'static str) -> anyhow::Error { anyhow::Error::msg(msg) }` (Round 2: uses `anyhow::Error::msg(msg)` instead of `anyhow::anyhow!("{msg}")` so `err.is::<&'static str>() == true` matches upstream `anyhow::bail!("literal")` identically).
+Why: Keeps `anyhow::__private::format_err` (double-underscore Lean linter warnings & `format_args!` nested borrows) out of LLBC while keeping all 6 conversion functions in `mod convert` transparent. Verified strict `-U0` line-preserving (4 hunks / 0 drift), Charon=0 (`Virtual: []`), Aeneas=0, Lean 4.35=0 bytes output, `cargo test --bin rg` 118/118 PASS. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical `anyhow::Error` messages, `&'static str` downcast type, and return values for all `convert::*` helpers; 1 `--opaque` helper recorded in `escalations/rg-core-pure-opaque.md`.
+Classification: B
+Assumptions: `rg::flags::defs::convert::err_msg` is marked `--opaque` in Charon.
+Obligations: Confirm exact observational equivalence of `convert::*` error values (including `err.is::<&'static str>()`) and accounting of `err_msg` as `kind: "opaque", status: "open"`.
+Evidence: equivalence-gate/0048-rg-core-flags-defs.md
+Independent: yes
+
+diff --git a/crates/core/flags/defs.rs b/crates/core/flags/defs.rs
+index 9c41434..3fcecec 100644
+--- a/crates/core/flags/defs.rs
++++ b/crates/core/flags/defs.rs
+@@ -7953,14 +7953,14 @@ mod convert {
+ 
+     pub(super) fn str(v: &OsStr) -> anyhow::Result<&str> {
+         let Some(s) = v.to_str() else {
+-            anyhow::bail!("value is not valid UTF-8")
++            return Err(err_msg("value is not valid UTF-8"));
+         };
+         Ok(s)
+     }
+ 
+     pub(super) fn string(v: OsString) -> anyhow::Result<String> {
+         let Ok(s) = v.into_string() else {
+-            anyhow::bail!("value is not valid UTF-8")
++            return Err(err_msg("value is not valid UTF-8"));
+         };
+         Ok(s)
+     }
+@@ -7980,10 +7980,10 @@ mod convert {
+     pub(super) fn human_readable_usize(v: &OsStr) -> anyhow::Result<usize> {
+         let size = human_readable_u64(v)?;
+         let Ok(size) = usize::try_from(size) else {
+-            anyhow::bail!("size is too big")
++            return Err(err_msg("size is too big"));
+         };
+         Ok(size)
+-    }
++    } fn err_msg(msg: &'static str) -> anyhow::Error { anyhow::Error::msg(msg) }
+ }
+ 
+ #[cfg(test)]

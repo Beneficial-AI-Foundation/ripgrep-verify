@@ -1,0 +1,261 @@
+Translation patch: grep_cli::decompress::{DecompressionMatcher, DecompressionReader, DecompressionReaderBuilder}
+
+Change: (1) Change private `DecompressionCommand.magic: Option<&'static [u8]>` to `Option<Vec<u8>>` (identical `Debug` output) and eliminate `const ARGS_*: &[&str]` nested-borrow arrays in `default_decompression_commands`; (2) preserve `args.into_iter().map(|a| a.as_ref().to_os_string()).collect()` in `try_associate` verbatim via `#[track_caller]` `--opaque` `collect_os_args` (resolving Round-1 #57 finding on caller-overridable `Iterator::map`/`size_hint`!); (3) replace `.iter().chain(...)`, `.into_iter().next_back()`, `.iter().any(...)`, and `?` on `Result<&mut Self, CommandError>` with explicit loops/`match`; (4) unroll `["com", "exe"]` loop in `try_resolve_binary` with `resolved` flag; (5) outline `log::debug!` calls (lines 259, 306, 615) into private `--opaque` helpers (`log_spawn_err`, `log_resolve_err`, lazy `STATIC_MAX_LEVEL && max_level()`, no `log_enabled!`, exact lines) and route `io::Error::new` through `crate::io_err_{other,str}` (from `0025`).
+Why: Clears Aeneas nested borrows (`&'static [u8]`, `&[&str]`, `log::debug!`), iterator adapter/closure errors, early return in nested loop, and `dyn Error` in `io::Error::new`, while preserving exact `IntoIterator`/`Iterator::map`/`size_hint` dispatch in `try_associate`. Verified strict `-U0` line-preserving, Charon=0 (`Virtual files: []`), Aeneas=0, Lean 4.35=0 errors/0 warnings, `cargo test -p grep-cli` PASS. Known-issues check: workaround (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical return values, `Iterator::map`/`size_hint` dispatch, glob/magic-byte precedence, binary resolution, error variants, `Debug` output, and `log::debug!` record fields; introduces 3 minimal `--opaque` helpers (`collect_os_args`, `log_spawn_err`, `log_resolve_err`) recorded in `escalations/grep-cli-opaque.md` and `externals.json` (`status: "open"`).
+Classification: B
+Assumptions: `grep_cli::decompress::{collect_os_args, log_spawn_err, log_resolve_err}` are marked `--opaque` in Charon; applied after `0025-grep-cli-lib.patch`.
+Obligations: Confirm exact observational equivalence of `decompress.rs` rewrites (including `#[track_caller] collect_os_args`, magic bytes, default commands, `try_resolve_binary`, logging helpers) and accounting of the 3 opaque helpers as `kind: "opaque", status: "open"` in `externals.json`.
+Evidence: equivalence-gate/0029-grep-cli-decompress.md
+
+diff --git a/crates/cli/src/decompress.rs b/crates/cli/src/decompress.rs
+index 4961cba..ac9d6bd 100644
+--- a/crates/cli/src/decompress.rs
++++ b/crates/cli/src/decompress.rs
+@@ -26,7 +26,7 @@ struct DecompressionCommand {
+     /// The glob that matches this command.
+     glob: String,
+     /// The magic number that identifies this compression format.
+-    magic: Option<&'static [u8]>,
++    magic: Option<Vec<u8>>,
+     /// The command or binary name.
+     bin: PathBuf,
+     /// The arguments to invoke with the command.
+@@ -50,22 +50,22 @@ impl DecompressionMatcherBuilder {
+     /// If there was a problem compiling the matcher, then an error is
+     /// returned.
+     pub fn build(&self) -> Result<DecompressionMatcher, CommandError> {
+-        let defaults = if !self.defaults {
++        let mut all = if !self.defaults {
+             vec![]
+         } else {
+             default_decompression_commands()
+         };
+         let mut glob_builder = GlobSetBuilder::new();
+         let mut commands = vec![];
+-        for decomp_cmd in defaults.iter().chain(&self.commands) {
++        all.extend_from_slice(&self.commands); for decomp_cmd in &all {
+             let glob = Glob::new(&decomp_cmd.glob).map_err(|err| {
+-                CommandError::io(io::Error::new(io::ErrorKind::Other, err))
++                CommandError::io(crate::io_err_other(err))
+             })?;
+             glob_builder.add(glob);
+             commands.push(decomp_cmd.clone());
+         }
+         let globs = glob_builder.build().map_err(|err| {
+-            CommandError::io(io::Error::new(io::ErrorKind::Other, err))
++            CommandError::io(crate::io_err_other(err))
+         })?;
+         Ok(DecompressionMatcher { globs, commands })
+     }
+@@ -136,9 +136,9 @@ impl DecompressionMatcherBuilder {
+         A: AsRef<OsStr>,
+     {
+         let glob = glob.to_string();
+-        let bin = try_resolve_binary(Path::new(program.as_ref()))?;
++        let bin = match try_resolve_binary(Path::new(program.as_ref())) { Ok(b) => b, Err(e) => return Err(e) };
+         let args =
+-            args.into_iter().map(|a| a.as_ref().to_os_string()).collect();
++            collect_os_args(args);
+         self.commands.push(DecompressionCommand {
+             glob,
+             magic: None,
+@@ -184,7 +184,7 @@ impl DecompressionMatcher {
+     /// If there are multiple possible commands matching the given path, then
+     /// the command added last takes precedence.
+     pub fn command<P: AsRef<Path>>(&self, path: P) -> Option<Command> {
+-        if let Some(i) = self.globs.matches(path).into_iter().next_back() {
++        let ms = self.globs.matches(path); if !ms.is_empty() { let i = ms[ms.len() - 1];
+             let decomp_cmd = &self.commands[i];
+             let mut cmd = Command::new(&decomp_cmd.bin);
+             cmd.args(&decomp_cmd.args);
+@@ -201,14 +201,14 @@ impl DecompressionMatcher {
+ 
+     /// Returns true if and only if at least one command has a magic number.
+     fn has_magic_rules(&self) -> bool {
+-        self.commands.iter().any(|cmd| cmd.magic.is_some())
++        for cmd in &self.commands { if cmd.magic.is_some() { return true; } } false
+     }
+ 
+     /// Return a pre-built command based on the given file header.
+     fn command_by_magic(&self, header: &[u8]) -> Option<Command> {
+         for decomp_cmd in &self.commands {
+-            let Some(magic) = decomp_cmd.magic else { continue };
+-            if header.starts_with(magic) {
++            let Some(ref magic) = decomp_cmd.magic else { continue };
++            if header.starts_with(magic.as_slice()) {
+                 let mut cmd = Command::new(&decomp_cmd.bin);
+                 cmd.args(&decomp_cmd.args);
+                 return Some(cmd);
+@@ -256,12 +256,12 @@ impl DecompressionReaderBuilder {
+         match self.command_builder.build(&mut cmd) {
+             Ok(cmd_reader) => Ok(DecompressionReader { rdr: Ok(cmd_reader) }),
+             Err(err) => {
+-                log::debug!(
+-                    "{}: error spawning command '{:?}': {} \
+-                     (falling back to uncompressed reader)",
+-                    path.display(),
+-                    cmd,
+-                    err,
++                log_spawn_err(
++                    line!() - 1,
++                    // (spawning error debug log)
++                    path,
++                    &cmd,
++                    &err,
+                 );
+                 DecompressionReader::new_passthru(path)
+             }
+@@ -303,12 +303,12 @@ impl DecompressionReaderBuilder {
+                 Ok(Some(DecompressionReader { rdr: Ok(cmd_reader) }))
+             }
+             Err(err) => {
+-                log::debug!(
+-                    "{}: error spawning command '{:?}': {} \
+-                     (falling back to uncompressed reader)",
+-                    path.display(),
+-                    cmd,
+-                    err,
++                log_spawn_err(
++                    line!() - 1,
++                    // (spawning error debug log)
++                    path,
++                    &cmd,
++                    &err,
+                 );
+                 Ok(Some(DecompressionReader::new_passthru_file(
+                     file, header, header_len,
+@@ -567,82 +567,82 @@ fn try_resolve_binary<P: AsRef<Path>>(
+     }
+     let Some(syspaths) = env::var_os("PATH") else {
+         let msg = "system PATH environment variable not found";
+-        return Err(CommandError::io(io::Error::new(
+-            io::ErrorKind::Other,
++        return Err(CommandError::io(
++            crate::io_err_str(
+             msg,
+         )));
+     };
+-    for syspath in env::split_paths(&syspaths) {
+-        if syspath.as_os_str().is_empty() {
+-            continue;
+-        }
+-        let abs_prog = syspath.join(prog);
+-        if is_exe(&abs_prog) {
+-            return Ok(abs_prog.to_path_buf());
+-        }
+-        if abs_prog.extension().is_none() {
+-            for extension in ["com", "exe"] {
+-                let abs_prog = abs_prog.with_extension(extension);
+-                if is_exe(&abs_prog) {
+-                    return Ok(abs_prog.to_path_buf());
+-                }
++    let (mut resolved, mut iter) = (None, env::split_paths(&syspaths));
++    while let Some(syspath) = iter.next() {
++        if !syspath.as_os_str().is_empty() {
++            let abs_prog = syspath.join(prog);
++            if is_exe(&abs_prog) {
++                resolved = Some(abs_prog.to_path_buf());
++                break;
++            }
++            if abs_prog.extension().is_none() {
++                let p_com = abs_prog.with_extension("com");
++                if is_exe(&p_com) { resolved = Some(p_com); break; }
++                let p_exe = abs_prog.with_extension("exe");
++                if is_exe(&p_exe) {
++                    resolved = Some(p_exe); break; }
+             }
+         }
+-    }
++    } if let Some(p) = resolved { return Ok(p); }
+     let msg = format!("{}: could not find executable in PATH", prog.display());
+-    return Err(CommandError::io(io::Error::new(io::ErrorKind::Other, msg)));
++    return Err(CommandError::io(crate::io_err_msg(msg)));
+ }
+ 
+ fn default_decompression_commands() -> Vec<DecompressionCommand> {
+-    const ARGS_GZIP: &[&str] = &["gzip", "-d", "-c", "--"];
+-    const ARGS_BZIP: &[&str] = &["bzip2", "-d", "-c", "--"];
+-    const ARGS_XZ: &[&str] = &["xz", "-d", "-c", "--"];
+-    const ARGS_LZ4: &[&str] = &["lz4", "-d", "-c", "--"];
+-    const ARGS_LZMA: &[&str] = &["xz", "--format=lzma", "-d", "-c", "--"];
+-    const ARGS_BROTLI: &[&str] = &["brotli", "-d", "-c", "--"];
+-    const ARGS_ZSTD: &[&str] = &["zstd", "-q", "-d", "-c", "--"];
+-    const ARGS_UNCOMPRESS: &[&str] = &["uncompress", "-c", "--"];
+-
++    // Args passed inline to `add` below (avoids nested `&[&str]` borrows).
++    // GZIP: gzip -d -c --
++    // BZIP: bzip2 -d -c --
++    // XZ: xz -d -c --
++    // LZ4: lz4 -d -c --
++    // LZMA: xz --format=lzma -d -c --
++    // BROTLI: brotli -d -c --
++    // ZSTD: zstd -q -d -c --
++    // UNCOMPRESS: uncompress -c --
+     fn add(
+         glob: &str,
+-        magic: Option<&'static [u8]>,
+-        args: &[&str],
+-        cmds: &mut Vec<DecompressionCommand>,
++        magic: Option<&[u8]>,
++        prog: &str,
++        a1: &str, a2: &str, a3: Option<&str>, a4: Option<&str>, cmds: &mut Vec<DecompressionCommand>,
+     ) {
+-        let bin = match resolve_binary(Path::new(args[0])) {
++        let bin = match resolve_binary(Path::new(prog)) {
+             Ok(bin) => bin,
+             Err(err) => {
+-                log::debug!("{}", err);
++                log_resolve_err(line!(), &err);
+                 return;
+             }
+         };
+         cmds.push(DecompressionCommand {
+             glob: glob.to_string(),
+-            magic,
++            magic: match magic { Some(m) => Some(m.to_vec()), None => None },
+             bin,
+-            args: args
+-                .iter()
+-                .skip(1)
+-                .map(|s| OsStr::new(s).to_os_string())
+-                .collect(),
++            args: {
++                let mut out_args = vec![OsStr::new(a1).to_os_string(), OsStr::new(a2).to_os_string()];
++                if let Some(s) = a3 { out_args.push(OsStr::new(s).to_os_string()); }
++                if let Some(s) = a4 { out_args.push(OsStr::new(s).to_os_string()); }
++                out_args },
+         });
+     }
+     let mut cmds = vec![];
+-    add("*.gz", Some(b"\x1F\x8B"), ARGS_GZIP, &mut cmds);
+-    add("*.tgz", Some(b"\x1F\x8B"), ARGS_GZIP, &mut cmds);
+-    add("*.bz2", Some(b"BZh"), ARGS_BZIP, &mut cmds);
+-    add("*.tbz2", Some(b"BZh"), ARGS_BZIP, &mut cmds);
+-    add("*.xz", Some(b"\xFD7zXZ\x00"), ARGS_XZ, &mut cmds);
+-    add("*.txz", Some(b"\xFD7zXZ\x00"), ARGS_XZ, &mut cmds);
+-    add("*.lz4", Some(b"\x04\x22\x4D\x18"), ARGS_LZ4, &mut cmds);
++    add("*.gz", Some(&[0x1F, 0x8B]), "gzip", "-d", "-c", Some("--"), None, &mut cmds);
++    add("*.tgz", Some(&[0x1F, 0x8B]), "gzip", "-d", "-c", Some("--"), None, &mut cmds);
++    add("*.bz2", Some(&[b'B', b'Z', b'h']), "bzip2", "-d", "-c", Some("--"), None, &mut cmds);
++    add("*.tbz2", Some(&[b'B', b'Z', b'h']), "bzip2", "-d", "-c", Some("--"), None, &mut cmds);
++    add("*.xz", Some(&[0xFD, b'7', b'z', b'X', b'Z', 0x00]), "xz", "-d", "-c", Some("--"), None, &mut cmds);
++    add("*.txz", Some(&[0xFD, b'7', b'z', b'X', b'Z', 0x00]), "xz", "-d", "-c", Some("--"), None, &mut cmds);
++    add("*.lz4", Some(&[0x04, 0x22, 0x4D, 0x18]), "lz4", "-d", "-c", Some("--"), None, &mut cmds);
+     // Neither LZMA nor Brotli has a reliable magic number.
+-    add("*.lzma", None, ARGS_LZMA, &mut cmds);
+-    add("*.br", None, ARGS_BROTLI, &mut cmds);
+-    add("*.zst", Some(b"\x28\xB5\x2F\xFD"), ARGS_ZSTD, &mut cmds);
+-    add("*.zstd", Some(b"\x28\xB5\x2F\xFD"), ARGS_ZSTD, &mut cmds);
+-    add("*.Z", Some(b"\x1F\x9D"), ARGS_UNCOMPRESS, &mut cmds);
++    add("*.lzma", None, "xz", "--format=lzma", "-d", Some("-c"), Some("--"), &mut cmds);
++    add("*.br", None, "brotli", "-d", "-c", Some("--"), None, &mut cmds);
++    add("*.zst", Some(&[0x28, 0xB5, 0x2F, 0xFD]), "zstd", "-q", "-d", Some("-c"), Some("--"), &mut cmds);
++    add("*.zstd", Some(&[0x28, 0xB5, 0x2F, 0xFD]), "zstd", "-q", "-d", Some("-c"), Some("--"), &mut cmds);
++    add("*.Z", Some(&[0x1F, 0x9D]), "uncompress", "-c", "--", None, None, &mut cmds);
+     cmds
+-}
++} #[track_caller] fn collect_os_args<I: IntoIterator<Item = A>, A: AsRef<OsStr>>(args: I) -> Vec<OsString> { args.into_iter().map(|a| a.as_ref().to_os_string()).collect() } fn log_spawn_err(line: u32, path: &Path, cmd: &Command, err: &CommandError) { if log::Level::Debug <= log::STATIC_MAX_LEVEL && log::Level::Debug <= log::max_level() { log::logger().log(&log::Record::builder().metadata(log::Metadata::builder().level(log::Level::Debug).target(module_path!()).build()).args(format_args!("{}: error spawning command '{:?}': {} (falling back to uncompressed reader)", path.display(), cmd, err)).module_path_static(Some(module_path!())).file_static(Some(file!())).line(Some(line)).build()); } } fn log_resolve_err(line: u32, err: &CommandError) { if log::Level::Debug <= log::STATIC_MAX_LEVEL && log::Level::Debug <= log::max_level() { log::logger().log(&log::Record::builder().metadata(log::Metadata::builder().level(log::Level::Debug).target(module_path!()).build()).args(format_args!("{}", err)).module_path_static(Some(module_path!())).file_static(Some(file!())).line(Some(line)).build()); } }
+ 
+ #[cfg(test)]
+ mod tests {

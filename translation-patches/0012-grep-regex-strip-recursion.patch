@@ -1,0 +1,141 @@
+Translation patch: grep_regex::strip::strip_from_match_ascii
+
+Change: Rewrite `strip_from_match_ascii` to use an explicit iterative owned `Vec<StripFrame>` worklist loop (eliminating both recursion and `.into_iter().map(...).collect()` closure calls).
+Why: Clears Aeneas `FnMut`/`FnOnce` closure-collect error and Lean `partial_fixpoint` monotonicity error on recursive functions containing loops, while ALSO eliminating Common Finding A (#28/#29) by using an iterative heap worklist with O(1) Rust call-stack depth (strictly better stack safety than production recursion, zero stack-overflow regression). Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Processes HIR nodes in identical left-to-right pre-order traversal (`xs.reverse(); xs.pop()`), returns identical `InvalidLineTerminator` / `NotAllowed` error variants on the exact same first offending node, and constructs identical `Hir` trees on success.
+Classification: B
+Obligations: Confirm exact observational equivalence (traversal order, short-circuit error order, reconstructed `Hir` tree) of iterative `Vec<StripFrame>` `strip_from_match_ascii` under the recorded Observer set.
+Evidence: equivalence-gate/0012-grep-regex-strip-recursion.md
+Independent: yes
+
+diff --git a/crates/regex/src/strip.rs b/crates/regex/src/strip.rs
+index 4b3dfad..b9c100d 100644
+--- a/crates/regex/src/strip.rs
++++ b/crates/regex/src/strip.rs
+@@ -52,70 +52,70 @@ pub(crate) fn strip_from_match(
+ /// This function returns an error otherwise. It also returns an error if
+ /// it couldn't remove `\n` from the given regex without leaving an empty
+ /// character class in its place.
+-fn strip_from_match_ascii(expr: Hir, byte: u8) -> Result<Hir, Error> {
++enum StripFrame { Rep(hir::Repetition), Cap(hir::Capture), Concat(Vec<Hir>, Vec<Hir>), Alt(Vec<Hir>, Vec<Hir>) } fn strip_from_match_ascii(expr: Hir, byte: u8) -> Result<Hir, Error> {
+     if !byte.is_ascii() {
+         return Err(Error::new(ErrorKind::InvalidLineTerminator(byte)));
+     }
+     let ch = char::from(byte);
+-    let invalid = || Err(Error::new(ErrorKind::NotAllowed(ch.to_string())));
+-    Ok(match expr.into_kind() {
+-        HirKind::Empty => Hir::empty(),
+-        HirKind::Literal(hir::Literal(lit)) => {
+-            if lit.iter().any(|&b| b == byte) {
+-                return invalid();
++    let (mut frames, mut cur, mut val, mut res): (Vec<StripFrame>, Option<Hir>, Option<Hir>, Option<Result<Hir, Error>>) = (Vec::new(), Some(expr), None, None);
++    while res.is_none() {
++      if let Some(e) = cur.take() {
++        match e.into_kind() {
++          HirKind::Empty => { val = Some(Hir::empty()); }
++          HirKind::Literal(hir::Literal(lit)) => {
++            if lit.iter().any(|&b| b == byte) { res = Some(Err(Error::new(ErrorKind::NotAllowed(ch.to_string())))); }
++            else { val = Some(Hir::literal(lit)); }
++          }
++          HirKind::Class(hir::Class::Unicode(mut cls)) => {
++            if cls.ranges().is_empty() { val = Some(Hir::class(hir::Class::Unicode(cls))); } else {
++              let rem_u = hir::ClassUnicode::new(Some(hir::ClassUnicodeRange::new(ch, ch)));
++              cls.difference(&rem_u);
++              if cls.ranges().is_empty() { res = Some(Err(Error::new(ErrorKind::NotAllowed(ch.to_string())))); }
++              else { val = Some(Hir::class(hir::Class::Unicode(cls))); }
+             }
+-            Hir::literal(lit)
+-        }
+-        HirKind::Class(hir::Class::Unicode(mut cls)) => {
+-            if cls.ranges().is_empty() {
+-                return Ok(Hir::class(hir::Class::Unicode(cls)));
+-            }
+-            let remove = hir::ClassUnicode::new(Some(
+-                hir::ClassUnicodeRange::new(ch, ch),
+-            ));
+-            cls.difference(&remove);
+-            if cls.ranges().is_empty() {
+-                return invalid();
+-            }
+-            Hir::class(hir::Class::Unicode(cls))
+-        }
+-        HirKind::Class(hir::Class::Bytes(mut cls)) => {
+-            if cls.ranges().is_empty() {
+-                return Ok(Hir::class(hir::Class::Bytes(cls)));
+-            }
+-            let remove = hir::ClassBytes::new(Some(
+-                hir::ClassBytesRange::new(byte, byte),
+-            ));
+-            cls.difference(&remove);
+-            if cls.ranges().is_empty() {
+-                return invalid();
++          }
++          HirKind::Class(hir::Class::Bytes(mut cls)) => {
++            if cls.ranges().is_empty() { val = Some(Hir::class(hir::Class::Bytes(cls))); } else {
++              let rem_b = hir::ClassBytes::new(Some(hir::ClassBytesRange::new(byte, byte)));
++              cls.difference(&rem_b);
++              if cls.ranges().is_empty() { res = Some(Err(Error::new(ErrorKind::NotAllowed(ch.to_string())))); }
++              else { val = Some(Hir::class(hir::Class::Bytes(cls))); }
+             }
+-            Hir::class(hir::Class::Bytes(cls))
++          }
++          HirKind::Look(x) => { val = Some(Hir::look(x)); }
++          HirKind::Repetition(mut x) => { let sub = core::mem::replace(&mut *x.sub, Hir::empty()); frames.push(StripFrame::Rep(x)); cur = Some(sub); }
++          HirKind::Capture(mut x) => { let sub = core::mem::replace(&mut *x.sub, Hir::empty()); frames.push(StripFrame::Cap(x)); cur = Some(sub); }
++          HirKind::Concat(mut xs) => {
++            xs.reverse();
++            if let Some(first) = xs.pop() { let out = Vec::with_capacity(xs.len() + 1); frames.push(StripFrame::Concat(xs, out)); cur = Some(first); }
++            else { val = Some(Hir::concat(vec![])); }
++          }
++          HirKind::Alternation(mut xs) => {
++            xs.reverse();
++            if let Some(first) = xs.pop() { let out = Vec::with_capacity(xs.len() + 1); frames.push(StripFrame::Alt(xs, out)); cur = Some(first); }
++            else { val = Some(Hir::alternation(vec![])); }
++          }
+         }
+-        HirKind::Look(x) => Hir::look(x),
+-        HirKind::Repetition(mut x) => {
+-            x.sub = Box::new(strip_from_match_ascii(*x.sub, byte)?);
+-            Hir::repetition(x)
++      } else {
++        let v = match val.take() { Some(v) => v, None => break };
++        match frames.pop() {
++          None => { res = Some(Ok(v)); }
++          Some(StripFrame::Rep(mut x)) => { x.sub = Box::new(v); val = Some(Hir::repetition(x)); }
++          Some(StripFrame::Cap(mut x)) => { x.sub = Box::new(v); val = Some(Hir::capture(x)); }
++          Some(StripFrame::Concat(mut rem, mut out)) => {
++            out.push(v);
++            if let Some(next) = rem.pop() { frames.push(StripFrame::Concat(rem, out)); cur = Some(next); }
++            else { val = Some(Hir::concat(out)); }
++          }
++          Some(StripFrame::Alt(mut rem, mut out)) => {
++            out.push(v);
++            if let Some(next) = rem.pop() { frames.push(StripFrame::Alt(rem, out)); cur = Some(next); }
++            else { val = Some(Hir::alternation(out)); }
++          }
+         }
+-        HirKind::Capture(mut x) => {
+-            x.sub = Box::new(strip_from_match_ascii(*x.sub, byte)?);
+-            Hir::capture(x)
+-        }
+-        HirKind::Concat(xs) => {
+-            let xs = xs
+-                .into_iter()
+-                .map(|e| strip_from_match_ascii(e, byte))
+-                .collect::<Result<Vec<Hir>, Error>>()?;
+-            Hir::concat(xs)
+-        }
+-        HirKind::Alternation(xs) => {
+-            let xs = xs
+-                .into_iter()
+-                .map(|e| strip_from_match_ascii(e, byte))
+-                .collect::<Result<Vec<Hir>, Error>>()?;
+-            Hir::alternation(xs)
+-        }
+-    })
++      }
++    }
++    match res { Some(r) => r, None => Ok(Hir::empty()) }
+ }
+ 
+ #[cfg(test)]

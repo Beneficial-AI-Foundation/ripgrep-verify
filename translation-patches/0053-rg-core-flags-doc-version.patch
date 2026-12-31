@@ -1,0 +1,64 @@
+Translation patch: rg::flags::doc::version
+
+Change: Replace `writeln!(out, ...)` and `.join(",")` with transparent `String::push_str`/`push` and iterative `join_comma`, and guard `#[cfg(feature = "pcre2")] use std::fmt::Write;`.
+Why: Clears Aeneas `format_args!` nested borrows with 0 opaque boundaries (all 11 functions 100% transparent in Lean). Verified strict `-U0` line-preserving (7 hunks / 0 drift), Charon=0 (`Virtual: []`), Aeneas=0, Lean 4.35=0 bytes output, `cargo test --bin rg` 118/118 PASS. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Byte-for-byte identical version string formatting (`generate_short`, `generate_long`, `generate_digits`, `features`, CPU features); 0 opaque helpers.
+Classification: B
+Obligations: Confirm exact observational equivalence of all version formatting functions.
+Evidence: equivalence-gate/0053-rg-core-flags-doc-version.md
+Independent: yes
+
+diff --git a/crates/core/flags/doc/version.rs b/crates/core/flags/doc/version.rs
+index bf15622..0fa0c46 100644
+--- a/crates/core/flags/doc/version.rs
++++ b/crates/core/flags/doc/version.rs
+@@ -5,7 +5,7 @@ Version strings can be just the digits, an overall short one-line description
+ or something more verbose that includes things like CPU target feature support.
+ */
+ 
+-use std::fmt::Write;
++#[cfg(feature = "pcre2")] use std::fmt::Write;
+ 
+ /// Generates just the numerical part of the version of ripgrep.
+ ///
+@@ -32,17 +32,17 @@ pub(crate) fn generate_long() -> String {
+     let (compile, runtime) = (compile_cpu_features(), runtime_cpu_features());
+ 
+     let mut out = String::new();
+-    writeln!(out, "{}", generate_short()).unwrap();
+-    writeln!(out).unwrap();
+-    writeln!(out, "features:{}", features().join(",")).unwrap();
++    out.push_str(&generate_short()); out.push('\n');
++    out.push('\n');
++    out.push_str("features:"); out.push_str(&join_comma(&features())); out.push('\n');
+     if !compile.is_empty() {
+-        writeln!(out, "simd(compile):{}", compile.join(",")).unwrap();
++        out.push_str("simd(compile):"); out.push_str(&join_comma(&compile)); out.push('\n');
+     }
+     if !runtime.is_empty() {
+-        writeln!(out, "simd(runtime):{}", runtime.join(",")).unwrap();
++        out.push_str("simd(runtime):"); out.push_str(&join_comma(&runtime)); out.push('\n');
+     }
+     let (pcre2_version, _) = generate_pcre2();
+-    writeln!(out, "\n{pcre2_version}").unwrap();
++    out.push('\n'); out.push_str(&pcre2_version); out.push('\n');
+     out
+ }
+ 
+@@ -69,8 +69,8 @@ pub(crate) fn generate_pcre2() -> (String, bool) {
+ 
+     #[cfg(not(feature = "pcre2"))]
+     {
+-        writeln!(out, "PCRE2 is not available in this build of ripgrep.")
+-            .unwrap();
++        out.push_str("PCRE2 is not available in this build of ripgrep.\n");
++        // pure push_str equivalent to writeln!
+         (out, false)
+     }
+ }
+@@ -170,4 +170,4 @@ fn features() -> Vec<String> {
+ /// Returns `+` when `enabled` is `true` and `-` otherwise.
+ fn sign(enabled: bool) -> &'static str {
+     if enabled { "+" } else { "-" }
+-}
++} fn join_comma(xs: &[String]) -> String { let mut out = String::new(); let mut i = 0; while i < xs.len() { if i > 0 { out.push(','); } out.push_str(&xs[i]); i += 1; } out }

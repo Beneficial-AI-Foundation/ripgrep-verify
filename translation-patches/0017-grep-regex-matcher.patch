@@ -1,0 +1,64 @@
+Translation patch: grep_regex::matcher::{RegexMatcherBuilder, RegexMatcher}
+
+Change: Rename local variable `config` to `cfg` in `build_many`, eta-expand `LineTerminator::byte` and `LineMatchKind::Confirmed`, and outline `log::trace!` on line 66 into private `#[track_caller]` `--opaque` helper `trace_final_regex(chir.hir())` calling verbatim `log::trace!` (no `log_enabled!`).
+Why: Clears Aeneas `Nested borrows` on `log::trace!`, `Arrow types` on fn-items, and Lean module-name shadowing (`config.ConfiguredHIR`). Using `#[track_caller]` with verbatim `log::trace!` preserves exact `log 0.4.35` behavior including call-site `file()`/`line()` and no extra `logger.enabled()` call. Known-issues check: none found / workaround (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Preserves exact return values, error variants, panic behavior, and runtime `log::Log` record fields; introduces minimal opaque logging helper `grep_regex::matcher::trace_final_regex` recorded in `escalations/grep-regex-opaque.md` and `externals.json` (`status: "open"`).
+Classification: B
+Assumptions: `grep_regex::matcher::trace_final_regex` is marked `--opaque` in Charon.
+Obligations: Confirm observational equivalence of all `matcher.rs` rewrites (including `#[track_caller]` verbatim `log::trace!`) and accounting of `trace_final_regex` as `kind: "opaque", status: "open"` in `externals.json`.
+Evidence: equivalence-gate/0017-grep-regex-matcher.md
+Independent: yes
+
+diff --git a/crates/regex/src/matcher.rs b/crates/regex/src/matcher.rs
+index 2cba286..241f842 100644
+--- a/crates/regex/src/matcher.rs
++++ b/crates/regex/src/matcher.rs
+@@ -63,7 +63,7 @@ impl RegexMatcherBuilder {
+             chir = chir.into_word();
+         }
+         let regex = chir.to_regex()?;
+-        log::trace!("final regex: {:?}", chir.hir().to_string());
++        trace_final_regex(chir.hir());
+ 
+         let non_matching_bytes = chir.non_matching_bytes();
+         // If we can pick out some literals from the regex, then we might be
+@@ -79,9 +79,9 @@ impl RegexMatcherBuilder {
+ 
+         // We override the line terminator in case the configured HIR doesn't
+         // support it.
+-        let mut config = self.config.clone();
+-        config.line_terminator = chir.line_terminator();
+-        Ok(RegexMatcher { config, regex, fast_line_regex, non_matching_bytes })
++        let mut cfg = self.config.clone();
++        cfg.line_terminator = chir.line_terminator();
++        Ok(RegexMatcher { config: cfg, regex, fast_line_regex, non_matching_bytes })
+     }
+ 
+     /// Build a new matcher from a plain alternation of literals.
+@@ -282,7 +282,7 @@ impl RegexMatcherBuilder {
+         &mut self,
+         line_term: Option<u8>,
+     ) -> &mut RegexMatcherBuilder {
+-        self.config.line_terminator = line_term.map(LineTerminator::byte);
++        self.config.line_terminator = line_term.map(|b| LineTerminator::byte(b));
+         self
+     }
+ 
+@@ -500,7 +500,7 @@ impl Matcher for RegexMatcher {
+                     .map(|hm| LineMatchKind::Candidate(hm.offset()))
+             }
+             None => {
+-                self.shortest_match(haystack)?.map(LineMatchKind::Confirmed)
++                self.shortest_match(haystack)?.map(|i| LineMatchKind::Confirmed(i))
+             }
+         })
+     }
+@@ -538,7 +538,7 @@ impl Captures for RegexCaptures {
+     }
+ }
+ 
+-impl RegexCaptures {
++#[track_caller] fn trace_final_regex(hir: &regex_syntax::hir::Hir) { log::trace!("final regex: {:?}", hir.to_string()); } impl RegexCaptures {
+     #[inline]
+     pub(crate) fn new(caps: AutomataCaptures) -> RegexCaptures {
+         RegexCaptures { caps }

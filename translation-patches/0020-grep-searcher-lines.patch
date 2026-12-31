@@ -1,0 +1,85 @@
+Translation patch: grep_searcher::lines::{LineStep, without_terminator, preceding_by_pos}
+
+Change: Replace `bstr::ByteSlice::{find_byte, rfind_byte}` with direct `memchr::memchr` / `memchr::memrchr` calls (already a direct dependency of `grep-searcher`), and rewrite `preceding_by_pos` loop without early returns inside `loop` into a backward index `while pos > 0` scan using `let mut res = 0` + `break`.
+Why: Clears Lean `impl_def` error on external `bstr::ByteSlice` default methods (`SliceU8.Insts.BstrExt_sliceByteSlice`) and Aeneas `Internal error` on early returns inside `loop`. Verified strict `-U0` line-preserving, Charon=0 (0 Virtual files), Aeneas=0, Lean 4.35=0 errors/0 warnings, `cargo test -p grep-searcher` 82/82 + 1/1 doctest PASS. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical return values, slice bounds, and panic behavior; `bstr::ByteSlice::{find_byte, rfind_byte}` delegates directly to `memchr::{memchr, memrchr}`, and the backward `while pos > 0` scan visits the exact same indices and returns the exact same offset.
+Classification: B
+Obligations: Confirm exact observational equivalence of `memchr`/`memrchr` substitution and backward `while` loop in `preceding_by_pos` under the recorded Observer set.
+Evidence: equivalence-gate/0020-grep-searcher-lines.md
+Independent: yes
+
+diff --git a/crates/searcher/src/lines.rs b/crates/searcher/src/lines.rs
+index a7db97d..1690202 100644
+--- a/crates/searcher/src/lines.rs
++++ b/crates/searcher/src/lines.rs
+@@ -3,7 +3,7 @@ A collection of routines for performing operations on lines.
+ */
+ 
+ use {
+-    bstr::ByteSlice,
++    // bstr::ByteSlice replaced by direct memchr calls
+     grep_matcher::{LineTerminator, Match},
+ };
+ 
+@@ -102,7 +102,7 @@ impl LineStep {
+     #[inline(always)]
+     fn next_impl(&mut self, mut bytes: &[u8]) -> Option<(usize, usize)> {
+         bytes = &bytes[..self.end];
+-        match bytes[self.pos..].find_byte(self.line_term) {
++        match memchr::memchr(self.line_term, &bytes[self.pos..]) {
+             None => {
+                 if self.pos < bytes.len() {
+                     let m = (self.pos, bytes.len());
+@@ -152,13 +152,13 @@ pub(crate) fn without_terminator(
+ #[inline(always)]
+ pub(crate) fn locate(bytes: &[u8], line_term: u8, range: Match) -> Match {
+     let line_start =
+-        bytes[..range.start()].rfind_byte(line_term).map_or(0, |i| i + 1);
++        memchr::memrchr(line_term, &bytes[..range.start()]).map_or(0, |i| i + 1);
+     let line_end =
+         if range.end() > line_start && bytes[range.end() - 1] == line_term {
+             range.end()
+         } else {
+-            bytes[range.end()..]
+-                .find_byte(line_term)
++            memchr::memchr(line_term, &bytes[range.end()..])
++                //
+                 .map_or(bytes.len(), |i| range.end() + i + 1)
+         };
+     Match::new(line_start, line_end)
+@@ -196,22 +196,22 @@ fn preceding_by_pos(
+     } else if bytes[pos - 1] == line_term {
+         pos -= 1;
+     }
+-    loop {
+-        match bytes[..pos].rfind_byte(line_term) {
+-            None => {
+-                return 0;
+-            }
+-            Some(i) => {
++    let mut res = 0; while pos > 0 {
++        pos -= 1;
++        if bytes[pos] == line_term {
++            //
++            //
++            //
+                 if count == 0 {
+-                    return i + 1;
+-                } else if i == 0 {
+-                    return 0;
++                    res = pos + 1; break;
++                } else if pos == 0 {
++                    break;
+                 }
+                 count -= 1;
+-                pos = i;
+-            }
+-        }
+-    }
++                //
++            } //
++        //
++    } res
+ }
+ 
+ #[cfg(test)]

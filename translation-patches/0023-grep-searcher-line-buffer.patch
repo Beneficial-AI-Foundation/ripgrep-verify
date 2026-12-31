@@ -1,0 +1,125 @@
+Translation patch: grep_searcher::line_buffer::{LineBuffer, LineBufferReader, replace_bytes}
+
+Change: Gate `use bstr::ByteSlice;` to `#[cfg(test)]`, remove no-op `.as_bytes_mut()` on `&mut [u8]`, replace `find_byte`/`rfind_byte` with `memchr::memchr`/`memchr::memrchr`, rename `LineBufferReader::new` param `line_buffer` -> `lb` (Lean module shadowing), and make internal `LineBuffer::{clear, absolute_byte_offset, binary_byte_offset, buffer, consume, fill}` `pub(crate)` with `fill<R: io::Read>(&mut self, rdr: &mut R)`.
+Why: Clears Lean `impl_def` `bstr::ByteSlice`, Lean `line_buffer` module-name shadowing, and Lean `impl Read for &mut R` type mismatch (pairs with `0024-grep-searcher-core-glue-mod.patch` so `ReadByLine` passes `&mut self.rdr` without lifetime `'s`). Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical public API (`LineBuffer` is `pub(crate)`), identical return values, error variants, I/O calls, and panic behavior; `grep_searcher::line_buffer::alloc_error` is marked `--opaque` in Charon (unchanged source, calls `io::Error::new`).
+Classification: B
+Assumptions: `grep_searcher::line_buffer::alloc_error` is marked `--opaque` in Charon; applied together with `0024-grep-searcher-core-glue-mod.patch`.
+Obligations: Confirm exact observational equivalence of `line_buffer.rs` rewrites and `pub(crate)` visibility / `fill(&mut self, rdr: &mut R)` signature change (paired with `0024`).
+Evidence: equivalence-gate/0023-grep-searcher-line-buffer.md
+
+diff --git a/crates/searcher/src/line_buffer.rs b/crates/searcher/src/line_buffer.rs
+index 2a7ff09..c60b5bb 100644
+--- a/crates/searcher/src/line_buffer.rs
++++ b/crates/searcher/src/line_buffer.rs
+@@ -1,6 +1,6 @@
+ use std::io;
+ 
+-use bstr::ByteSlice;
++#[cfg(test)] use bstr::ByteSlice;
+ 
+ /// The default buffer capacity that we use for the line buffer.
+ pub(crate) const DEFAULT_BUFFER_CAPACITY: usize = 64 * (1 << 10); // 64 KB
+@@ -218,10 +218,10 @@ impl<'b, R: io::Read> LineBufferReader<'b, R> {
+     /// buffer.
+     pub(crate) fn new(
+         rdr: R,
+-        line_buffer: &'b mut LineBuffer,
++        lb: &'b mut LineBuffer,
+     ) -> LineBufferReader<'b, R> {
+-        line_buffer.clear();
+-        LineBufferReader { rdr, line_buffer }
++        lb.clear();
++        LineBufferReader { rdr, line_buffer: lb }
+     }
+ 
+     /// The absolute byte offset which corresponds to the starting offsets
+@@ -332,7 +332,7 @@ impl LineBuffer {
+     }
+ 
+     /// Reset this buffer, such that it can be used with a new reader.
+-    fn clear(&mut self) {
++    pub(crate) fn clear(&mut self) {
+         self.pos = 0;
+         self.last_lineterm = 0;
+         self.end = 0;
+@@ -347,18 +347,18 @@ impl LineBuffer {
+     /// particularly in error messages.
+     ///
+     /// This is reset to `0` when `clear` is called.
+-    fn absolute_byte_offset(&self) -> u64 {
++    pub(crate) fn absolute_byte_offset(&self) -> u64 {
+         self.absolute_byte_offset
+     }
+ 
+     /// If binary data was detected, then this returns the absolute byte offset
+     /// at which binary data was initially found.
+-    fn binary_byte_offset(&self) -> Option<u64> {
++    pub(crate) fn binary_byte_offset(&self) -> Option<u64> {
+         self.binary_byte_offset
+     }
+ 
+     /// Return the contents of this buffer.
+-    fn buffer(&self) -> &[u8] {
++    pub(crate) fn buffer(&self) -> &[u8] {
+         &self.buf[self.pos..self.last_lineterm]
+     }
+ 
+@@ -370,7 +370,7 @@ impl LineBuffer {
+ 
+     /// Consume the number of bytes provided. This must be less than or equal
+     /// to the number of bytes returned by `buffer`.
+-    fn consume(&mut self, amt: usize) {
++    pub(crate) fn consume(&mut self, amt: usize) {
+         assert!(amt <= self.buffer().len());
+         self.pos += amt;
+         self.absolute_byte_offset += amt as u64;
+@@ -403,7 +403,7 @@ impl LineBuffer {
+     /// This forwards any errors returned by `rdr`, and will also return an
+     /// error if the buffer must be expanded past its allocation limit, as
+     /// governed by the buffer allocation strategy.
+-    fn fill<R: io::Read>(&mut self, mut rdr: R) -> Result<bool, io::Error> {
++    pub(crate) fn fill<R: io::Read>(&mut self, rdr: &mut R) -> Result<bool, io::Error> {
+         // If the binary detection heuristic tells us to quit once binary data
+         // has been observed, then we no longer read new data and reach EOF
+         // once the current buffer has been consumed.
+@@ -415,7 +415,7 @@ impl LineBuffer {
+         assert_eq!(self.pos, 0);
+         loop {
+             self.ensure_capacity()?;
+-            let readlen = rdr.read(self.free_buffer().as_bytes_mut())?;
++            let readlen = rdr.read(self.free_buffer())?;
+             if readlen == 0 {
+                 // We're only done reading for good once the caller has
+                 // consumed everything.
+@@ -435,7 +435,7 @@ impl LineBuffer {
+             match self.config.binary {
+                 BinaryDetection::None => {} // nothing to do
+                 BinaryDetection::Quit(byte) => {
+-                    if let Some(i) = newbytes.find_byte(byte) {
++                    if let Some(i) = memchr::memchr(byte, newbytes) {
+                         self.end = oldend + i;
+                         self.last_lineterm = self.end;
+                         self.binary_byte_offset =
+@@ -462,7 +462,7 @@ impl LineBuffer {
+             }
+ 
+             // Update our `last_lineterm` positions if we read one.
+-            if let Some(i) = newbytes.rfind_byte(self.config.lineterm) {
++            if let Some(i) = memchr::memrchr(self.config.lineterm, newbytes) {
+                 self.last_lineterm = oldend + i + 1;
+                 return Ok(true);
+             }
+@@ -532,10 +532,10 @@ fn replace_bytes(
+     if src == replacement {
+         return None;
+     }
+-    let first_pos = bytes.find_byte(src)?;
++    let first_pos = memchr::memchr(src, bytes)?;
+     bytes[first_pos] = replacement;
+     bytes = &mut bytes[first_pos + 1..];
+-    while let Some(i) = bytes.find_byte(src) {
++    while let Some(i) = memchr::memchr(src, bytes) {
+         bytes[i] = replacement;
+         bytes = &mut bytes[i + 1..];
+ 

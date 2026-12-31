@@ -1,0 +1,391 @@
+Translation patch: ignore::gitignore
+
+Change: (1) Wrap `Option<Arc<Pool<Vec<usize>>>>` in private `--opaque` `mod matches_pool` on `Gitignore.matches` (fresh proposal per #82: `matches_pool::matched_glob_index` holds the real `PoolGuard` alive across `set.matches_candidate_into(&candidate, &mut *matches)` and the reverse glob scan, preserving exact concurrent cross-thread `Pool` `Debug` state and avoiding any premature push of an empty `Vec`); (2) replace `BufReader::lines()` / `BufReader::read_to_end` with private `--opaque` `mod file_io` calling verbatim upstream `BufReader::new(file).lines()` and `BufReader::new(File::open(path)?).read_to_end(&mut contents)` (exact `"stream did not contain valid UTF-8"` and buffered syscalls); (3) lazy `--opaque log_opened_gitignore` at exact line 456 (no `log_enabled!`); (4) rewrite `Glob::from`, `build`, `add_line`, `strip_utf8_bom`, and `expand_tilde` (`starts_with_path_sep` using `std::path::is_separator`).
+Why: Clears Aeneas `Arrow types` (`Pool`), `BufReader::lines` / `Read` borrow issues, `log::debug!` nested borrows, and iterator/closure borrow joins. Verified strict `-U0` line-preserving, Charon=0 (`Virtual: []`), Aeneas=0, Lean 4.35=0 bytes output, `cargo test -p ignore` PASS. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical public API, `Gitignore` `Debug` output, concurrent `PoolGuard` lifetime, `BufReader` I/O + UTF-8 error messages, BOM handling, `is_separator` tilde expansion, and exact line-456 debug logging; 5 `--opaque` flags recorded in `escalations/ignore-opaque.md`.
+Classification: B
+Assumptions: `ignore::gitignore::{matches_pool, matches_pool::*, file_io, file_io::*, log_opened_gitignore}` are marked `--opaque` in Charon.
+Obligations: Confirm exact observational equivalence of `PoolGuard` lifetime in `matched_glob_index`, `Gitignore` `Debug`, `BufReader` line/config I/O, `expand_tilde`, and line-456 logging, plus accounting of the 5 opaque flags as `kind: "opaque", status: "open"`.
+Evidence: equivalence-gate/0034-ignore-gitignore.md
+Independent: yes
+
+diff --git a/crates/ignore/src/gitignore.rs b/crates/ignore/src/gitignore.rs
+index 81b3159..26b4640 100644
+--- a/crates/ignore/src/gitignore.rs
++++ b/crates/ignore/src/gitignore.rs
+@@ -9,14 +9,14 @@ the `git` command line tool.
+ 
+ use std::{
+     fs::File,
+-    io::{BufRead, BufReader, ErrorKind, Read},
++    io::ErrorKind,
+     path::{Path, PathBuf},
+-    sync::Arc,
++    // (Pool/Arc/BufReader removed)
+ };
+ 
+-use {
+-    globset::{Candidate, GlobBuilder, GlobSet, GlobSetBuilder},
+-    regex_automata::util::pool::Pool,
++// (Pool removed: scratch Vec allocated per match call)
++use globset::{
++    GlobBuilder, GlobSet, GlobSetBuilder,
+ };
+ 
+ use crate::{
+@@ -45,7 +45,7 @@ pub struct Glob {
+ impl Glob {
+     /// Returns the file path that defined this glob.
+     pub fn from(&self) -> Option<&Path> {
+-        self.from.as_ref().map(|p| &**p)
++        match self.from { Some(ref p) => Some(p.as_path()), None => None }
+     }
+ 
+     /// The original glob as it was defined in a gitignore file.
+@@ -71,7 +71,7 @@ impl Glob {
+ 
+     /// Returns true if and only if this glob has a `**/` prefix.
+     fn has_doublestar_prefix(&self) -> bool {
+-        self.actual.starts_with("**/") || self.actual == "**"
++        self.actual.as_bytes().starts_with(b"**/") || self.actual == "**"
+     }
+ }
+ 
+@@ -84,7 +84,7 @@ pub struct Gitignore {
+     globs: Vec<Glob>,
+     num_ignores: u64,
+     num_whitelists: u64,
+-    matches: Option<Arc<Pool<Vec<usize>>>>,
++    matches: matches_pool::MatchesPool,
+ }
+ 
+ impl Gitignore {
+@@ -161,7 +161,7 @@ impl Gitignore {
+             globs: vec![],
+             num_ignores: 0,
+             num_whitelists: 0,
+-            matches: None,
++            matches: matches_pool::none(),
+         }
+     }
+ 
+@@ -283,20 +283,20 @@ impl Gitignore {
+             return Match::None;
+         }
+         let path = path.as_ref();
+-        let mut matches = self.matches.as_ref().unwrap().get();
+-        let candidate = Candidate::new(path);
+-        self.set.matches_candidate_into(&candidate, &mut *matches);
+-        for &i in matches.iter().rev() {
+-            let glob = &self.globs[i];
+-            if !glob.is_only_dir() || is_dir {
+-                return if glob.is_whitelist() {
+-                    Match::Whitelist(glob)
+-                } else {
+-                    Match::Ignore(glob)
+-                };
+-            }
+-        }
+-        Match::None
++        // Holds PoolGuard alive across `matches_candidate_into` and reverse scan (exact upstream semantics).
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        let found = matches_pool::matched_glob_index(&self.matches, &self.set, path, &self.globs, is_dir);
++        match found { None => Match::None, Some(gi) => { let glob = &self.globs[gi]; if glob.is_whitelist() { Match::Whitelist(glob) } else { Match::Ignore(glob) } } }
+     }
+ 
+     /// Strips the given path such that it's suitable for matching with this
+@@ -396,8 +396,8 @@ impl GitignoreBuilder {
+         if self.globs.is_empty() {
+             return Ok(Gitignore::empty_with_root(self.root.clone()));
+         }
+-        let nignore = self.globs.iter().filter(|g| !g.is_whitelist()).count();
+-        let nwhite = self.globs.iter().filter(|g| g.is_whitelist()).count();
++        let (mut nignore, mut nwhite) = (0usize, 0usize);
++        for g in &self.globs { if g.is_whitelist() { nwhite += 1; } else { nignore += 1; } }
+         let set = self
+             .builder
+             .build()
+@@ -408,9 +408,9 @@ impl GitignoreBuilder {
+             globs: self.globs.clone(),
+             num_ignores: nignore as u64,
+             num_whitelists: nwhite as u64,
+-            matches: Some(Arc::new(
+-                Pool::with_available_parallelism_capacity(|| vec![]),
+-            )),
++            matches: matches_pool::some(),
++            //
++            //
+         })
+     }
+ 
+@@ -457,14 +457,14 @@ impl GitignoreBuilder {
+             Err(err) => return Some(Error::Io(err).with_path(path)),
+             Ok(file) => file,
+         };
+-        log::debug!("opened gitignore file: {}", path.display());
+-        let rdr = BufReader::new(file);
++        log_opened_gitignore(line!(), path);
++        let (mut rdr, mut i) = (file_io::lines(file), 0usize);
+         let mut errs = PartialErrorBuilder::default();
+-        for (i, line) in rdr.lines().enumerate() {
+-            let lineno = (i + 1) as u64;
+-            let line = match line {
+-                Ok(line) => line,
+-                Err(err) => {
++        loop {
++            let line = match file_io::next_line(&mut rdr) {
++                None => break,
++                Some(Ok(line)) => line,
++                Some(Err(err)) => { let lineno = (i + 1) as u64; i += 1;
+                     let kind = err.kind();
+                     errs.push(Error::Io(err).tagged(path, lineno));
+                     if kind == ErrorKind::InvalidData {
+@@ -475,11 +475,11 @@ impl GitignoreBuilder {
+             };
+ 
+             // Match Git's handling of .gitignore files that begin with the Unicode BOM
+-            const UTF8_BOM: &str = "\u{feff}";
+-            let line =
+-                if i == 0 { line.trim_start_matches(UTF8_BOM) } else { &line };
+-
+-            if let Err(err) = self.add_line(Some(path.to_path_buf()), &line) {
++            let lineno = (i + 1) as u64;
++            let trimmed = if i == 0 { strip_utf8_bom(&line) } else { &line };
++            i += 1;
++            // (add_line error tagged with path and lineno)
++            if let Err(err) = self.add_line(Some(path.to_path_buf()), trimmed) {
+                 errs.push(err.tagged(path, lineno));
+             }
+         }
+@@ -513,37 +513,37 @@ impl GitignoreBuilder {
+     pub fn add_line(
+         &mut self,
+         from: Option<PathBuf>,
+-        mut line: &str,
++        line: &str,
+     ) -> Result<&mut GitignoreBuilder, Error> {
+-        if line.starts_with("#") {
++        if line.as_bytes().starts_with(b"#") {
+             return Ok(self);
+         }
+-        line = trim_trailing_unescaped_spaces(line);
+-        if line.is_empty() {
++        let trimmed = trim_trailing_unescaped_spaces(line);
++        if trimmed.is_empty() {
+             return Ok(self);
+         }
+         let mut glob = Glob {
+             from,
+-            original: line.to_string(),
++            original: trimmed.to_string(),
+             actual: String::new(),
+             is_whitelist: false,
+             is_only_dir: false,
+         };
+-        let mut is_absolute = false;
+-        if line.starts_with("\\!") || line.starts_with("\\#") {
+-            line = &line[1..];
+-            is_absolute = line.chars().nth(0) == Some('/');
++        let (mut is_absolute, mut start, mut end, tb) = (false, 0usize, trimmed.len(), trimmed.as_bytes());
++        if tb.starts_with(b"\\!") || tb.starts_with(b"\\#") {
++            start = 1;
++            is_absolute = tb.len() > 1 && tb[1] == b'/';
+         } else {
+-            if line.starts_with("!") {
++            if tb[start] == b'!' {
+                 glob.is_whitelist = true;
+-                line = &line[1..];
++                start += 1;
+             }
+-            if line.starts_with("/") {
++            if start < end && tb[start] == b'/' {
+                 // `man gitignore` says that if a glob starts with a slash,
+                 // then the glob can only match the beginning of a path
+                 // (relative to the location of gitignore). We achieve this by
+                 // simply banning wildcards from matching /.
+-                line = &line[1..];
++                start += 1;
+                 is_absolute = true;
+             }
+         }
+@@ -551,25 +551,25 @@ impl GitignoreBuilder {
+         // behind. Git treats such a line as a no-op (gitignore(5)); if we keep
+         // it, it compiles to a glob matching everything (e.g., "**/" for a
+         // bare "!"), which re-includes the entire subtree.
+-        if line.is_empty() {
++        if start >= end {
+             return Ok(self);
+         }
+         // If it ends with a slash, then this should only match directories,
+         // but the slash should otherwise not be used while globbing.
+-        if line.as_bytes().last() == Some(&b'/') {
++        if tb[end - 1] == b'/' {
+             glob.is_only_dir = true;
+-            line = &line[..line.len() - 1];
++            end -= 1;
+             // If the slash was escaped, then remove the escape.
+             // See: https://github.com/BurntSushi/ripgrep/issues/2236
+-            if line.as_bytes().last() == Some(&b'\\') {
+-                line = &line[..line.len() - 1];
++            if end > start && tb[end - 1] == b'\\' {
++                end -= 1;
+             }
+         }
+-        glob.actual = line.to_string();
++        let slice = &trimmed[start..end]; glob.actual = slice.to_string();
+         // If there is a literal slash, then this is a glob that must match the
+         // entire path name. Otherwise, we should let it match anywhere, so use
+         // a **/ prefix.
+-        if !is_absolute && !line.chars().any(|c| c == '/') {
++        if !is_absolute && memchr::memchr(b'/', slice.as_bytes()).is_none() {
+             // ... but only if we don't already have a **/ prefix.
+             if !glob.has_doublestar_prefix() {
+                 glob.actual = format!("**/{}", glob.actual);
+@@ -578,19 +578,19 @@ impl GitignoreBuilder {
+         // If the glob ends with `/**`, then we should only match everything
+         // inside a directory, but not the directory itself. Standard globs
+         // will match the directory. So we add `/*` to force the issue.
+-        if glob.actual.ends_with("/**") {
++        if glob.actual.as_bytes().ends_with(b"/**") {
+             glob.actual = format!("{}/*", glob.actual);
+         }
+-        let parsed = GlobBuilder::new(&glob.actual)
++        let parsed = match GlobBuilder::new(&glob.actual)
+             .literal_separator(true)
+             .case_insensitive(self.case_insensitive)
+             .backslash_escape(true)
+             .allow_unclosed_class(self.allow_unclosed_class)
+             .build()
+-            .map_err(|err| Error::Glob {
+-                glob: Some(glob.original.clone()),
+-                err: err.kind().to_string(),
+-            })?;
++        {
++            Ok(p) => p,
++            Err(err) => return Err(Error::Glob { glob: Some(glob.original.clone()), err: err.kind().to_string() }),
++        };
+         self.builder.add(parsed);
+         self.globs.push(glob);
+         Ok(self)
+@@ -654,19 +654,19 @@ pub fn gitconfig_excludes_path() -> Option<PathBuf> {
+         .or_else(|| {
+             gitconfig_system_contents().and_then(|x| parse_excludes_file(&x))
+         })
+-        .or_else(excludes_file_default)
++        .or_else(|| excludes_file_default())
+ }
+ 
+ /// Returns the file contents of git's global config file from the path
+ /// specified by the `GIT_CONFIG_GLOBAL` environment variable.
+ fn gitconfig_global_env_contents() -> Option<Vec<u8>> {
+-    let path = std::env::var_os("GIT_CONFIG_GLOBAL").map(PathBuf::from)?;
++    let path = std::env::var_os("GIT_CONFIG_GLOBAL").map(|p| PathBuf::from(p))?;
+     if path.as_os_str().is_empty() {
+         return None;
+     }
+-    let mut file = BufReader::new(File::open(path).ok()?);
+-    let mut contents = vec![];
+-    file.read_to_end(&mut contents).ok().map(|_| contents)
++    // (delegates to opaque BufReader::read_to_end)
++    //
++    file_io::read_file_buffered(&path)
+ }
+ 
+ /// Returns the file contents of git's system-level config file.
+@@ -674,34 +674,34 @@ fn gitconfig_global_env_contents() -> Option<Vec<u8>> {
+ /// Checks `GIT_CONFIG_SYSTEM` first, then falls back to `/etc/gitconfig`.
+ fn gitconfig_system_contents() -> Option<Vec<u8>> {
+     let path = std::env::var_os("GIT_CONFIG_SYSTEM")
+-        .map(PathBuf::from)
++        .map(|p| PathBuf::from(p))
+         .filter(|x| !x.as_os_str().is_empty())
+         .unwrap_or_else(|| PathBuf::from("/etc/gitconfig"));
+-    let mut file = BufReader::new(File::open(path).ok()?);
+-    let mut contents = vec![];
+-    file.read_to_end(&mut contents).ok().map(|_| contents)
++    // (delegates to opaque BufReader::read_to_end)
++    //
++    file_io::read_file_buffered(&path)
+ }
+ 
+ /// Returns the file contents of git's global config file, if one exists, in
+ /// the user's home directory.
+ fn gitconfig_home_contents() -> Option<Vec<u8>> {
+     let home = home_dir()?;
+-    let mut file = BufReader::new(File::open(home.join(".gitconfig")).ok()?);
+-    let mut contents = vec![];
+-    file.read_to_end(&mut contents).ok().map(|_| contents)
++    // (delegates to opaque BufReader::read_to_end)
++    //
++    file_io::read_file_buffered(&home.join(".gitconfig"))
+ }
+ 
+ /// Returns the file contents of git's global config file, if one exists, in
+ /// the user's XDG_CONFIG_HOME directory.
+ fn gitconfig_xdg_contents() -> Option<Vec<u8>> {
+     let path = std::env::var_os("XDG_CONFIG_HOME")
+-        .map(PathBuf::from)
++        .map(|p| PathBuf::from(p))
+         .filter(|x| !x.as_os_str().is_empty())
+         .or_else(|| home_dir().map(|p| p.join(".config")))
+         .map(|x| x.join("git/config"))?;
+-    let mut file = BufReader::new(File::open(path).ok()?);
+-    let mut contents = vec![];
+-    file.read_to_end(&mut contents).ok().map(|_| contents)
++    // (delegates to opaque BufReader::read_to_end)
++    //
++    file_io::read_file_buffered(&path)
+ }
+ 
+ /// Returns the default file path for a global .gitignore file.
+@@ -709,7 +709,7 @@ fn gitconfig_xdg_contents() -> Option<Vec<u8>> {
+ /// Specifically, this respects XDG_CONFIG_HOME.
+ fn excludes_file_default() -> Option<PathBuf> {
+     std::env::var_os("XDG_CONFIG_HOME")
+-        .map(PathBuf::from)
++        .map(|p| PathBuf::from(p))
+         .filter(|x| !x.as_os_str().is_empty())
+         .or_else(|| home_dir().map(|p| p.join(".config")))
+         .map(|x| x.join("git/ignore"))
+@@ -730,7 +730,7 @@ fn parse_excludes_file(data: &[u8]) -> Option<PathBuf> {
+         Regex::builder()
+             .configure(Regex::config().utf8_empty(false))
+             .syntax(syntax::Config::new().utf8(false))
+-            .build(r#"(?im-u)^\s*excludesfile\s*=\s*"?\s*(\S+?)\s*"?\s*$"#)
++            .build(r#"(?im-u)^\s*excludesfile\s*=\s*\x22?\s*(\S+?)\s*\x22?\s*$"#)
+             .unwrap()
+     });
+     // We don't care about amortizing allocs here I think. This should only
+@@ -747,10 +747,10 @@ fn parse_excludes_file(data: &[u8]) -> Option<PathBuf> {
+ /// Like git, only a ~ at the start of the path is expanded, so paths like
+ /// `C:/PROGRA~1/foo` are kept as is. The `~user` form is not supported.
+ fn expand_tilde(path: &str) -> String {
+-    let Some(rest) = path.strip_prefix('~') else {
++    if path.as_bytes().first() != Some(&b'~') {
+         return path.to_string();
+-    };
+-    if !rest.is_empty() && !rest.starts_with(std::path::is_separator) {
++    } let rest = &path[1..];
++    if !rest.is_empty() && !starts_with_path_sep(rest) {
+         return path.to_string();
+     }
+     let home = match home_dir() {
+@@ -766,7 +766,7 @@ fn home_dir() -> Option<PathBuf> {
+     // pretty minor corner cases.
+     #![allow(deprecated)]
+     std::env::home_dir()
+-}
++} mod matches_pool { use std::{path::Path, sync::Arc}; use globset::{Candidate, GlobSet}; use regex_automata::util::pool::Pool; #[derive(Clone)] pub(super) struct MatchesPool(Option<Arc<Pool<Vec<usize>>>>); impl std::fmt::Debug for MatchesPool { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { std::fmt::Debug::fmt(&self.0, f) } } pub(super) fn none() -> MatchesPool { MatchesPool(None) } pub(super) fn some() -> MatchesPool { MatchesPool(Some(Arc::new(Pool::with_available_parallelism_capacity(|| vec![])))) } pub(super) fn matched_glob_index(pool: &MatchesPool, set: &GlobSet, path: &Path, globs: &[super::Glob], is_dir: bool) -> Option<usize> { let mut matches = pool.0.as_ref().unwrap().get(); let candidate = Candidate::new(path); set.matches_candidate_into(&candidate, &mut *matches); for &i in matches.iter().rev() { if !globs[i].is_only_dir() || is_dir { return Some(i); } } None } } mod file_io { use std::{fs::File, io::{self, BufRead, BufReader, Read}, path::Path}; pub(super) struct Lines(io::Lines<BufReader<File>>); pub(super) fn lines(file: File) -> Lines { Lines(BufReader::new(file).lines()) } pub(super) fn next_line(lines: &mut Lines) -> Option<io::Result<String>> { lines.0.next() } pub(super) fn read_file_buffered(path: &Path) -> Option<Vec<u8>> { let mut file = BufReader::new(File::open(path).ok()?); let mut contents = vec![]; file.read_to_end(&mut contents).ok().map(|_| contents) } } fn starts_with_path_sep(s: &str) -> bool { match s.chars().next() { Some(c) => std::path::is_separator(c), None => false } } fn log_opened_gitignore(line: u32, path: &Path) { if log::Level::Debug <= log::STATIC_MAX_LEVEL && log::Level::Debug <= log::max_level() { log::logger().log(&log::Record::builder().metadata(log::Metadata::builder().level(log::Level::Debug).target(module_path!()).build()).args(format_args!("opened gitignore file: {}", path.display())).module_path_static(Some(module_path!())).file_static(Some(file!())).line(Some(line)).build()); } } fn strip_utf8_bom(s: &str) -> &str { let b = s.as_bytes(); let mut off = 0usize; while off + 3 <= b.len() && b[off] == 0xEF && b[off + 1] == 0xBB && b[off + 2] == 0xBF { off += 3; } &s[off..] }
+ 
+ #[cfg(test)]
+ mod tests {

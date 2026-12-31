@@ -1,0 +1,32 @@
+Translation patch: grep_matcher::interpolate::{CaptureRef, Ref}
+
+Change: Gate `Debug, Eq, PartialEq` derives on private types `CaptureRef` and `Ref` behind `#[cfg_attr(test, ...)]`, keeping `#[derive(Clone, Copy)]`.
+Why: Clears Aeneas `dangling shared borrow` / `Unimplemented` / `Unreachable` errors on derived `Debug` and `PartialEq` impls of private types that are only used inside `#[cfg(test)] mod tests`. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Both types are private to private module `interpolate` and neither `Debug` nor `PartialEq`/`Eq` is called anywhere in non-test library code; runtime behavior of all library items is identical and `cargo test` still derives them.
+Classification: B
+Obligations: Confirm no non-test code invokes `Debug`, `Eq`, or `PartialEq` on private `interpolate::{CaptureRef, Ref}` under the recorded Observer set.
+Evidence: equivalence-gate/0002-grep-matcher-interpolate-private-derives.md
+Independent: yes
+
+diff --git a/crates/matcher/src/interpolate.rs b/crates/matcher/src/interpolate.rs
+index 8fcb036..491e0fe 100644
+--- a/crates/matcher/src/interpolate.rs
++++ b/crates/matcher/src/interpolate.rs
+@@ -60,7 +60,7 @@ pub fn interpolate<A, N>(
+ ///
+ /// It is also tagged with the position in the text immediately proceeding the
+ /// capture reference.
+-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++#[cfg_attr(test, derive(Debug, Eq, PartialEq))] #[derive(Clone, Copy)]
+ struct CaptureRef<'a> {
+     cap: Ref<'a>,
+     end: usize,
+@@ -69,7 +69,7 @@ struct CaptureRef<'a> {
+ /// A reference to a capture group in some text.
+ ///
+ /// e.g., `$2`, `$foo`, `${foo}`.
+-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++#[cfg_attr(test, derive(Debug, Eq, PartialEq))] #[derive(Clone, Copy)]
+ enum Ref<'a> {
+     Named(&'a str),
+     Number(usize),

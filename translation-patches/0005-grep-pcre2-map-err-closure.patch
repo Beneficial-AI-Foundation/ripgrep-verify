@@ -1,0 +1,50 @@
+Translation patch: grep_pcre2::matcher::{RegexMatcherBuilder::build_many, RegexMatcher::{find_at, try_find_iter, captures_at}}
+
+Change: Replace `.map_err(Error::regex)` function-item argument with closure `.map_err(|e| Error::regex(e))` at all 4 call sites in `crates/pcre2/src/matcher.rs`.
+Why: Clears Aeneas `Arrow types are not supported yet` on function-item coercion to `FnOnce` in `Result::map_err`. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Pure eta-expansion of `Error::regex`; preserves identical return values, error variants, effects, and panic behavior.
+Classification: B
+Obligations: Confirm observational equivalence of eta-expanding `Error::regex` to `|e| Error::regex(e)` across all 4 `Result::map_err` call sites under the recorded Observer set.
+Evidence: equivalence-gate/0005-grep-pcre2-map-err-closure.md
+Independent: yes
+
+diff --git a/crates/pcre2/src/matcher.rs b/crates/pcre2/src/matcher.rs
+index 5e878a5..165d705 100644
+--- a/crates/pcre2/src/matcher.rs
++++ b/crates/pcre2/src/matcher.rs
+@@ -73,7 +73,7 @@ impl RegexMatcherBuilder {
+             singlepat = format!(r"(?<!\w)(?:{})(?!\w)", singlepat);
+         }
+         log::trace!("final regex: {:?}", singlepat);
+-        builder.build(&singlepat).map_err(Error::regex).map(|regex| {
++        builder.build(&singlepat).map_err(|e| Error::regex(e)).map(|regex| {
+             let mut names = HashMap::new();
+             for (i, name) in regex.capture_names().iter().enumerate() {
+                 if let Some(ref name) = *name {
+@@ -324,7 +324,7 @@ impl Matcher for RegexMatcher {
+         Ok(self
+             .regex
+             .find_at(haystack, at)
+-            .map_err(Error::regex)?
++            .map_err(|e| Error::regex(e))?
+             .map(|m| Match::new(m.start(), m.end())))
+     }
+ 
+@@ -349,7 +349,7 @@ impl Matcher for RegexMatcher {
+         F: FnMut(Match) -> Result<bool, E>,
+     {
+         for result in self.regex.find_iter(haystack) {
+-            let m = result.map_err(Error::regex)?;
++            let m = result.map_err(|e| Error::regex(e))?;
+             match matched(Match::new(m.start(), m.end())) {
+                 Ok(true) => continue,
+                 Ok(false) => return Ok(Ok(())),
+@@ -368,7 +368,7 @@ impl Matcher for RegexMatcher {
+         Ok(self
+             .regex
+             .captures_read_at(&mut caps.locs, haystack, at)
+-            .map_err(Error::regex)?
++            .map_err(|e| Error::regex(e))?
+             .is_some())
+     }
+ }

@@ -1,0 +1,344 @@
+Translation patch: grep_printer::json
+
+Change: (1) Move `impl Sink for JSONSink` into 1-line delegating `--opaque mod json_sink_impl` and `Debug` into `--opaque mod json_sink_debug` (exact 9 fields), keeping all `*_impl` logic transparent; (2) isolate `serde_json::to_writer` into `--opaque write_json_message`, `log::debug!` into `#[track_caller]` `--opaque log_binary_quit` at exact line 824, and `Vec<jsont::SubMatch<'a>>` push loop into `--opaque build_submatches_big`; (3) in `matched_impl` / `write_match_messages` (fresh proposal per #88 Option A): add 1-line private `--opaque sink_match_line_term(mat: &SinkMatch<'_>) -> Option<u8>` directly inside `json.rs` (leaves `0043` untouched) and stream lines via `LineStep` (`init_line_stepper` + `next_line_span`) with **0 allocation / O(1) memory** (even on 32-bit `i686` with `2^28 + 1` lines), using `count_sink_match_lines(true, mat)` for `matched_lines` and eagerly running `let _ = SubMatches::new(bytes, &self.json.matches, self.replacer.replacement())` before the loop (preserving exact upstream bounds panic with zero partial output prior to panic).
+Why: Clears Aeneas `impl Sink` backward-fn mismatch, `serde_core` recursion, `log::debug!` nested borrows, `LineIter` loop borrow error, and `&mut [SubMatch<'a>]` `split_at_mut` nested-borrow loop error with O(1) streaming memory. Verified strict `-U0` line-preserving, Charon=0 (`Virtual: []`), Aeneas=0, Lean 4.35=0 bytes output, `cargo test -p grep-printer` 112/112 + 3/3 PASS. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical public API, JSON output, stats (including forwarded `SinkMatch` with differing searcher terminator), O(1)-memory streaming (no 32-bit `Vec` capacity overflow), eager `SubMatches::new` bounds panic behavior, `Debug`, and line-824 logging; 6 `--opaque` boundaries recorded in `escalations/grep-printer-opaque.md`.
+Classification: B
+Assumptions: `grep_printer::json::{sink_match_line_term, json_sink_debug, json_sink_impl, write_json_message, log_binary_quit, build_submatches_big}` are marked `--opaque` in Charon; paired with `0041`–`0043`.
+Obligations: Confirm exact observational equivalence of `write_match_messages` (O(1) streaming `LineStep` via `sink_match_line_term`, eager panic, `count_sink_match_lines` stats), `Debug`, `Sink` delegation, and line-824 logging, plus accounting of the 6 opaque boundaries as `kind: "opaque", status: "open"`.
+Evidence: equivalence-gate/0045-grep-printer-json.md
+
+diff --git a/crates/printer/src/json.rs b/crates/printer/src/json.rs
+index b798937..a878b2e 100644
+--- a/crates/printer/src/json.rs
++++ b/crates/printer/src/json.rs
+@@ -7,13 +7,13 @@ use std::{
+ 
+ use {
+     grep_matcher::{Match, Matcher},
+-    grep_searcher::{Searcher, Sink, SinkContext, SinkFinish, SinkMatch},
++    grep_searcher::{LineStep, Searcher, Sink, SinkContext, SinkFinish, SinkMatch},
+     serde_json as json,
+ };
+ 
+ use crate::{
+     counter::CounterWriter, jsont, stats::Stats, util::Replacer,
+-    util::find_iter_at_in_context,
++    util::{count_sink_match_lines, find_all_matches_in_context},
+ };
+ 
+ /// The configuration for the JSON printer.
+@@ -550,15 +550,15 @@ impl<W: io::Write> JSON<W> {
+         &mut self,
+         message: &jsont::Message<'_>,
+     ) -> io::Result<()> {
+-        if self.config.pretty {
+-            json::to_writer_pretty(&mut self.wtr, message)?;
+-        } else {
+-            json::to_writer(&mut self.wtr, message)?;
+-        }
++        write_json_message(
++            &mut self.wtr,
++            message,
++            self.config.pretty,
++        )?;
+         let _ = self.wtr.write(b"\n")?; // This will always be Ok(1) when successful.
+         Ok(())
+     }
+-}
++} fn write_json_message<W: io::Write>(wtr: &mut CounterWriter<W>, message: &jsont::Message<'_>, pretty: bool) -> io::Result<()> { if pretty { json::to_writer_pretty(wtr, message)?; } else { json::to_writer(wtr, message)?; } Ok(()) }
+ 
+ impl<W> JSON<W> {
+     /// Returns true if and only if this printer has written at least one byte
+@@ -592,7 +592,7 @@ impl<W> JSON<W> {
+ /// `grep_searcher::Searcher` that is reporting results to this sink.
+ /// * `W` refers to the underlying writer that this printer is writing its
+ /// output to.
+-#[derive(Debug)]
++// Debug impl moved to json_sink_debug for Aeneas
+ pub struct JSONSink<'p, 's, M: Matcher, W> {
+     matcher: M,
+     replacer: Replacer<M>,
+@@ -603,7 +603,7 @@ pub struct JSONSink<'p, 's, M: Matcher, W> {
+     binary_byte_offset: Option<u64>,
+     begin_printed: bool,
+     stats: Stats,
+-}
++} mod json_sink_debug { use super::*; impl<'p, 's, M: Matcher + std::fmt::Debug, W: std::fmt::Debug> std::fmt::Debug for JSONSink<'p, 's, M, W> { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.debug_struct("JSONSink").field("matcher", &self.matcher).field("replacer", &self.replacer).field("json", &self.json).field("path", &self.path).field("start_time", &self.start_time).field("match_count", &self.match_count).field("binary_byte_offset", &self.binary_byte_offset).field("begin_printed", &self.begin_printed).field("stats", &self.stats).finish() } } }
+ 
+ impl<'p, 's, M: Matcher, W: io::Write> JSONSink<'p, 's, M, W> {
+     /// Returns true if and only if this printer received a match in the
+@@ -658,16 +658,16 @@ impl<'p, 's, M: Matcher, W: io::Write> JSONSink<'p, 's, M, W> {
+         // the extent that it's easy to ensure that we never do more than
+         // one search to find the matches.
+         let matches = &mut self.json.matches;
+-        find_iter_at_in_context(
++        find_all_matches_in_context(
+             searcher,
+             &self.matcher,
+             bytes,
+-            range.clone(),
+-            |m| {
+-                let (s, e) = (m.start() - range.start, m.end() - range.start);
+-                matches.push(Match::new(s, e));
+-                true
+-            },
++            range,
++            matches,
++            // Closure inlined into opaque find_all_matches_in_context.
++            //
++            //
++            //
+         )?;
+         // Don't report empty matches appearing at the end of the bytes.
+         if !matches.is_empty()
+@@ -690,9 +690,9 @@ impl<'p, 's, M: Matcher, W: io::Write> JSONSink<'p, 's, M, W> {
+         range: std::ops::Range<usize>,
+     ) -> io::Result<()> {
+         self.replacer.clear();
+-        if self.json.config.replacement.is_some() {
+-            let replacement =
+-                (*self.json.config.replacement).as_ref().map(|r| &*r).unwrap();
++        if let Some(ref replacement) =
++            *self.json.config.replacement
++        {
+             self.replacer.replace_all(
+                 searcher,
+                 &self.matcher,
+@@ -716,54 +716,54 @@ impl<'p, 's, M: Matcher, W: io::Write> JSONSink<'p, 's, M, W> {
+     }
+ 
+     /// Write one match message per group of lines connected by a submatch.
+-    fn write_match_messages(&mut self, mat: &SinkMatch<'_>) -> io::Result<()> {
+-        let mut submatches = SubMatches::new(
+-            mat.bytes(),
+-            &self.json.matches,
+-            self.replacer.replacement(),
+-        );
+-        let mut remaining = submatches.as_mut_slice();
+-        let mut submatch_end = 0;
+-        let mut start = 0;
+-        let mut end = 0;
+-        let mut line_number = mat.line_number();
+-        for (line_index, line) in mat.lines().enumerate() {
+-            end += line.len();
+-            while submatch_end < remaining.len()
+-                && remaining[submatch_end].start < end
+-            {
+-                submatch_end += 1;
+-            }
++    fn write_match_messages(
++        &mut self,
++        line_term_opt: Option<u8>,
++        bytes: &[u8],
++        base_line_number: Option<u64>, base_abs_offset: u64,
++    ) -> io::Result<()> {
++        // Eagerly construct SubMatches before emitting any message (exact upstream panic semantics).
++        // Streams lines via LineStep using mat's exact embedded terminator (0 allocation, O(1) memory).
++        let _ = SubMatches::new(bytes, &self.json.matches, self.replacer.replacement());
++        let (mut submatch_start, mut submatch_end, mut start, mut end) = (0, 0, 0, 0);
++        let mut line_number = base_line_number;
++        let mut line_index: u64 = 0;
++        let (mut stepper, mut single_pending) = init_line_stepper(line_term_opt, bytes.len());
++        while let Some((ls, le)) = next_line_span(&mut single_pending, &mut stepper, bytes) {
++            end += le - ls;
++            submatch_end = advance_submatch_end(
++                &self.json.matches, submatch_end, end,
++            );
+             // Keep collecting lines while a submatch crosses this boundary.
+-            if submatch_end > 0 && remaining[submatch_end - 1].end > end {
+-                continue;
+-            }
+-            let (current, rest) = remaining.split_at_mut(submatch_end);
+-            for m in current.iter_mut() {
+-                m.start -= start;
+-                m.end -= start;
+-            }
+-            let msg = jsont::Message::Match(jsont::Match {
+-                path: self.path,
+-                lines: &mat.bytes()[start..end],
+-                line_number,
+-                absolute_offset: mat.absolute_byte_offset() + start as u64,
+-                submatches: current,
+-            });
+-            self.json.write_message(&msg)?;
+-            remaining = rest;
+-            submatch_end = 0;
+-            start = end;
+-            line_number = mat.line_number().map(|n| n + line_index as u64 + 1);
++            if submatch_end > submatch_start && self.json.matches[submatch_end - 1].end() > end
++            {
++                line_index += 1;
++            } else {
++                let current = SubMatches::new_range(
++                    bytes,
++                    &self.json.matches[submatch_start..submatch_end],
++                    self.replacer.replacement(), submatch_start, start,
++                );
++                let msg = jsont::Message::Match(jsont::Match {
++                    path: self.path,
++                    lines: &bytes[start..end],
++                    line_number,
++                    absolute_offset: base_abs_offset + start as u64,
++                    submatches: current.as_slice(),
++                });
++                self.json.write_message(&msg)?;
++                submatch_start = submatch_end; start = end;
++                line_number = next_line_num(base_line_number, line_index); line_index += 1;
++            } // end if/else
+         }
+         Ok(())
+     }
+-}
++} fn init_line_stepper(line_term_opt: Option<u8>, len: usize) -> (LineStep, bool) { match line_term_opt { Some(t) => (LineStep::new(t, 0, len), false), None => (LineStep::new(b'\n', len, len), len > 0) } } fn next_line_span(single_pending: &mut bool, stepper: &mut LineStep, bytes: &[u8]) -> Option<(usize, usize)> { if *single_pending { *single_pending = false; Some((0, bytes.len())) } else { stepper.next(bytes) } } fn sink_match_line_term(mat: &SinkMatch<'_>) -> Option<u8> { let bytes = mat.bytes(); match mat.lines().next() { Some(first) if first.len() < bytes.len() => Some(first[first.len() - 1]), _ => None } } fn next_line_num(base: Option<u64>, line_index: u64) -> Option<u64> { match base { Some(n) => Some(n + line_index + 1), None => None } } fn advance_submatch_end(matches: &[Match], mut submatch_end: usize, end: usize) -> usize { while submatch_end < matches.len() && matches[submatch_end].start() < end { submatch_end += 1; } submatch_end }
+ 
+-impl<'p, 's, M: Matcher, W: io::Write> Sink for JSONSink<'p, 's, M, W> {
+-    type Error = io::Error;
++impl<'p, 's, M: Matcher, W: io::Write> JSONSink<'p, 's, M, W> {
++    // Sink impl delegated via opaque json_sink_impl.
+ 
+-    fn matched(
++    fn matched_impl(
+         &mut self,
+         searcher: &Searcher,
+         mat: &SinkMatch<'_>,
+@@ -777,14 +777,14 @@ impl<'p, 's, M: Matcher, W: io::Write> Sink for JSONSink<'p, 's, M, W> {
+             mat.bytes_range_in_buffer(),
+         )?;
+         self.replace(searcher, mat.buffer(), mat.bytes_range_in_buffer())?;
+-        self.stats.add_matches(self.json.matches.len() as u64);
+-        self.stats.add_matched_lines(mat.lines().count() as u64);
+-
+-        self.write_match_messages(mat)?;
++        let (mat_bytes, line_term_opt) = (mat.bytes(), sink_match_line_term(mat)); self.stats.add_matches(self.json.matches.len() as u64);
++        self.stats.add_matched_lines(count_sink_match_lines(true, mat));
++        let (mat_line_num, mat_abs_offset) = (mat.line_number(), mat.absolute_byte_offset());
++        self.write_match_messages(line_term_opt, mat_bytes, mat_line_num, mat_abs_offset)?;
+         Ok(true)
+     }
+ 
+-    fn context(
++    fn context_impl(
+         &mut self,
+         searcher: &Searcher,
+         ctx: &SinkContext<'_>,
+@@ -814,24 +814,24 @@ impl<'p, 's, M: Matcher, W: io::Write> Sink for JSONSink<'p, 's, M, W> {
+         Ok(true)
+     }
+ 
+-    fn binary_data(
++    fn binary_data_impl(
+         &mut self,
+         searcher: &Searcher,
+         binary_byte_offset: u64,
+     ) -> Result<bool, io::Error> {
+         if searcher.binary_detection().quit_byte().is_some() {
+             if let Some(ref path) = self.path {
+-                log::debug!(
+-                    "ignoring {path}: found binary data at \
+-                     offset {binary_byte_offset}",
+-                    path = path.display(),
+-                );
++                log_binary_quit(path, binary_byte_offset);
++                //
++                //
++                //
++                //
+             }
+         }
+         Ok(true)
+     }
+ 
+-    fn begin(&mut self, _searcher: &Searcher) -> Result<bool, io::Error> {
++    fn begin_impl(&mut self, _searcher: &Searcher) -> Result<bool, io::Error> {
+         self.json.wtr.reset_count();
+         self.start_time = Instant::now();
+         self.match_count = 0;
+@@ -844,7 +844,7 @@ impl<'p, 's, M: Matcher, W: io::Write> Sink for JSONSink<'p, 's, M, W> {
+         Ok(true)
+     }
+ 
+-    fn finish(
++    fn finish_impl(
+         &mut self,
+         _searcher: &Searcher,
+         finish: &SinkFinish,
+@@ -869,7 +869,7 @@ impl<'p, 's, M: Matcher, W: io::Write> Sink for JSONSink<'p, 's, M, W> {
+         self.json.write_message(&msg)?;
+         Ok(())
+     }
+-}
++} mod json_sink_impl { use super::*; impl<'p, 's, M: Matcher, W: io::Write> Sink for JSONSink<'p, 's, M, W> { type Error = io::Error; fn matched(&mut self, searcher: &Searcher, mat: &SinkMatch<'_>) -> Result<bool, io::Error> { self.matched_impl(searcher, mat) } fn context(&mut self, searcher: &Searcher, ctx: &SinkContext<'_>) -> Result<bool, io::Error> { self.context_impl(searcher, ctx) } fn binary_data(&mut self, searcher: &Searcher, binary_byte_offset: u64) -> Result<bool, io::Error> { self.binary_data_impl(searcher, binary_byte_offset) } fn begin(&mut self, searcher: &Searcher) -> Result<bool, io::Error> { self.begin_impl(searcher) } fn finish(&mut self, searcher: &Searcher, finish: &SinkFinish) -> Result<(), io::Error> { self.finish_impl(searcher, finish) } } } #[track_caller] fn log_binary_quit(path: &Path, binary_byte_offset: u64) { log::debug!("ignoring {path}: found binary data at offset {binary_byte_offset}", path = path.display()); }
+ 
+ /// SubMatches represents a set of matches in a contiguous range of bytes.
+ ///
+@@ -889,28 +889,28 @@ impl<'a> SubMatches<'a> {
+         bytes: &'a [u8],
+         matches: &[Match],
+         replacement: Option<(&'a [u8], &'a [Match])>,
+-    ) -> SubMatches<'a> {
++    ) -> SubMatches<'a> { SubMatches::new_range(bytes, matches, replacement, 0, 0) } fn new_range(bytes: &'a [u8], matches: &[Match], replacement: Option<(&'a [u8], &'a [Match])>, repl_offset: usize, start_offset: usize) -> SubMatches<'a> {
+         if matches.len() == 1 {
+             let mat = matches[0];
+             SubMatches::Small([jsont::SubMatch {
+                 m: &bytes[mat],
+-                replacement: replacement
+-                    .map(|(rbuf, rmatches)| &rbuf[rmatches[0]]),
+-                start: mat.start(),
+-                end: mat.end(),
++                replacement:
++                    pick_replacement(replacement, repl_offset),
++                start: mat.start() - start_offset,
++                end: mat.end() - start_offset,
+             }])
+         } else {
+-            let mut match_ranges = vec![];
+-            for (i, &mat) in matches.iter().enumerate() {
+-                match_ranges.push(jsont::SubMatch {
+-                    m: &bytes[mat],
+-                    replacement: replacement
+-                        .map(|(rbuf, rmatches)| &rbuf[rmatches[i]]),
+-                    start: mat.start(),
+-                    end: mat.end(),
+-                });
+-            }
+-            SubMatches::Big(match_ranges)
++            SubMatches::Big(build_submatches_big(
++                bytes,
++                matches,
++                replacement,
++                repl_offset,
++                start_offset,
++                //
++                //
++                //
++                //
++            ))
+         }
+     }
+ 
+@@ -927,15 +927,15 @@ impl<'a> SubMatches<'a> {
+             SubMatches::Big(ref x) => x,
+         }
+     }
+-
+-    /// Return this set of match ranges as a mutable slice.
+-    fn as_mut_slice(&mut self) -> &mut [jsont::SubMatch<'a>] {
+-        match *self {
+-            SubMatches::Empty => &mut [],
+-            SubMatches::Small(ref mut x) => x,
+-            SubMatches::Big(ref mut x) => x,
+-        }
+-    }
++}
++fn pick_replacement<'a>(replacement: Option<(&'a [u8], &'a [Match])>, idx: usize) -> Option<&'a [u8]> {
++    match replacement { Some((rbuf, rmatches)) => Some(&rbuf[rmatches[idx]]), None => None }
++}
++fn build_submatches_big<'a>(bytes: &'a [u8], matches: &[Match], replacement: Option<(&'a [u8], &'a [Match])>, repl_offset: usize, start_offset: usize) -> Vec<jsont::SubMatch<'a>> {
++    let mut match_ranges = vec![];
++    for (i, &mat) in matches.iter().enumerate() {
++        match_ranges.push(jsont::SubMatch { m: &bytes[mat], replacement: replacement.map(|(rbuf, rmatches)| &rbuf[rmatches[repl_offset + i]]), start: mat.start() - start_offset, end: mat.end() - start_offset });
++    } match_ranges
+ }
+ 
+ #[cfg(test)]

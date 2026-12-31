@@ -1,0 +1,94 @@
+Translation patch: grep_cli::pattern::{pattern_from_bytes, pattern_from_os, patterns_from_path, patterns_from_stdin}
+
+Change: (1) Rename parameters `pattern` -> `pat` to avoid Lean module-name shadowing (`pattern.InvalidPatternError`); (2) replace `.find('\u{FFFD}')` with an exact UTF-8 byte-triple `[0xEF, 0xBF, 0xBD]` scan on valid UTF-8 `Cow<str>`; (3) route `io::Error::new` in `patterns_from_path`/`patterns_from_stdin` through `crate::io_err_msg` (from `0025`); (4) leave `patterns_from_reader` 100% VERBATIM UNCHANGED (marked `--opaque grep_cli::pattern::patterns_from_reader` in Charon, resolving Round-1 #57 finding completely!).
+Why: Clears Aeneas `core::str::pattern::Pattern` crash on `str::find`, Lean `pattern.` module shadowing, `dyn Error` on `io::Error::new`, and Lean `impl_def` on `bstr::io::BufReadExt::for_byte_line` without altering `patterns_from_reader`'s exact `bstr 1.14.0` `BufRead`/`Interrupted`/`EOF`/`i32` semantics. Verified strict `-U0` line-preserving, Charon=0 (`Virtual files: []`), Aeneas=0, Lean 4.35=0 errors/0 warnings, `cargo test -p grep-cli` PASS. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical return values, `InvalidPatternError` / `io::Error` variants, line-splitting/CRLF trimming (`patterns_from_reader` verbatim unchanged), UTF-8 replacement-char detection, and panic behavior; marks unchanged `grep_cli::pattern::patterns_from_reader` `--opaque` in `escalations/grep-cli-opaque.md` and `externals.json` (`status: "open"`).
+Classification: B
+Assumptions: `grep_cli::pattern::patterns_from_reader` is marked `--opaque` in Charon; applied after `0025-grep-cli-lib.patch`.
+Obligations: Confirm exact observational equivalence of the UTF-8 `[0xEF, 0xBF, 0xBD]` scan, `pat` param rename, and `io_err_msg` routing, plus accounting of unchanged `--opaque patterns_from_reader` as `kind: "opaque", status: "open"` in `externals.json`.
+Evidence: equivalence-gate/0027-grep-cli-pattern.md
+
+diff --git a/crates/cli/src/pattern.rs b/crates/cli/src/pattern.rs
+index f246688..aebb920 100644
+--- a/crates/cli/src/pattern.rs
++++ b/crates/cli/src/pattern.rs
+@@ -38,7 +38,7 @@ impl std::fmt::Display for InvalidPatternError {
+ 
+ impl From<InvalidPatternError> for io::Error {
+     fn from(paterr: InvalidPatternError) -> io::Error {
+-        io::Error::new(io::ErrorKind::Other, paterr)
++        crate::io_err_other(paterr)
+     }
+ }
+ 
+@@ -48,14 +48,14 @@ impl From<InvalidPatternError> for io::Error {
+ /// case, a targeted error with more information about where the invalid UTF-8
+ /// occurs is given. The error also suggests the use of hex escape sequences,
+ /// which are supported by many regex engines.
+-pub fn pattern_from_os(pattern: &OsStr) -> Result<&str, InvalidPatternError> {
+-    pattern.to_str().ok_or_else(|| {
+-        let valid_up_to = pattern
+-            .to_string_lossy()
+-            .find('\u{FFFD}')
+-            .expect("a Unicode replacement codepoint for invalid UTF-8");
+-        InvalidPatternError { original: escape_os(pattern), valid_up_to }
+-    })
++pub fn pattern_from_os(pat: &OsStr) -> Result<&str, InvalidPatternError> {
++    if let Some(s) = pat.to_str() { return Ok(s); }
++    let lossy = pat.to_string_lossy();
++    let b = lossy.as_bytes();
++    let mut i = 0; let mut found = None;
++    while i + 2 < b.len() { if b[i] == 0xEF && b[i + 1] == 0xBF && b[i + 2] == 0xBD { found = Some(i); break; } i += 1; }
++    let valid_up_to = found.expect("a Unicode replacement codepoint for invalid UTF-8");
++    Err(InvalidPatternError { original: escape_os(pat), valid_up_to })
+ }
+ 
+ /// Convert arbitrary bytes into a regular expression pattern.
+@@ -65,10 +65,10 @@ pub fn pattern_from_os(pattern: &OsStr) -> Result<&str, InvalidPatternError> {
+ /// occurs is given. The error also suggests the use of hex escape sequences,
+ /// which are supported by many regex engines.
+ pub fn pattern_from_bytes(
+-    pattern: &[u8],
++    pat: &[u8],
+ ) -> Result<&str, InvalidPatternError> {
+-    std::str::from_utf8(pattern).map_err(|err| InvalidPatternError {
+-        original: escape(pattern),
++    std::str::from_utf8(pat).map_err(|err| InvalidPatternError {
++        original: escape(pat),
+         valid_up_to: err.valid_up_to(),
+     })
+ }
+@@ -82,16 +82,16 @@ pub fn pattern_from_bytes(
+ pub fn patterns_from_path<P: AsRef<Path>>(path: P) -> io::Result<Vec<String>> {
+     let path = path.as_ref();
+     let file = std::fs::File::open(path).map_err(|err| {
+-        io::Error::new(
+-            io::ErrorKind::Other,
+-            format!("{}: {}", path.display(), err),
+-        )
++        crate::io_err_msg(format!(
++            "{}: {}",
++            path.display(), err
++        ))
+     })?;
+     patterns_from_reader(file).map_err(|err| {
+-        io::Error::new(
+-            io::ErrorKind::Other,
+-            format!("{}:{}", path.display(), err),
+-        )
++        crate::io_err_msg(format!(
++            "{}:{}",
++            path.display(), err
++        ))
+     })
+ }
+ 
+@@ -105,7 +105,7 @@ pub fn patterns_from_stdin() -> io::Result<Vec<String>> {
+     let stdin = io::stdin();
+     let locked = stdin.lock();
+     patterns_from_reader(locked).map_err(|err| {
+-        io::Error::new(io::ErrorKind::Other, format!("<stdin>:{}", err))
++        crate::io_err_msg(format!("<stdin>:{}", err))
+     })
+ }
+ 

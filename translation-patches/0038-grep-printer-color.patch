@@ -1,0 +1,87 @@
+Translation patch: grep_printer::color
+
+Change: (1) Replace `s.split(':').collect::<Vec<&str>>()` in `UserColorSpec::from_str` with an explicit byte scan collecting all `:`-separated `(usize, usize)` spans into `Vec<(usize, usize)>` (Round 2: collects all spans without early stopping at 3 colons; `size_of::<(usize, usize)>() == size_of::<&str>()` preserves exact 32-bit/64-bit capacity-overflow panic behavior); (2) eta-expand `.map_err(ColorError::from_parse_error)` to `.map_err(|e| ColorError::from_parse_error(e))` and alpha-rename local `color` variables where needed to avoid Lean module-name shadowing of `grep_printer::color`.
+Why: Clears Aeneas `str::split` iterator error, function-item `.map_err` error, and Lean 4.35 module-name shadowing. Verified strict `-U0` line-preserving, Charon=0 (`Virtual: []`), Aeneas=0, Lean 4.35=0 bytes output, `cargo test -p grep-printer` 112/112 + 3/3 PASS. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical `UserColorSpec::from_str` parsing, error variants, and capacity-overflow behavior on both 32-bit and 64-bit targets; 0 opaque boundaries.
+Classification: B
+Obligations: Confirm exact observational equivalence of `UserColorSpec::from_str` span collection, error mapping, and local alpha-renames.
+Evidence: equivalence-gate/0038-grep-printer-color.md
+Independent: yes
+
+diff --git a/crates/printer/src/color.rs b/crates/printer/src/color.rs
+index 1122f3a..c907908 100644
+--- a/crates/printer/src/color.rs
++++ b/crates/printer/src/color.rs
+@@ -272,11 +272,11 @@ impl SpecValue {
+     fn merge_into(&self, cspec: &mut ColorSpec) {
+         match *self {
+             SpecValue::None => cspec.clear(),
+-            SpecValue::Fg(ref color) => {
+-                cspec.set_fg(Some(*color));
++            SpecValue::Fg(ref c) => {
++                cspec.set_fg(Some(*c));
+             }
+-            SpecValue::Bg(ref color) => {
+-                cspec.set_bg(Some(*color));
++            SpecValue::Bg(ref c) => {
++                cspec.set_bg(Some(*c));
+             }
+             SpecValue::Style(ref style) => match *style {
+                 Style::Bold => {
+@@ -312,37 +312,37 @@ impl std::str::FromStr for UserColorSpec {
+     type Err = ColorError;
+ 
+     fn from_str(s: &str) -> Result<UserColorSpec, ColorError> {
+-        let pieces: Vec<&str> = s.split(':').collect();
+-        if pieces.len() <= 1 || pieces.len() > 3 {
+-            return Err(ColorError::InvalidFormat(s.to_string()));
+-        }
+-        let otype: OutType = pieces[0].parse()?;
+-        match pieces[1].parse()? {
++        let (p0, p1, p2) = {
++            let b = s.as_bytes(); let mut spans: Vec<(usize, usize)> = vec![]; let (mut start, mut i) = (0, 0); while i < b.len() { if b[i] == b':' { spans.push((start, i)); start = i + 1; } i += 1; } spans.push((start, b.len()));
++            if spans.len() < 2 || spans.len() > 3 { return Err(ColorError::InvalidFormat(s.to_string())); }
++            let ((s0, e0), (s1, e1)) = (spans[0], spans[1]); (&s[s0..e0], &s[s1..e1], if spans.len() == 3 { let (s2, e2) = spans[2]; Some(&s[s2..e2]) } else { None }) };
++        let otype: OutType = p0.parse()?;
++        match p1.parse()? {
+             SpecType::None => {
+                 Ok(UserColorSpec { ty: otype, value: SpecValue::None })
+             }
+             SpecType::Style => {
+-                if pieces.len() < 3 {
++                let Some(p2) = p2 else {
+                     return Err(ColorError::InvalidFormat(s.to_string()));
+-                }
+-                let style: Style = pieces[2].parse()?;
++                };
++                let style: Style = p2.parse()?;
+                 Ok(UserColorSpec { ty: otype, value: SpecValue::Style(style) })
+             }
+             SpecType::Fg => {
+-                if pieces.len() < 3 {
++                let Some(p2) = p2 else {
+                     return Err(ColorError::InvalidFormat(s.to_string()));
+-                }
+-                let color: Color =
+-                    pieces[2].parse().map_err(ColorError::from_parse_error)?;
+-                Ok(UserColorSpec { ty: otype, value: SpecValue::Fg(color) })
++                };
++                let c: Color =
++                    p2.parse().map_err(|e| ColorError::from_parse_error(e))?;
++                Ok(UserColorSpec { ty: otype, value: SpecValue::Fg(c) })
+             }
+             SpecType::Bg => {
+-                if pieces.len() < 3 {
++                let Some(p2) = p2 else {
+                     return Err(ColorError::InvalidFormat(s.to_string()));
+-                }
+-                let color: Color =
+-                    pieces[2].parse().map_err(ColorError::from_parse_error)?;
+-                Ok(UserColorSpec { ty: otype, value: SpecValue::Bg(color) })
++                };
++                let c: Color =
++                    p2.parse().map_err(|e| ColorError::from_parse_error(e))?;
++                Ok(UserColorSpec { ty: otype, value: SpecValue::Bg(c) })
+             }
+         }
+     }

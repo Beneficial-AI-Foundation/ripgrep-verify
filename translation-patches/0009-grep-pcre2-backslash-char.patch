@@ -1,0 +1,23 @@
+Translation patch: grep_pcre2::matcher::has_uppercase_literal
+
+Change: Replace `if c == '\\'` with `if c == char::from(92u8)` in `has_uppercase_literal`.
+Why: Clears Aeneas Lean codegen syntax bug where Rust char literal `'\\'` is emitted unescaped as `'\'` in Lean (`error: missing end of character literal`). Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: ASCII 92 (`0x5c`) is `'\\'`; `char::from(92u8)` is total, panic-free, and equal to `'\\'`, preserving exact return values and behavior on all inputs.
+Classification: B
+Obligations: Confirm `char::from(92u8) == '\\'` equivalence in `has_uppercase_literal` under the recorded Observer set.
+Evidence: equivalence-gate/0009-grep-pcre2-backslash-char.md
+Independent: yes
+
+diff --git a/crates/pcre2/src/matcher.rs b/crates/pcre2/src/matcher.rs
+index 20a817d..b2943d0 100644
+--- a/crates/pcre2/src/matcher.rs
++++ b/crates/pcre2/src/matcher.rs
+@@ -422,7 +422,7 @@ fn trace_final_regex(s: &str, line: u32) { if log::log_enabled!(log::Level::Trac
+ fn has_uppercase_literal(pattern: &str) -> bool {
+     let mut chars = pattern.chars();
+     while let Some(c) = chars.next() {
+-        if c == '\\' {
++        if c == char::from(92u8) {
+             chars.next();
+         } else if c.is_uppercase() {
+             return true;

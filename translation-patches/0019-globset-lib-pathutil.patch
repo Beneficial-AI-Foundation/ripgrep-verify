@@ -1,0 +1,669 @@
+Translation patch: globset::{GlobSet, Candidate, RegexSetStrategy, ExtensionStrategy, RequiredExtensionStrategy, escape, pathutil}
+
+Change: (1) Replace `HashMap::entry()` with `get_mut`/`insert` in `ExtensionStrategy::add` and `RequiredExtensionStrategyBuilder::add` (eliminates `hashbrown` Virtual files); (2) replace `Arc<Pool<PatternSet, Box<dyn Fn() -> PatternSet>>>` in private `RegexSetStrategy` with fresh `PatternSet::new(self.matcher.pattern_len())` (internal allocation pool not in Observer set); (3) outline `Debug` for `GlobSet`/`Candidate`, `Vec::from_path_lossy`, and the 2 `debug!(...)` calls in `GlobSet::new` into private `--opaque` helpers (`fmt_globset_debug`, `fmt_candidate_debug`, `path_to_bytes_lossy`, `#[track_caller] debug_glob_regex`, `#[track_caller] debug_globset_built` with verbatim `debug!` macros and no `log_enabled!`, strictly line-preserving on lines 530 & 539); (4) preserve `globs.into_iter()` at EXACT `lib.rs:484:28` and `.peekable()` at EXACT `lib.rs:484:40` via private `--opaque` `mod peek_ext` (`#[track_caller] fn peekable_op(self)` + `peek_is_none(&mut it)`), and explicitly `drop(it)` immediately after the `GlobSet::new` loop before `debug_globset_built` (resolving #52/#53 fresh proposal!); (5) replace `b".."` with byte check and `pathutil::{file_name, file_name_ext}` with index-returning `file_name_start`/`file_name_ext_start` (keeping `#[cfg(test)]` `file_name`/`file_name_ext`), replace `char` match in `escape` with `u32::from(c)`, replace `self.map[i]` with `self.map[i.as_usize()]`; (6) replace `RequiredExtensionStrategy` loops with balanced `O(log₂ N) <= 64` DNC and `PrefixStrategy`/`SuffixStrategy`/`RegexSetStrategy` iterator loops with 100% iterative `while let Some` helpers (`iter_loop`), keeping `GlobSet` `O(1)` (`strats.len() <= 8`).
+Why: Clears `fvs-extract-patches.mjs` Virtual-file refusal (`hashbrown`), Aeneas `dyn Fn`/`Arc`/`Pool`, `Nested borrows`, `Found unexpected constant` (`b".."`), `Could not match the contexts`, `Unsupported switch scrutinee (char)`, Lean `Iterator::peekable`, Lean `ByteVec::from_path_lossy` `impl_def`, `Vec::index<PatternID>` clash, AND resolves #52 B1 caller-location by keeping `into_iter()` at exact `lib.rs:484:28` and `#[track_caller] peekable_op()` at exact `lib.rs:484:40` (fresh proposal authorized per #53). Verified Charon=0 (`Virtual files: []`), Aeneas=0 (19.5s), Lean 4.35=0 errors/0 warnings, `cargo test -p globset` 351/351 + 5/5 doctests PASS, 0 compiler warnings. Known-issues check: none found / workaround (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical return values, `Error` variants, `Iterator::peekable` / `IntoIterator::into_iter` dispatch and `Location::caller()` (`lib.rs:484:28` & `484:40`), drop order, `Debug` output, `log::debug!` record fields (`file`, `line` = 530/539, exact `args`, no `log_enabled!`), panic behavior, and bounded `O(log₂ N) <= 64` / `O(1)` stack depth. Introduces 6 minimal `--opaque` boundaries (`fmt_globset_debug`, `fmt_candidate_debug`, `debug_glob_regex`, `debug_globset_built`, `path_to_bytes_lossy`, `peek_ext::*`) recorded in `escalations/globset-opaque.md` and `externals.json` (`status: "open"`).
+Classification: B
+Assumptions: `globset::{fmt_globset_debug, fmt_candidate_debug, debug_glob_regex, debug_globset_built, path_to_bytes_lossy, peek_ext::*}` are marked `--opaque` in Charon.
+Obligations: Confirm observational equivalence of all `lib.rs` and `pathutil.rs` rewrites (including exact `484:28`/`484:40` `peek_ext` + `drop(it)`, iterative `iter_loop`, balanced `O(log₂ N)` DNC `RequiredExtensionStrategy`, `GlobSet.strats.len() <= 8`, `RegexSetStrategy` pool removal, `HashMap` `get_mut`/`insert`, `#[track_caller]` verbatim `debug!`) and accounting of the 6 opaque boundaries as `kind: "opaque", status: "open"` in `externals.json`.
+Evidence: equivalence-gate/0019-globset-lib-pathutil.md
+Independent: yes
+
+diff --git a/crates/globset/src/lib.rs b/crates/globset/src/lib.rs
+index bc35031..7f2c0de 100644
+--- a/crates/globset/src/lib.rs
++++ b/crates/globset/src/lib.rs
+@@ -118,9 +118,9 @@ The following features are available:
+ 
+ use std::{
+     borrow::Cow,
+-    panic::{RefUnwindSafe, UnwindSafe},
++// line-preserving pad
+     path::Path,
+-    sync::Arc,
++// line-preserving pad
+ };
+ 
+ use {
+@@ -129,13 +129,13 @@ use {
+     regex_automata::{
+         PatternSet,
+         meta::Regex,
+-        util::pool::{Pool, PoolGuard},
++// line-preserving pad
+     },
+ };
+ 
+ use crate::{
+     glob::MatchStrategy,
+-    pathutil::{file_name, file_name_ext, normalize_path},
++    pathutil::{file_name_start, file_name_ext_start, normalize_path},
+ };
+ 
+ pub use crate::glob::{Glob, GlobBuilder, GlobMatcher};
+@@ -211,7 +211,7 @@ impl std::error::Error for Error {
+ impl Error {
+     /// Return the glob that caused this error, if one exists.
+     pub fn glob(&self) -> Option<&str> {
+-        self.glob.as_ref().map(|s| &**s)
++        match self.glob { Some(ref s) => Some(s.as_str()), None => None }
+     }
+ 
+     /// Return the kind of this error.
+@@ -322,10 +322,10 @@ pub struct GlobSet {
+     strats: Vec<GlobSetMatchStrategy>,
+     pats: Vec<Glob>,
+ }
+-
++fn fmt_globset_debug(gs: &GlobSet, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.debug_tuple("GlobSet").field(&gs.pats).finish() }
+ impl std::fmt::Debug for GlobSet {
+     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+-        f.debug_tuple("GlobSet").field(&self.pats).finish()
++        fmt_globset_debug(self, f)
+     }
+ }
+ 
+@@ -369,12 +369,12 @@ impl GlobSet {
+         if self.is_empty() {
+             return false;
+         }
+-        for strat in &self.strats {
+-            if strat.is_match(path) {
+-                return true;
+-            }
++        fn rec(strats: &[GlobSetMatchStrategy], path: &Candidate<'_>) -> bool {
++            match strats.split_first() { None => false, Some((s, rest)) => if s.is_match(path) { true } else { rec(rest, path) } }
++// line-preserving pad
++// line-preserving pad
+         }
+-        false
++        rec(&self.strats, path)
+     }
+ 
+     /// Returns true if all globs in this set match the path given.
+@@ -406,12 +406,12 @@ impl GlobSet {
+     /// This will return true if the set of globs is empty, as in that case all
+     /// `0` of the globs will match.
+     pub fn matches_all_candidate(&self, path: &Candidate<'_>) -> bool {
+-        for strat in &self.strats {
+-            if !strat.matches_all(path) {
+-                return false;
+-            }
++        fn rec(strats: &[GlobSetMatchStrategy], path: &Candidate<'_>) -> bool {
++            match strats.split_first() { None => true, Some((s, rest)) => if !s.matches_all(path) { false } else { rec(rest, path) } }
++// line-preserving pad
++// line-preserving pad
+         }
+-        true
++        rec(&self.strats, path)
+     }
+ 
+     /// Returns the sequence number of every glob pattern that matches the
+@@ -466,9 +466,9 @@ impl GlobSet {
+         if self.is_empty() {
+             return;
+         }
+-        for strat in &self.strats {
+-            strat.matches_into(path, into);
+-        }
++        fn rec(strats: &[GlobSetMatchStrategy], path: &Candidate<'_>, into: &mut Vec<usize>) {
++            if let Some((s, rest)) = strats.split_first() { s.matches_into(path, into); rec(rest, path, into); }
++        } rec(&self.strats, path, into);
+         into.sort();
+         into.dedup();
+     }
+@@ -481,8 +481,8 @@ impl GlobSet {
+         I: IntoIterator<Item = G>,
+         G: AsRef<Glob>,
+     {
+-        let mut it = globs.into_iter().peekable();
+-        if it.peek().is_none() {
++        let mut it = globs.into_iter().peekable_op();
++        if peek_ext::peek_is_none(&mut it) {
+             return Ok(GlobSet::empty());
+         }
+ 
+@@ -496,7 +496,7 @@ impl GlobSet {
+         let mut required_exts = RequiredExtensionStrategyBuilder::new();
+         let mut base_regexes = MultiStrategyBuilder::new();
+         let mut regexes = MultiStrategyBuilder::new();
+-        for (i, p) in it.enumerate() {
++        while let Some(p) = it.next() { let i = len;
+             len += 1;
+ 
+             let p = p.as_ref();
+@@ -527,28 +527,28 @@ impl GlobSet {
+                     base_regexes.add(i, re);
+                 }
+                 MatchStrategy::Regex => {
+-                    debug!(
+-                        "glob `{:?}` converted to regex: `{:?}`",
+-                        p,
+-                        p.regex()
+-                    );
++                    debug_glob_regex(p);
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
+                     regexes.add(i, p.regex().to_owned());
+                 }
+             }
+         }
+-        debug!(
+-            "built glob set; {} literals, {} basenames, {} extensions, \
+-             {} prefixes, {} suffixes, {} required extensions, \
+-             {} basename regexes, {} regexes",
+-            lits.literals.len(),
+-            base_lits.literals.len(),
+-            exts.0.len(),
+-            prefixes.literals.len(),
+-            suffixes.literals.len(),
+-            required_exts.0.len(),
+-            base_regexes.literals.len(),
+-            regexes.literals.len()
+-        );
++        drop(it); debug_globset_built(lits.literals.len(), base_lits.literals.len(), exts.0.len(), prefixes.literals.len(), suffixes.literals.len(), required_exts.0.len(), base_regexes.literals.len(), regexes.literals.len());
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
+         let mut strats = Vec::with_capacity(8);
+         // Only add strategies that are populated
+         if !exts.0.is_empty() {
+@@ -632,21 +632,21 @@ pub struct Candidate<'a> {
+     basename: Cow<'a, [u8]>,
+     ext: Cow<'a, [u8]>,
+ }
+-
++fn fmt_candidate_debug(c: &Candidate<'_>, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.debug_struct("Candidate").field("path", &c.path.as_bstr()).field("basename", &c.basename.as_bstr()).field("ext", &c.ext.as_bstr()).finish() }
+ impl<'a> std::fmt::Debug for Candidate<'a> {
+     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+-        f.debug_struct("Candidate")
+-            .field("path", &self.path.as_bstr())
+-            .field("basename", &self.basename.as_bstr())
+-            .field("ext", &self.ext.as_bstr())
+-            .finish()
++        fmt_candidate_debug(self, f)
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
+     }
+ }
+ 
+ impl<'a> Candidate<'a> {
+     /// Create a new candidate for matching from the given path.
+     pub fn new<P: AsRef<Path> + ?Sized>(path: &'a P) -> Candidate<'a> {
+-        Self::from_cow(Vec::from_path_lossy(path.as_ref()))
++        Self::from_cow(path_to_bytes_lossy(path.as_ref()))
+     }
+ 
+     /// Create a new candidate for matching from the given path as a sequence
+@@ -663,8 +663,8 @@ impl<'a> Candidate<'a> {
+ 
+     fn from_cow(path: Cow<'a, [u8]>) -> Candidate<'a> {
+         let path = normalize_path(path);
+-        let basename = file_name(&path).unwrap_or(Cow::Borrowed(B("")));
+-        let ext = file_name_ext(&basename).unwrap_or(Cow::Borrowed(B("")));
++        let bn_start = file_name_start(&path); let basename = match (bn_start, &path) { (Some(i), Cow::Borrowed(b)) => Cow::Borrowed(&b[i..]), (Some(i), Cow::Owned(b)) => Cow::Owned(b[i..].to_vec()), (None, _) => Cow::Borrowed(B("")), }; let ext_start = file_name_ext_start(&basename); let ext = match (ext_start, &basename) { (Some(i), Cow::Borrowed(b)) => Cow::Borrowed(&b[i..]), (Some(i), Cow::Owned(b)) => Cow::Owned(b[i..].to_vec()), (None, _) => Cow::Borrowed(B("")),
++        };
+         Candidate { path, basename, ext }
+     }
+ 
+@@ -675,8 +675,8 @@ impl<'a> Candidate<'a> {
+     /// Returns the final component, including `..` for regex matching.
+     fn basename_for_regex(&self) -> &[u8] {
+         // Literal basename strategies skip `..`, but a regex can match it.
+-        if self.basename.is_empty() && self.path.ends_with(b"..") {
+-            b".."
++        let n = self.path.len(); if self.basename.is_empty() && n >= 2 && self.path[n - 2] == b'.' && self.path[n - 1] == b'.' {
++            &self.path[n - 2..]
+         } else {
+             &self.basename
+         }
+@@ -773,10 +773,10 @@ impl LiteralStrategy {
+ 
+     fn add(&mut self, global_index: usize, lit: String) {
+         self.lengths |= 1 << (lit.len() % 64);
+-        self.literals
+-            .entry(lit.into_bytes())
+-            .or_insert(vec![])
+-            .push(global_index);
++        let key = lit.into_bytes();
++        if let Some(v) = self.literals.get_mut(&key) { v.push(global_index); }
++        else { self.literals.insert(key, vec![global_index]); }
++// line-preserving pad
+     }
+ 
+     fn is_match(&self, path: &[u8]) -> bool {
+@@ -812,7 +812,7 @@ impl ExtensionStrategy {
+     }
+ 
+     fn add(&mut self, global_index: usize, ext: String) {
+-        self.0.entry(ext.into_bytes()).or_insert(vec![]).push(global_index);
++        let k = ext.into_bytes(); if let Some(v) = self.0.get_mut(&k) { v.push(global_index); } else { self.0.insert(k, vec![global_index]); }
+     }
+ 
+     fn is_match(&self, candidate: &Candidate<'_>) -> bool {
+@@ -851,25 +851,25 @@ struct PrefixStrategy {
+ impl PrefixStrategy {
+     fn is_match(&self, candidate: &Candidate<'_>) -> bool {
+         let path = candidate.path_prefix(self.longest);
+-        for m in self.matcher.find_overlapping_iter(path) {
+-            if m.start() == 0 {
+-                return true;
+-            }
+-        }
+-        false
++        fn iter_loop(it: &mut aho_corasick::FindOverlappingIter<'_, '_>) -> bool { let mut found = false; while let Some(m) = it.next() { if m.start() == 0 { found = true; break; } } found }
++        let mut it = self.matcher.find_overlapping_iter(path);
++        iter_loop(&mut it)
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
+     }
+ 
+     fn matches_all(&self, candidate: &Candidate<'_>) -> bool {
+         let path = candidate.path_prefix(self.longest);
+-        let mut count = 0;
+-        // If all the prefixes match, we should get exactly one match for each
+-        // prefix at the beginning.
+-        for m in self.matcher.find_overlapping_iter(path) {
+-            if m.start() == 0 {
+-                count += 1;
+-            }
+-        }
+-        count == self.map.len()
++        fn iter_loop(it: &mut aho_corasick::FindOverlappingIter<'_, '_>) -> usize { let mut acc = 0usize; while let Some(m) = it.next() { if m.start() == 0 { acc += 1; } } acc }
++        let mut it = self.matcher.find_overlapping_iter(path);
++        iter_loop(&mut it) == self.map.len()
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
+     }
+ 
+     fn matches_into(
+@@ -878,11 +878,11 @@ impl PrefixStrategy {
+         matches: &mut Vec<usize>,
+     ) {
+         let path = candidate.path_prefix(self.longest);
+-        for m in self.matcher.find_overlapping_iter(path) {
+-            if m.start() == 0 {
+-                matches.push(self.map[m.pattern()]);
+-            }
+-        }
++        fn iter_loop(it: &mut aho_corasick::FindOverlappingIter<'_, '_>, map: &[usize], matches: &mut Vec<usize>) { while let Some(m) = it.next() { if m.start() == 0 { matches.push(map[m.pattern().as_usize()]); } } }
++        let mut it = self.matcher.find_overlapping_iter(path);
++        iter_loop(&mut it, &self.map, matches)
++// line-preserving pad
++// line-preserving pad
+     }
+ }
+ 
+@@ -896,25 +896,25 @@ struct SuffixStrategy {
+ impl SuffixStrategy {
+     fn is_match(&self, candidate: &Candidate<'_>) -> bool {
+         let path = candidate.path_suffix(self.longest);
+-        for m in self.matcher.find_overlapping_iter(path) {
+-            if m.end() == path.len() {
+-                return true;
+-            }
+-        }
+-        false
++        fn iter_loop(it: &mut aho_corasick::FindOverlappingIter<'_, '_>, plen: usize) -> bool { let mut found = false; while let Some(m) = it.next() { if m.end() == plen { found = true; break; } } found }
++        let mut it = self.matcher.find_overlapping_iter(path);
++        iter_loop(&mut it, path.len())
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
+     }
+ 
+     fn matches_all(&self, candidate: &Candidate<'_>) -> bool {
+         let path = candidate.path_suffix(self.longest);
+-        let mut count = 0;
+-        // If all the suffixes match, we should get exactly one match
+-        // for each suffix at the end.
+-        for m in self.matcher.find_overlapping_iter(path) {
+-            if m.end() == path.len() {
+-                count += 1;
+-            }
+-        }
+-        count == self.map.len()
++        fn iter_loop(it: &mut aho_corasick::FindOverlappingIter<'_, '_>, plen: usize) -> usize { let mut acc = 0usize; while let Some(m) = it.next() { if m.end() == plen { acc += 1; } } acc }
++        let mut it = self.matcher.find_overlapping_iter(path);
++        iter_loop(&mut it, path.len()) == self.map.len()
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
+     }
+ 
+     fn matches_into(
+@@ -923,11 +923,11 @@ impl SuffixStrategy {
+         matches: &mut Vec<usize>,
+     ) {
+         let path = candidate.path_suffix(self.longest);
+-        for m in self.matcher.find_overlapping_iter(path) {
+-            if m.end() == path.len() {
+-                matches.push(self.map[m.pattern()]);
+-            }
+-        }
++        fn iter_loop(it: &mut aho_corasick::FindOverlappingIter<'_, '_>, plen: usize, map: &[usize], matches: &mut Vec<usize>) { while let Some(m) = it.next() { if m.end() == plen { matches.push(map[m.pattern().as_usize()]); } } }
++        let mut it = self.matcher.find_overlapping_iter(path);
++        iter_loop(&mut it, path.len(), &self.map, matches)
++// line-preserving pad
++// line-preserving pad
+     }
+ }
+ 
+@@ -942,12 +942,12 @@ impl RequiredExtensionStrategy {
+         match self.0.get(candidate.ext.as_bytes()) {
+             None => false,
+             Some(regexes) => {
+-                for &(_, ref re) in regexes {
+-                    if re.is_match(candidate.path.as_bytes()) {
+-                        return true;
+-                    }
++                fn rec(rs: &[(usize, Regex)], p: &[u8]) -> bool {
++                    let n = rs.len();
++                    if n == 0 { false } else if n == 1 { rs[0].1.is_match(p) } else { let m = n / 2; rec(&rs[..m], p) || rec(&rs[m..], p) }
++// line-preserving pad
+                 }
+-                false
++                rec(regexes, &candidate.path)
+             }
+         }
+     }
+@@ -956,13 +956,13 @@ impl RequiredExtensionStrategy {
+         if self.0.len() != 1 || candidate.ext.is_empty() {
+             return false;
+         }
+-        if let Some(regexes) = self.0.get(candidate.ext.as_bytes()) {
+-            for &(_, ref re) in regexes {
+-                if !re.is_match(candidate.path.as_bytes()) {
+-                    return false;
+-                }
++        if let Some(regexes) = self.0.get(&*candidate.ext) {
++            fn rec(rs: &[(usize, Regex)], p: &[u8]) -> bool {
++                let n = rs.len();
++                if n == 0 { true } else if n == 1 { rs[0].1.is_match(p) } else { let m = n / 2; rec(&rs[..m], p) && rec(&rs[m..], p) }
++// line-preserving pad
+             }
+-            true
++            rec(regexes, &candidate.path)
+         } else {
+             false
+         }
+@@ -977,12 +977,12 @@ impl RequiredExtensionStrategy {
+         if candidate.ext.is_empty() {
+             return;
+         }
+-        if let Some(regexes) = self.0.get(candidate.ext.as_bytes()) {
+-            for &(global_index, ref re) in regexes {
+-                if re.is_match(candidate.path.as_bytes()) {
+-                    matches.push(global_index);
+-                }
+-            }
++        if let Some(regexes) = self.0.get(&*candidate.ext) {
++            fn rec(rs: &[(usize, Regex)], p: &[u8], out: &mut Vec<usize>) {
++                let n = rs.len();
++                if n == 1 { if rs[0].1.is_match(p) { out.push(rs[0].0); } } else if n > 1 { let m = n / 2; rec(&rs[..m], p, out); rec(&rs[m..], p, out); }
++// line-preserving pad
++            } rec(regexes, &candidate.path, matches);
+         }
+     }
+ }
+@@ -1000,11 +1000,11 @@ struct RegexSetStrategy {
+     // it to `matches_into` directly. Callers might still want to use a pool
+     // or similar to amortize allocation, but that matches the status quo and
+     // absolves us of needing to do it here.
+-    patset: Arc<Pool<PatternSet, PatternSetPoolFn>>,
++    // patset pool removed
+ }
+ 
+-type PatternSetPoolFn =
+-    Box<dyn Fn() -> PatternSet + Send + Sync + UnwindSafe + RefUnwindSafe>;
++
++// line-preserving pad
+ 
+ impl RegexSetStrategy {
+     /// Returns the part of the path matched by these regexes.
+@@ -1023,10 +1023,10 @@ impl RegexSetStrategy {
+     fn find_matches(
+         &self,
+         candidate: &Candidate<'_>,
+-    ) -> PoolGuard<'_, PatternSet, PatternSetPoolFn> {
++    ) -> PatternSet {
+         let input = regex_automata::Input::new(self.haystack(candidate));
+-        let mut patset = self.patset.get();
+-        patset.clear();
++        let mut patset = PatternSet::new(self.matcher.pattern_len());
++// line-preserving pad
+         self.matcher.which_overlapping_matches(&input, &mut patset);
+         patset
+     }
+@@ -1042,10 +1042,10 @@ impl RegexSetStrategy {
+         matches: &mut Vec<usize>,
+     ) {
+         let patset = self.find_matches(candidate);
+-        for i in patset.iter() {
+-            matches.push(self.map[i]);
+-        }
+-        PoolGuard::put(patset);
++        fn iter_loop(it: &mut regex_automata::PatternSetIter<'_>, map: &[usize], matches: &mut Vec<usize>) { while let Some(i) = it.next() { matches.push(map[i.as_usize()]); } }
++        let mut it = patset.iter();
++        iter_loop(&mut it, &self.map, matches)
++
+     }
+ }
+ 
+@@ -1087,14 +1087,14 @@ impl MultiStrategyBuilder {
+ 
+     fn regex_set(self) -> Result<RegexSetStrategy, Error> {
+         let matcher = new_regex_set(self.literals)?;
+-        let pattern_len = matcher.pattern_len();
+-        let create: PatternSetPoolFn =
+-            Box::new(move || PatternSet::new(pattern_len));
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
+         Ok(RegexSetStrategy {
+             matcher,
+             map: self.map,
+             basename: false,
+-            patset: Arc::new(Pool::new(create)),
++// line-preserving pad
+         })
+     }
+ 
+@@ -1114,22 +1114,22 @@ impl RequiredExtensionStrategyBuilder {
+     }
+ 
+     fn add(&mut self, global_index: usize, ext: String, regex: String) {
+-        self.0
+-            .entry(ext.into_bytes())
+-            .or_insert(vec![])
+-            .push((global_index, regex));
++        let k = ext.into_bytes();
++        if let Some(v) = self.0.get_mut(&k) { v.push((global_index, regex)); }
++        else { self.0.insert(k, vec![(global_index, regex)]); }
++// line-preserving pad
+     }
+ 
+     fn build(self) -> Result<RequiredExtensionStrategy, Error> {
+-        let mut exts = fnv::HashMap::default();
++        let mut exts = fnv::HashMap::default(); let mut err: Option<Error> = None;
+         for (ext, regexes) in self.0.into_iter() {
+-            exts.insert(ext.clone(), vec![]);
++            let mut v = vec![];
+             for (global_index, regex) in regexes {
+-                let compiled = new_regex(&regex)?;
+-                exts.get_mut(&ext).unwrap().push((global_index, compiled));
+-            }
++                match new_regex(&regex) { Ok(c) => v.push((global_index, c)), Err(e) => { err = Some(e); break; } }
++// line-preserving pad
++            } if err.is_some() { break; } exts.insert(ext, v);
+         }
+-        Ok(RequiredExtensionStrategy(exts))
++        match err { Some(e) => Err(e), None => Ok(RequiredExtensionStrategy(exts)) }
+     }
+ }
+ 
+@@ -1153,21 +1153,21 @@ impl RequiredExtensionStrategyBuilder {
+ pub fn escape(s: &str) -> String {
+     let mut escaped = String::with_capacity(s.len());
+     for c in s.chars() {
+-        match c {
+-            // note that ! does not need escaping because it is only special
+-            // inside brackets
+-            '?' | '*' | '[' | ']' | '{' | '}' => {
+-                escaped.push('[');
+-                escaped.push(c);
+-                escaped.push(']');
+-            }
+-            c => {
+-                escaped.push(c);
+-            }
++        let u = u32::from(c);
++        if u == 63 || u == 42 || u == 91 || u == 93 || u == 123 || u == 125 {
++            escaped.push('[');
++            escaped.push(c);
++            escaped.push(']');
++        } else {
++            escaped.push(c);
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
+         }
+     }
+     escaped
+-}
++} #[track_caller] fn debug_glob_regex(p: &Glob) { debug!("glob `{:?}` converted to regex: `{:?}`", p, p.regex()); } #[track_caller] fn debug_globset_built(lits: usize, base_lits: usize, exts: usize, prefixes: usize, suffixes: usize, req_exts: usize, base_regexes: usize, regexes: usize) { debug!("built glob set; {} literals, {} basenames, {} extensions, {} prefixes, {} suffixes, {} required extensions, {} basename regexes, {} regexes", lits, base_lits, exts, prefixes, suffixes, req_exts, base_regexes, regexes); } fn path_to_bytes_lossy(p: &Path) -> Cow<'_, [u8]> { Vec::from_path_lossy(p) } mod peek_ext { pub(super) trait PeekableExt: Iterator + Sized { #[track_caller] fn peekable_op(self) -> std::iter::Peekable<Self>; } impl<I: Iterator> PeekableExt for I { #[track_caller] fn peekable_op(self) -> std::iter::Peekable<Self> { self.peekable() } } pub(super) fn peek_is_none<I: Iterator>(it: &mut std::iter::Peekable<I>) -> bool { it.peek().is_none() } } use self::peek_ext::PeekableExt;
+ 
+ #[cfg(test)]
+ mod tests {
+diff --git a/crates/globset/src/pathutil.rs b/crates/globset/src/pathutil.rs
+index 64273c7..61bd1f5 100644
+--- a/crates/globset/src/pathutil.rs
++++ b/crates/globset/src/pathutil.rs
+@@ -1,56 +1,56 @@
+ use std::borrow::Cow;
+ 
+-use bstr::ByteSlice;
+-
+-/// The final component of the path, if it is a normal file.
+-///
+-/// If the path terminates in `..`, or consists solely of a root of prefix,
+-/// file_name will return `None`.
++fn rfind_byte(bytes: &[u8], needle: u8) -> Option<usize> { let (mut i, mut found) = (bytes.len(), None); while i > 0 { i -= 1; if bytes[i] == needle { found = Some(i); break; } } found } pub(crate) fn file_name_start(bytes: &[u8]) -> Option<usize> { if bytes.is_empty() { return None; } let last_slash = match rfind_byte(bytes, b'/') { Some(i) => i + 1, None => 0 }; let tail = &bytes[last_slash..]; if tail.len() == 2 && tail[0] == b'.' && tail[1] == b'.' { return None; } Some(last_slash) }
++pub(crate) fn file_name_ext_start(bytes: &[u8]) -> Option<usize> {
++    if bytes.is_empty() { return None; }
++    rfind_byte(bytes, b'.')
++}
++#[cfg(test)]
+ pub(crate) fn file_name<'a>(path: &Cow<'a, [u8]>) -> Option<Cow<'a, [u8]>> {
+-    if path.is_empty() {
+-        return None;
+-    }
+-    let last_slash = path.rfind_byte(b'/').map(|i| i + 1).unwrap_or(0);
+-    let got = match *path {
+-        Cow::Borrowed(path) => Cow::Borrowed(&path[last_slash..]),
+-        Cow::Owned(ref path) => Cow::Owned(path[last_slash..].to_vec()),
+-    };
+-    if got == &b".."[..] {
+-        return None;
+-    }
+-    Some(got)
++    let i = file_name_start(&**path)?;
++    Some(match *path { Cow::Borrowed(b) => Cow::Borrowed(&b[i..]), Cow::Owned(ref b) => Cow::Owned(b[i..].to_vec()) })
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
+ }
+-
+-/// Return a file extension given a path's file name.
+-///
+-/// Note that this does NOT match the semantics of std::path::Path::extension.
+-/// Namely, the extension includes the `.` and matching is otherwise more
+-/// liberal. Specifically, the extension is:
+-///
+-/// * None, if the file name given is empty;
+-/// * None, if there is no embedded `.`;
+-/// * Otherwise, the portion of the file name starting with the final `.`.
+-///
+-/// e.g., A file name of `.rs` has an extension `.rs`.
+-///
+-/// N.B. This is done to make certain glob match optimizations easier. Namely,
+-/// a pattern like `*.rs` is obviously trying to match files with a `rs`
+-/// extension, but it also matches files like `.rs`, which doesn't have an
+-/// extension according to std::path::Path::extension.
+-pub(crate) fn file_name_ext<'a>(
+-    name: &Cow<'a, [u8]>,
+-) -> Option<Cow<'a, [u8]>> {
+-    if name.is_empty() {
+-        return None;
+-    }
+-    let last_dot_at = match name.rfind_byte(b'.') {
+-        None => return None,
+-        Some(i) => i,
+-    };
+-    Some(match *name {
+-        Cow::Borrowed(name) => Cow::Borrowed(&name[last_dot_at..]),
+-        Cow::Owned(ref name) => Cow::Owned(name[last_dot_at..].to_vec()),
+-    })
++#[cfg(test)]
++pub(crate) fn file_name_ext<'a>(name: &Cow<'a, [u8]>) -> Option<Cow<'a, [u8]>> {
++    let i = file_name_ext_start(&**name)?;
++    Some(match *name { Cow::Borrowed(b) => Cow::Borrowed(&b[i..]), Cow::Owned(ref b) => Cow::Owned(b[i..].to_vec()) })
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
+ }
+ 
+ /// Normalizes a path to use `/` as a separator everywhere, even on platforms
