@@ -133,4 +133,220 @@ recall JSONSink.stats_spec
     (self : JSONSink M W C E) :
     JSONSink.impl.stats mInst wInst self ⦃ (st : PrinterStats) => st = self.stats ⦄
 
+-- === Axiom guards (verified by Lean kernel via #guard_msgs) ===
+
+/--
+info: 'Proofs.GrepPrinter.Json.JSONBuilder.new_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ alloc.sync.Arc,
+ alloc.sync.Arc.new,
+ alloc.sync.Arc.Insts.CoreCloneClone.clone,
+ alloc.sync.Arc.Insts.CoreCmpPartialEqArc.eq,
+ alloc.sync.Arc.Insts.CoreDefaultDefault.default,
+ alloc.sync.Arc.Insts.CoreOpsDerefDeref.deref]
+-/
+#guard_msgs in
+#print axioms JSONBuilder.new_spec
+
+/--
+info: 'Proofs.GrepPrinter.Json.JSONBuilder.build_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ grep_printer.grep_matcher.Match,
+ alloc.sync.Arc,
+ alloc.sync.Arc.new,
+ core.io.error.Error,
+ alloc.sync.Arc.Insts.CoreCloneClone.clone,
+ alloc.sync.Arc.Insts.CoreCmpPartialEqArc.eq,
+ alloc.sync.Arc.Insts.CoreDefaultDefault.default,
+ alloc.sync.Arc.Insts.CoreOpsDerefDeref.deref]
+-/
+#guard_msgs in
+#print axioms JSONBuilder.build_spec
+
+/--
+info: 'Proofs.GrepPrinter.Json.JSONBuilder.pretty_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ alloc.sync.Arc]
+-/
+#guard_msgs in
+#print axioms JSONBuilder.pretty_spec
+
+/--
+info: 'Proofs.GrepPrinter.Json.JSONBuilder.always_begin_end_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ alloc.sync.Arc]
+-/
+#guard_msgs in
+#print axioms JSONBuilder.always_begin_end_spec
+
+/--
+info: 'Proofs.GrepPrinter.Json.JSONBuilder.replacement_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ alloc.sync.Arc,
+ alloc.sync.Arc.new,
+ alloc.sync.Arc.Insts.CoreCloneClone.clone,
+ alloc.sync.Arc.Insts.CoreCmpPartialEqArc.eq,
+ alloc.sync.Arc.Insts.CoreDefaultDefault.default,
+ alloc.sync.Arc.Insts.CoreOpsDerefDeref.deref]
+-/
+#guard_msgs in
+#print axioms JSONBuilder.replacement_spec
+
+/--
+info: 'Proofs.GrepPrinter.Json.JSON.new_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ grep_printer.grep_matcher.Match,
+ alloc.sync.Arc,
+ alloc.sync.Arc.new,
+ core.io.error.Error,
+ alloc.sync.Arc.Insts.CoreCloneClone.clone,
+ alloc.sync.Arc.Insts.CoreCmpPartialEqArc.eq,
+ alloc.sync.Arc.Insts.CoreDefaultDefault.default,
+ alloc.sync.Arc.Insts.CoreOpsDerefDeref.deref]
+-/
+#guard_msgs in
+#print axioms JSON.new_spec
+
+/--
+info: 'Proofs.GrepPrinter.Json.JSON.sink_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ grep_printer.grep_matcher.Match,
+ alloc.sync.Arc,
+ core.time.Duration,
+ std.path.Path,
+ Instant,
+ core.io.error.Error,
+ Instant.now,
+ core.time.Duration.Insts.CoreCmpPartialEqDuration.eq,
+ core.time.Duration.Insts.CoreDefaultDefault.default,
+ core.time.Duration.Insts.CoreOpsArithAddAssignDuration.add_assign,
+ core.time.Duration.Insts.CoreOpsArithAddDurationDuration.add]
+-/
+#guard_msgs in
+#print axioms JSON.sink_spec
+
+/--
+info: 'Proofs.GrepPrinter.Json.JSON.sink_with_path_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ grep_printer.grep_matcher.Match,
+ alloc.sync.Arc,
+ core.time.Duration,
+ std.path.Path,
+ Instant,
+ core.io.error.Error,
+ Instant.now,
+ core.time.Duration.Insts.CoreCmpPartialEqDuration.eq,
+ core.time.Duration.Insts.CoreDefaultDefault.default,
+ core.time.Duration.Insts.CoreOpsArithAddAssignDuration.add_assign,
+ core.time.Duration.Insts.CoreOpsArithAddDurationDuration.add]
+-/
+#guard_msgs in
+#print axioms JSON.sink_with_path_spec
+
+/--
+info: 'Proofs.GrepPrinter.Json.JSON.has_written_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ grep_printer.grep_matcher.Match,
+ alloc.sync.Arc]
+-/
+#guard_msgs in
+#print axioms JSON.has_written_spec
+
+/--
+info: 'Proofs.GrepPrinter.Json.JSON.has_written_overflow' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ grep_printer.grep_matcher.Match,
+ alloc.sync.Arc]
+-/
+#guard_msgs in
+#print axioms JSON.has_written_overflow
+
+/--
+info: 'Proofs.GrepPrinter.Json.JSON.get_mut_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ grep_printer.grep_matcher.Match,
+ alloc.sync.Arc]
+-/
+#guard_msgs in
+#print axioms JSON.get_mut_spec
+
+/--
+info: 'Proofs.GrepPrinter.Json.JSON.into_inner_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ grep_printer.grep_matcher.Match,
+ alloc.sync.Arc]
+-/
+#guard_msgs in
+#print axioms JSON.into_inner_spec
+
+/--
+info: 'Proofs.GrepPrinter.Json.JSONSink.has_match_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ grep_printer.grep_matcher.Match,
+ alloc.sync.Arc,
+ core.time.Duration,
+ std.path.Path,
+ Instant,
+ core.io.error.Error]
+-/
+#guard_msgs in
+#print axioms JSONSink.has_match_spec
+
+/--
+info: 'Proofs.GrepPrinter.Json.JSONSink.match_count_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ grep_printer.grep_matcher.Match,
+ alloc.sync.Arc,
+ core.time.Duration,
+ std.path.Path,
+ Instant,
+ core.io.error.Error]
+-/
+#guard_msgs in
+#print axioms JSONSink.match_count_spec
+
+/--
+info: 'Proofs.GrepPrinter.Json.JSONSink.binary_byte_offset_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ grep_printer.grep_matcher.Match,
+ alloc.sync.Arc,
+ core.time.Duration,
+ std.path.Path,
+ Instant,
+ core.io.error.Error]
+-/
+#guard_msgs in
+#print axioms JSONSink.binary_byte_offset_spec
+
+/--
+info: 'Proofs.GrepPrinter.Json.JSONSink.stats_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ grep_printer.grep_matcher.Match,
+ alloc.sync.Arc,
+ core.time.Duration,
+ std.path.Path,
+ Instant,
+ core.io.error.Error]
+-/
+#guard_msgs in
+#print axioms JSONSink.stats_spec
+
+-- === End axiom guards ===
+
 end Specs.GrepPrinter.Json

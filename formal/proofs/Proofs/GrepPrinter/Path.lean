@@ -22,6 +22,15 @@ open Aeneas Aeneas.Std Result
 open grep_printer grep_printer.path
 open Specs.Defs.GrepPrinter
 
+private theorem option_clone_u8_spec (hCore : GrepPrinterCoreContract) (o : Option Std.U8) :
+    core.option.Option.Insts.CoreCloneClone.clone core.clone.CloneU8 o
+      ⦃ (o' : Option Std.U8) => o' = o ⦄ := by
+  have hopt := hCore.2.2.1 core.clone.CloneU8 o
+  cases o
+  · exact hopt
+  · rename_i x
+    exact hopt x (by simp [core.clone.impls.CloneU8.clone, liftFun1])
+
 /-- Conditional specification for `PathPrinterBuilder::new`: initializes empty colors, disabled
 default hyperlink configuration, `separator = none`, `escape = false`, and `terminator = '\n'`. -/
 @[step]
@@ -38,7 +47,11 @@ theorem PathPrinterBuilder.new_spec
       b.config.separator = none ∧
       b.config.escape = false ∧
       b.config.terminator = 10#u8 ⦄ := by
-  sorry
+  unfold PathPrinterBuilder.new path.Config.Insts.CoreDefaultDefault.default
+  step with Proofs.GrepPrinter.Color.ColorSpecs.default_spec colorView hSpec as ⟨cs, hcs⟩
+  step with Proofs.GrepPrinter.Hyperlink.HyperlinkConfig.default_spec
+    hArcVal hArc hCore hAlloc as ⟨hc, hhc⟩
+  agrind
 
 /-- Conditional specification for `PathPrinterBuilder::build`: clones the builder configuration,
 initializes the hyperlink `Interpolator` from `self.config.hyperlink`, and wraps `wtr` verbatim. -/
@@ -62,7 +75,16 @@ theorem PathPrinterBuilder.build_spec
       hArcVal p.interpolator.config = hArcVal self.config.hyperlink ∧
       (bufVal p.interpolator.buf).val = [] ∧
       p.wtr = wtr ⦄ := by
-  sorry
+  unfold PathPrinterBuilder.build path.Config.Insts.CoreCloneClone.clone
+  step with Proofs.GrepPrinter.Hyperlink.Interpolator.new_spec
+    self.config.hyperlink hArcVal bufVal hArc hRc as ⟨interp, hinterp⟩
+  step with Proofs.GrepPrinter.Color.ColorSpecs.clone_spec self.config.colors colorView hSpec
+    as ⟨cs, hcs⟩
+  step with Proofs.GrepPrinter.Hyperlink.HyperlinkConfig.clone_spec
+    self.config.hyperlink hArcVal hArc as ⟨hc, hhc⟩
+  step with option_clone_u8_spec hCore self.config.separator as ⟨o, ho⟩
+  simp only [lift, core.clone.impls.CloneU8.clone, bind_ok]
+  agrind
 
 @[step]
 theorem PathPrinterBuilder.color_specs_spec
@@ -70,7 +92,8 @@ theorem PathPrinterBuilder.color_specs_spec
     PathPrinterBuilder.color_specs self specs
       ⦃ ((out, back) : PathPrinterBuilder × (PathPrinterBuilder → PathPrinterBuilder)) =>
         builderSetterPost (·.config) { self.config with colors := specs } out back ⦄ := by
-  sorry
+  unfold PathPrinterBuilder.color_specs builderSetterPost
+  simp
 
 @[step]
 theorem PathPrinterBuilder.hyperlink_spec
@@ -78,7 +101,8 @@ theorem PathPrinterBuilder.hyperlink_spec
     PathPrinterBuilder.hyperlink self cfg
       ⦃ ((out, back) : PathPrinterBuilder × (PathPrinterBuilder → PathPrinterBuilder)) =>
         builderSetterPost (·.config) { self.config with hyperlink := cfg } out back ⦄ := by
-  sorry
+  unfold PathPrinterBuilder.hyperlink builderSetterPost
+  simp
 
 @[step]
 theorem PathPrinterBuilder.separator_spec
@@ -86,7 +110,8 @@ theorem PathPrinterBuilder.separator_spec
     PathPrinterBuilder.separator self sep
       ⦃ ((out, back) : PathPrinterBuilder × (PathPrinterBuilder → PathPrinterBuilder)) =>
         builderSetterPost (·.config) { self.config with separator := sep } out back ⦄ := by
-  sorry
+  unfold PathPrinterBuilder.separator builderSetterPost
+  simp
 
 @[step]
 theorem PathPrinterBuilder.escape_spec
@@ -94,7 +119,8 @@ theorem PathPrinterBuilder.escape_spec
     PathPrinterBuilder.escape self yes
       ⦃ ((out, back) : PathPrinterBuilder × (PathPrinterBuilder → PathPrinterBuilder)) =>
         builderSetterPost (·.config) { self.config with escape := yes } out back ⦄ := by
-  sorry
+  unfold PathPrinterBuilder.escape builderSetterPost
+  simp
 
 @[step]
 theorem PathPrinterBuilder.terminator_spec
@@ -102,7 +128,8 @@ theorem PathPrinterBuilder.terminator_spec
     PathPrinterBuilder.terminator self term
       ⦃ ((out, back) : PathPrinterBuilder × (PathPrinterBuilder → PathPrinterBuilder)) =>
         builderSetterPost (·.config) { self.config with terminator := term } out back ⦄ := by
-  sorry
+  unfold PathPrinterBuilder.terminator builderSetterPost
+  simp
 
 /-- Conditional specification for `PathPrinter::write` over relational `WriteColorModel`:
 - Threads all reached boundaries including `GrepPrinterU32Contract` (for multibyte C1 checks
