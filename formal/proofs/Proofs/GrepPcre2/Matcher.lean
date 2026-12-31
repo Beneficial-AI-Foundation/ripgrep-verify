@@ -7,43 +7,49 @@ import Proofs.GrepPcre2.Error
 # Specifications for `grep_pcre2::matcher` (`Proofs.GrepPcre2.Matcher`)
 
 Covers every extracted public item of `crates/pcre2/src/matcher.rs` plus the
-smart-case scanner `has_uppercase_literal` and explicit out-of-bounds /
-zero-JIT-stack panic boundaries:
+smart-case scanner `has_uppercase_literal`, pre-compilation trace ordering,
+single-step loop-body transition and trace-refinement theorems, and complete
+out-of-bounds / deterministic JIT-stack panic boundaries:
 - `RegexMatcherBuilder`: `new`, `Clone`, `Debug`, 5 pure local flag setters /
   no-op (`case_smart`, `word`, `fixed_strings`, `whole_line`,
   `disable_utf_check`), 10 `pcre2` builder-delegating setters (including
   mutually exclusive `JitChoice` policy for `jit` / `jit_if_available`), and
-  compilation (`build_many_empty_spec`, `build_many_spec`, `build_spec`)
-- `has_uppercase_literal`: Unicode-faithful smart-case scanner over
-  `StrCharsNextModel` and `RustUnicodeUppercaseSpec`
+  compilation (`build_many_empty_spec`, `build_many_empty_traces_before_build_spec`,
+  `build_many_spec`, `build_many_traces_before_build_spec`, `build_spec`)
+- `has_uppercase_literal`: complete Unicode 18.0.0 smart-case scanner over
+  `AeneasStrCharsNextContract` and `RustUnicodeUppercaseSpec`
 - `RegexMatcher`: `new`, `Clone`, `Debug`, plus all 6 consumer `Matcher`
-  methods (`find_at` + OOB panic, `new_captures` + zero-JIT-stack panic,
-  `capture_count`, `capture_index`, `try_find_iter` with immediate callback
-  stopping, `captures_at` + OOB panic)
-- `RegexCaptures`: `Clone`, `Debug`, `len`, `get`
+  methods (`find_at` + OOB/JIT-stack panics, `new_captures` + JIT-stack panic,
+  `capture_count`, `capture_index`, `try_find_iter` + loop-body + trace
+  refinement + JIT-stack panic, `captures_at` + OOB panic)
+- `RegexCaptures`: `Clone` (fresh unpopulated storage), `Debug`, `len`, `get`
 
-External re-export disposition: `pub use pcre2::{is_jit_available, version}` in
-`crates/pcre2/src/lib.rs` are direct external re-exports with no extracted Lean
-bodies in `GrepPcre2.lean`.
-
-Unstitched provider boundary disclosure: `grep_pcre2` is extracted independently
-of `grep_matcher` (`ext-grep_pcre2-grep_matcher`), so `RegexMatcher` specifies
-the standalone 6-method consumer `Matcher` dictionary; inherited provider
-default methods (`is_match`, `shortest_match_at`, `find_candidate_line`,
-`line_terminator = None`, `non_matching_bytes = None`) are not re-emitted in
-`GrepPcre2.lean`.
-
-Formatting erasure disclosure: Aeneas erases `core.fmt.Arguments` to `Unit`, so
-`format!`-assembled `(?:...)`, `whole_line`, and `word` wrappers in
-`build_many` / `build` / `RegexMatcher::new` are narrowed honestly via
-`FormatOutputModel fmtOut` (while the empty-pattern sentinel `"[^\\S\\s]"` with
-`whole_line = false ∧ word = false` executes zero `format!` calls and is
-specified exactly by `build_many_empty_spec`).
+Disclosures:
+- External re-export disposition: `pub use pcre2::{is_jit_available, version}`
+  in `crates/pcre2/src/lib.rs` are direct external re-exports from `pcre2 0.2.11`
+  with no extracted Lean bodies (`version()` returns `(PCRE2_MAJOR, PCRE2_MINOR)`;
+  `is_jit_available()` queries `pcre2_config_8(PCRE2_CONFIG_JIT)`).
+- Unstitched provider boundary: `grep_pcre2` is extracted independently of
+  `grep_matcher` (`ext-grep_pcre2-grep_matcher`), so `RegexMatcher` specifies
+  the standalone 6-method consumer `Matcher` dictionary; inherited provider
+  default methods (`is_match`, `shortest_match_at`, `find_candidate_line`,
+  `line_terminator = None`, `non_matching_bytes = None`) are not re-emitted in
+  `GrepPcre2.lean`.
+- Formatting erasure: Aeneas erases `core.fmt.Arguments` to `Unit` and stubs
+  `Formatter` finish helpers to `ok (.Ok (), f)`, so `format!`-assembled
+  `(?:...)`, `whole_line`, and `word` wrappers in `build_many` / `build` /
+  `RegexMatcher::new` are narrowed honestly via `FormatOutputModel fmtOut`
+  (while source-grounded expansion bounds `BuildManySourceExpansionValid` guard
+  the real Rust allocation ceiling, and `build_many_empty_spec` compiles the
+  exact un-erased `"[^\\S\\s]"` sentinel with zero `format!` calls).
+- Imported Aeneas primitive: `core.str.iter.IteratorChars.next` is imported
+  from `Aeneas.Std.StringIter` and accounted for separately via
+  `AeneasStrCharsNextContract` (not bundled under `ext-grep_pcre2-core`).
 -/
 
 open Aeneas Aeneas.Std Result
 open Aeneas.Std.core.ops.function
-open Specs.GrepPcre2
+open Specs.Utf8 Specs.GrepPcre2
 
 namespace grep_pcre2
 
@@ -129,7 +135,8 @@ theorem matcher.RegexMatcherBuilder.disable_utf_check_spec
 
 Creates a builder with default PCRE2 configuration (`jit = .never`, all flags
 `false`, `max_jit_stack_size = none`) and all four local flags `false`.
-Claim: `conditional` on `Pcre2BuilderNewModel` (`ext-grep_pcre2-pcre2`). -/
+Claim: `conditional`, `opaque-passthrough` on `Pcre2BuilderNewModel` for
+`pcre2::bytes::RegexBuilder::new` (`ext-grep_pcre2-pcre2`). -/
 @[step]
 theorem matcher.RegexMatcherBuilder.new_spec
     (builderCfg : Pcre2RB → Pcre2BuilderConfig)
@@ -146,7 +153,8 @@ open matcher.RegexMatcherBuilder.Insts in
 /-- **Spec theorem for `<RegexMatcherBuilder as Clone>::clone`**
 
 Clones the inner PCRE2 builder configuration and all four local Boolean flags.
-Claim: `conditional` on `Pcre2BuilderCloneModel` (`ext-grep_pcre2-pcre2`). -/
+Claim: `conditional`, `opaque-passthrough` on `Pcre2BuilderCloneModel` for
+`pcre2::bytes::RegexBuilder::clone` (`ext-grep_pcre2-pcre2`). -/
 @[step]
 theorem matcher.RegexMatcherBuilder.clone_spec
     (builderCfg : Pcre2RB → Pcre2BuilderConfig)
@@ -163,18 +171,16 @@ theorem matcher.RegexMatcherBuilder.clone_spec
 open matcher.RegexMatcherBuilder.Insts in
 /-- **Spec theorem for `<RegexMatcherBuilder as Debug>::fmt`**
 
-Formats `RegexMatcherBuilder` via `Formatter::debug_struct_field5_finish`,
-returning `(.Ok (), f)` without panicking under Aeneas's simplified `Formatter`.
-Claim: `exact`. -/
+Formats `RegexMatcherBuilder` via `Formatter::debug_struct_field5_finish`.
+Because Aeneas stubs `Formatter` finish helpers to `ok (.Ok (), f)`, emitted
+text and sink `core.fmt.Error` propagation are unobservable.
+Claim: `narrowed` (Aeneas `core.fmt.Formatter` stub). -/
 @[step]
 theorem matcher.RegexMatcherBuilder.debug_fmt_spec
     (self : matcher.RegexMatcherBuilder) (f : core.fmt.Formatter) :
     CoreFmtDebug.fmt self f ⦃
       ((res, f') : core.result.Result Unit core.fmt.Error × core.fmt.Formatter) =>
-      f' = f ∧
-      match res with
-      | .Ok u => u = ()
-      | .Err _ => False ⦄ := by
+      AeneasFmtStubPost f res f' ⦄ := by
   sorry
 
 /-- **Spec theorem for `RegexMatcherBuilder::caseless`**
@@ -348,9 +354,10 @@ theorem matcher.RegexMatcherBuilder.jit_if_available_spec
 /-- **Spec theorem for `RegexMatcherBuilder::max_jit_stack_size`**
 
 Sets `max_jit_stack_size` on the inner PCRE2 builder while preserving all local
-flags. Note: configuring `some 0#usize` with active JIT causes deterministic
-panics during subsequent match-data / capture-location allocation (see
-`JitStackAllocValid` and `new_captures_zero_jit_stack_panic_spec`).
+flags. Note: configuring `Some(0)` or `Some(m)` with `m > Usize.max - 8192`
+with active JIT causes deterministic panics during subsequent match-data /
+capture-location allocation (see `JitStackAllocValid` and
+`new_captures_jit_stack_panic_spec`).
 Claim: `conditional`, `opaque-passthrough` on `Pcre2BuilderSetterModel` for
 `pcre2::bytes::RegexBuilder::max_jit_stack_size` (`ext-grep_pcre2-pcre2`). -/
 @[step]
@@ -370,18 +377,19 @@ theorem matcher.RegexMatcherBuilder.max_jit_stack_size_spec
 
 /-- **Spec theorem for `grep_pcre2::matcher::has_uppercase_literal`**
 
-Scans a valid UTF-8 `pattern` via `core::str::Str::chars` and `Chars::next`,
-skipping any character immediately following `'\\'` and testing every other
-character with Rust's Unicode uppercase predicate (`RustUnicodeUppercaseSpec`).
+Scans a valid UTF-8 `pattern` via `core::str::Str::chars` and imported
+`Aeneas.Std.StringIter` `Chars::next`, skipping any character immediately
+following `'\\'` and testing every other character with Rust's complete
+Unicode 18.0.0 uppercase predicate (`RustUnicodeUppercaseSpec`).
 Claim: `conditional` on `GrepPcre2CharFromU8Contract` (`ext-grep_pcre2-Char`),
-`StrCharsNextModel`, and `CharIsUppercaseModel` (`ext-grep_pcre2-core`). -/
+`AeneasStrCharsNextContract`, and `CharIsUppercaseModel` (`ext-grep_pcre2-core`). -/
 @[step]
 theorem matcher.has_uppercase_literal_spec
     (isUpper : Char → Bool)
     (pattern : Str) (patStr : String)
     (h_pat : StrRepresentable pattern patStr)
     (h_char : GrepPcre2CharFromU8Contract)
-    (h_next : StrCharsNextModel strCharsNext)
+    (h_next : AeneasStrCharsNextContract)
     (h_upper : CharIsUppercaseModel isUpper Char.is_uppercase) :
     matcher.has_uppercase_literal pattern ⦃ (b : Bool) =>
       b = hasUppercaseLiteralChars isUpper patStr.toList ⦄ := by
@@ -395,18 +403,21 @@ When `patterns` is empty and neither `whole_line` nor `word` is set, zero
 `alloc::fmt::format` calls occur: `build_many` compiles the exact never-matching
 sentinel `"[^\\S\\s]"`, applies smart-case (which sets `caseless := true` when
 `case_smart = true`, because `'S'` is escaped by `'\\'`), invokes
-`trace_final_regex` prior to compilation, and on `.Ok rm` yields a matcher that
-never matches any haystack (`∀ h pos sp, ¬ v.regexMatchesAt rm.regex h pos sp`).
+`trace_final_regex` on `"[^\\S\\s]"` prior to compilation (see
+`build_many_empty_traces_before_build_spec`), and on `.Ok rm` yields a matcher
+that never matches any haystack (`∀ hay pos, pos ≤ hay.length →
+v.regexSearchAt rm.regex hay pos = .Ok none`) and whose iterator stream is
+always `.done` (`∀ h, v.regexFindIter rm.regex h = .done`).
+Not registered as `@[step]` to avoid competing with `build_many_spec`.
 Claim: `conditional` on `Pcre2EngineInvariants`, `Pcre2BuilderCloneModel`,
 `Pcre2BuilderSetterModel` (`caseless`), `Pcre2BuildModel`, `Pcre2ErrToStringModel`,
 `Pcre2CaptureNamesModel`, `ToStrFromStrModel`, `StringDerefModel`,
 `ToStrFromStringModel`, `HashMapNewModel`, `HashMapInsertModel`,
-`GrepPcre2CharFromU8Contract`, `StrCharsNextModel`, `CharIsUppercaseModel`, and
-`TraceFinalRegexContract`. -/
-@[step]
-theorem matcher.RegexMatcherBuilder.build_many_empty_spec {P : Type}
+`GrepPcre2CharFromU8Contract`, `AeneasStrCharsNextContract`,
+`CharIsUppercaseModel`, and `TraceFinalRegexContract`. -/
+theorem matcher.RegexMatcherBuilder.build_many_empty_spec {P RBase : Type}
     (asRefInst : core.convert.AsRef P Str)
-    (v : Pcre2ApiViews Pcre2RB Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+    (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
     (mapView : CaptureNameMap → String → Option Usize)
     (isUpper : Char → Bool)
     (self : matcher.RegexMatcherBuilder) (patterns : Slice P)
@@ -426,7 +437,7 @@ theorem matcher.RegexMatcherBuilder.build_many_empty_spec {P : Type}
     (h_hm_new : HashMapNewModel mapView pcre2HashMapNew)
     (h_hm_ins : HashMapInsertModel mapView pcre2HashMapInsert)
     (h_char : GrepPcre2CharFromU8Contract)
-    (h_next : StrCharsNextModel strCharsNext)
+    (h_next : AeneasStrCharsNextContract)
     (h_upper : CharIsUppercaseModel isUpper Char.is_uppercase)
     (h_trace : TraceFinalRegexContract) :
     build_many asRefInst self patterns ⦃
@@ -435,61 +446,101 @@ theorem matcher.RegexMatcherBuilder.build_many_empty_spec {P : Type}
         self.case_smart "[^\\S\\s]"
       CompilationResultSpec v mapView effCfg "[^\\S\\s]" res ∧
       match res with
-      | .Ok rm => ∀ h pos sp, ¬ v.regexMatchesAt rm.regex h pos sp
+      | .Ok rm =>
+        (∀ hay pos, pos ≤ hay.length → v.regexSearchAt rm.regex hay pos = .Ok none) ∧
+        (∀ h : Slice U8, v.regexFindIter rm.regex h = .done)
       | .Err _ => True ⦄ := by
+  sorry
+
+/-- **Pre-compilation trace-ordering theorem for empty `build_many`**
+
+Operationally proves that `build_many` invokes `matcher.trace_final_regex` on
+the exact final pattern `"[^\\S\\s]"` strictly BEFORE `RegexBuilder::build` is
+evaluated (with NO hypothesis on `RegexBuilder::build`, covering both compile
+success and compile error paths): if `trace_final_regex` fails on `"[^\\S\\s]"`,
+then `build_many` fails immediately before compilation. Runtime `log::Log` sink
+emission remains audited externally by the translation patch equivalence gate.
+Claim: `conditional` on the pre-trace setup contracts (excluding `RegexBuilder::build`). -/
+theorem matcher.RegexMatcherBuilder.build_many_empty_traces_before_build_spec {P : Type}
+    (asRefInst : core.convert.AsRef P Str)
+    (builderCfg : Pcre2RB → Pcre2BuilderConfig)
+    (isUpper : Char → Bool)
+    (self : matcher.RegexMatcherBuilder) (patterns : Slice P)
+    (h_empty : patterns.val = [])
+    (h_no_line : self.whole_line = false)
+    (h_no_word : self.word = false)
+    (h_rb_clone : Pcre2BuilderCloneModel builderCfg pcre2RBClone)
+    (h_caseless : Pcre2BuilderSetterModel builderCfg
+      (fun c y => { c with caseless := y }) RegexBuilder.caseless)
+    (h_to_str : ToStrFromStrModel pcre2ToStrFromStr)
+    (h_deref : StringDerefModel pcre2StrDeref)
+    (h_char : GrepPcre2CharFromU8Contract)
+    (h_next : AeneasStrCharsNextContract)
+    (h_upper : CharIsUppercaseModel isUpper Char.is_uppercase)
+    (h_trace_fail : ∀ s : Str, StrRepresentable s "[^\\S\\s]" →
+      matcher.trace_final_regex s = fail .panic) :
+    build_many asRefInst self patterns = fail .panic := by
   sorry
 
 /-- **Spec theorem for `RegexMatcherBuilder::build_many`**
 
-Compiles `patterns` within `BuildManyCapacityValid` and representable output
-bounds. Under Aeneas's `core.fmt.Arguments → Unit` erasure, each `format!` call
-returns the erased output `fmtOut` from `FormatOutputModel fmtOut`:
+Compiles `patterns` under source-grounded Rust allocation-expansion bounds
+`BuildManySourceExpansionValid` (bounding `Vec<String>` reservation, every
+`pcre2Escape`-escaped component, every `(?:...)` grouping, `|` joining, and
+`whole_line`/`word` wrapping against `isize::MAX`) plus representability of the
+erased join output. Under Aeneas's `core.fmt.Arguments → Unit` erasure, each
+`format!` call returns `fmtOut` from `FormatOutputModel fmtOut`:
 - `basePat = "[^\\S\\s]"` when `patterns` is empty, otherwise
   `String.intercalate "|" (List.replicate patterns.val.length fmtOut)`;
 - `effCfg = applySmartCaseConfig (v.builderCfg self.builder) isUpper
-  self.case_smart basePat` (exact Unicode smart-case);
+  self.case_smart basePat` (exact Unicode 18.0.0 smart-case);
 - `finalPat = fmtOut` when `whole_line || word`, otherwise `basePat`.
-Invokes `trace_final_regex` on `finalPat` immediately before compilation
-(unmodeled global `log::Log` emission audited externally by patch 0006), maps
-PCRE2 compile errors to `ErrorKind.Regex`, and populates `names` via
-`buildCaptureNamesSpec`. Note: Aeneas's `Vec.with_capacity` ignores its
-capacity argument, so `BuildManyCapacityValid` guards the Rust `Vec<String>`
-capacity-overflow domain explicitly.
+Invokes `trace_final_regex` on `finalPat` immediately before `RegexBuilder::build`
+(see `build_many_traces_before_build_spec`), uses exact `Pcre2EscapeModel`
+(`pcre2Escape`) when `fixed_strings = true`, maps PCRE2 compile errors to
+`ErrorKind.Regex` with representable error strings, and populates `names` via
+`buildCaptureNamesSpec`. Requires ONLY the operations actually invoked by
+`build_many` (no `String::clone` or `Option::copied`).
 Claim: `conditional` (narrowed for `fmt::Arguments → Unit` erasure) on
 `Pcre2EngineInvariants`, `Pcre2BuilderCloneModel`, `Pcre2BuilderSetterModel`
 (`caseless`), `Pcre2EscapeModel`, `Pcre2BuildModel`, `Pcre2ErrToStringModel`,
-`Pcre2CaptureNamesModel`, `GrepPcre2AllocOpsModel`, `HashMapNewModel`,
-`HashMapInsertModel`, `GrepPcre2CoreModel`, `GrepPcre2CharFromU8Contract`,
+`Pcre2CaptureNamesModel`, `StringDerefModel`, `SliceJoinStringModel`,
+`ToStrFromStrModel`, `ToStrFromStringModel`, `FormatOutputModel`,
+`HashMapNewModel`, `HashMapInsertModel`, `CharIsUppercaseModel`,
+`HintMustUseModel`, `GrepPcre2CharFromU8Contract`, `AeneasStrCharsNextContract`,
 `TraceFinalRegexContract`, and element-scoped `h_as_ref`. -/
 @[step]
-theorem matcher.RegexMatcherBuilder.build_many_spec {P : Type}
+theorem matcher.RegexMatcherBuilder.build_many_spec {P RBase : Type}
     (asRefInst : core.convert.AsRef P Str)
-    (v : Pcre2ApiViews Pcre2RB Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+    (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
     (mapView : CaptureNameMap → String → Option Usize)
     (isUpper : Char → Bool) (fmtOut : String) (pView : P → String)
     (self : matcher.RegexMatcherBuilder) (patterns : Slice P)
-    (h_cap : BuildManyCapacityValid patterns.val.length)
+    (h_src_exp : BuildManySourceExpansionValid self.fixed_strings self.whole_line self.word
+      (patterns.val.map pView))
     (h_join_cap : patterns.val ≠ [] →
       StringRepresentable (String.intercalate "|" (List.replicate patterns.val.length fmtOut)))
     (h_as_ref : ∀ p ∈ patterns.val,
       asRefInst.as_ref p ⦃ (s : Str) => StrRepresentable s (pView p) ⦄)
-    (h_esc_repr : self.fixed_strings = true →
-      ∀ p ∈ patterns.val, StringRepresentable (v.escapeFn (pView p)))
     (h_inv : Pcre2EngineInvariants v)
     (h_rb_clone : Pcre2BuilderCloneModel v.builderCfg pcre2RBClone)
     (h_caseless : Pcre2BuilderSetterModel v.builderCfg
       (fun c y => { c with caseless := y }) RegexBuilder.caseless)
-    (h_escape : Pcre2EscapeModel v.escapeFn escape)
+    (h_escape : Pcre2EscapeModel escape)
     (h_build : Pcre2BuildModel v.builderCfg v.regexBuild RegexBuilder.build)
     (h_err_tostr : Pcre2ErrToStringModel v.errStr pcre2ErrToString)
     (h_cap_names : Pcre2CaptureNamesModel v.regexCaptureNames Regex.capture_names)
-    (h_alloc : GrepPcre2AllocOpsModel fmtOut pcre2StrDeref pcre2StrClone pcre2SliceJoin
-      pcre2ToStrFromStr pcre2ToStrFromString alloc.fmt.format)
+    (h_deref : StringDerefModel pcre2StrDeref)
+    (h_join : SliceJoinStringModel pcre2SliceJoin)
+    (h_to_str : ToStrFromStrModel pcre2ToStrFromStr)
+    (h_str_tostr : ToStrFromStringModel pcre2ToStrFromString)
+    (h_fmt : FormatOutputModel fmtOut alloc.fmt.format)
     (h_hm_new : HashMapNewModel mapView pcre2HashMapNew)
     (h_hm_ins : HashMapInsertModel mapView pcre2HashMapInsert)
-    (h_core : GrepPcre2CoreModel isUpper Char.is_uppercase must_use
-      OptionShared0T.copied strCharsNext)
+    (h_upper : CharIsUppercaseModel isUpper Char.is_uppercase)
+    (h_must_use : HintMustUseModel must_use)
     (h_char : GrepPcre2CharFromU8Contract)
+    (h_next : AeneasStrCharsNextContract)
     (h_trace : TraceFinalRegexContract) :
     build_many asRefInst self patterns ⦃
       (res : core.result.Result matcher.RegexMatcher error.Error) =>
@@ -502,41 +553,91 @@ theorem matcher.RegexMatcherBuilder.build_many_spec {P : Type}
       CompilationResultSpec v mapView effCfg finalPat res ⦄ := by
   sorry
 
+/-- **Pre-compilation trace-ordering theorem for general `build_many`**
+
+Operationally proves that `build_many` invokes `matcher.trace_final_regex` on
+the exact `finalPat` strictly BEFORE `RegexBuilder::build` is evaluated (with
+NO hypothesis on `RegexBuilder::build`, covering both compile-success and
+compile-error paths).
+Claim: `conditional` (narrowed for `fmt::Arguments → Unit` erasure) on the
+pre-trace setup contracts (excluding `RegexBuilder::build`). -/
+theorem matcher.RegexMatcherBuilder.build_many_traces_before_build_spec {P : Type}
+    (asRefInst : core.convert.AsRef P Str)
+    (builderCfg : Pcre2RB → Pcre2BuilderConfig)
+    (isUpper : Char → Bool) (fmtOut : String) (pView : P → String)
+    (self : matcher.RegexMatcherBuilder) (patterns : Slice P)
+    (h_src_exp : BuildManySourceExpansionValid self.fixed_strings self.whole_line self.word
+      (patterns.val.map pView))
+    (h_join_cap : patterns.val ≠ [] →
+      StringRepresentable (String.intercalate "|" (List.replicate patterns.val.length fmtOut)))
+    (h_as_ref : ∀ p ∈ patterns.val,
+      asRefInst.as_ref p ⦃ (s : Str) => StrRepresentable s (pView p) ⦄)
+    (h_rb_clone : Pcre2BuilderCloneModel builderCfg pcre2RBClone)
+    (h_caseless : Pcre2BuilderSetterModel builderCfg
+      (fun c y => { c with caseless := y }) RegexBuilder.caseless)
+    (h_escape : Pcre2EscapeModel escape)
+    (h_deref : StringDerefModel pcre2StrDeref)
+    (h_join : SliceJoinStringModel pcre2SliceJoin)
+    (h_to_str : ToStrFromStrModel pcre2ToStrFromStr)
+    (h_fmt : FormatOutputModel fmtOut alloc.fmt.format)
+    (h_upper : CharIsUppercaseModel isUpper Char.is_uppercase)
+    (h_must_use : HintMustUseModel must_use)
+    (h_char : GrepPcre2CharFromU8Contract)
+    (h_next : AeneasStrCharsNextContract)
+    (h_trace_fail :
+      let basePat :=
+        if patterns.val.isEmpty then "[^\\S\\s]"
+        else String.intercalate "|" (List.replicate patterns.val.length fmtOut)
+      let finalPat := if self.whole_line || self.word then fmtOut else basePat
+      ∀ s : Str, StrRepresentable s finalPat → matcher.trace_final_regex s = fail .panic) :
+    build_many asRefInst self patterns = fail .panic := by
+  sorry
+
 /-- **Spec theorem for `RegexMatcherBuilder::build`**
 
-Compiles a single representable `pattern` by delegating `[pattern]` to
-`build_many` via `StrAsRefModel` and `SharedAsRefModel`. Per-pattern and
-`whole_line`/`word` template assembly is narrowed under Aeneas
-`fmt::Arguments → Unit` erasure (`fmtOut`).
-Claim: `conditional` (narrowed for `fmt::Arguments → Unit` erasure) on the
-`build_many_spec` hypotheses plus `GrepPcre2StrAsRefContract` and
-`GrepPcre2SharedAsRefContract`. -/
+Compiles a single representable `pattern` within `BuildSourceExpansionValid` by
+delegating `[pattern]` to `build_many` via `StrAsRefModel` and `SharedAsRefModel`.
+Per-pattern and `whole_line`/`word` template assembly is narrowed under Aeneas
+`fmt::Arguments → Unit` erasure (`fmtOut`). Requires only the operations
+actually invoked on a non-empty singleton slice (no `ToStrFromStrModel` for the
+empty-patterns sentinel, no `String::clone`, no `Option::copied`).
+Claim: `conditional` (narrowed for `fmt::Arguments → Unit` erasure) on
+`GrepPcre2StrAsRefContract`, `GrepPcre2SharedAsRefContract`,
+`Pcre2EngineInvariants`, `Pcre2BuilderCloneModel`, `Pcre2BuilderSetterModel`
+(`caseless`), `Pcre2EscapeModel`, `Pcre2BuildModel`, `Pcre2ErrToStringModel`,
+`Pcre2CaptureNamesModel`, `StringDerefModel`, `SliceJoinStringModel`,
+`ToStrFromStringModel`, `FormatOutputModel`, `HashMapNewModel`,
+`HashMapInsertModel`, `CharIsUppercaseModel`, `HintMustUseModel`,
+`GrepPcre2CharFromU8Contract`, `AeneasStrCharsNextContract`, and
+`TraceFinalRegexContract`. -/
 @[step]
-theorem matcher.RegexMatcherBuilder.build_spec
-    (v : Pcre2ApiViews Pcre2RB Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+theorem matcher.RegexMatcherBuilder.build_spec {RBase : Type}
+    (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
     (mapView : CaptureNameMap → String → Option Usize)
     (isUpper : Char → Bool) (fmtOut : String)
     (self : matcher.RegexMatcherBuilder) (pattern : Str) (patStr : String)
     (h_pat : StrRepresentable pattern patStr)
-    (h_cap : BuildManyCapacityValid 1)
-    (h_esc_repr : self.fixed_strings = true → StringRepresentable (v.escapeFn patStr))
+    (h_src_exp : BuildSourceExpansionValid self.fixed_strings self.whole_line self.word patStr)
     (h_str_ref : GrepPcre2StrAsRefContract)
     (h_shared_ref : GrepPcre2SharedAsRefContract)
     (h_inv : Pcre2EngineInvariants v)
     (h_rb_clone : Pcre2BuilderCloneModel v.builderCfg pcre2RBClone)
     (h_caseless : Pcre2BuilderSetterModel v.builderCfg
       (fun c y => { c with caseless := y }) RegexBuilder.caseless)
-    (h_escape : Pcre2EscapeModel v.escapeFn escape)
+    (h_escape : Pcre2EscapeModel escape)
     (h_build : Pcre2BuildModel v.builderCfg v.regexBuild RegexBuilder.build)
     (h_err_tostr : Pcre2ErrToStringModel v.errStr pcre2ErrToString)
     (h_cap_names : Pcre2CaptureNamesModel v.regexCaptureNames Regex.capture_names)
-    (h_alloc : GrepPcre2AllocOpsModel fmtOut pcre2StrDeref pcre2StrClone pcre2SliceJoin
-      pcre2ToStrFromStr pcre2ToStrFromString alloc.fmt.format)
+    (h_deref : StringDerefModel pcre2StrDeref)
+    (h_join : SliceJoinStringModel pcre2SliceJoin)
+    (h_str_tostr : ToStrFromStringModel pcre2ToStrFromString)
+    (h_fmt : FormatOutputModel fmtOut alloc.fmt.format)
     (h_hm_new : HashMapNewModel mapView pcre2HashMapNew)
     (h_hm_ins : HashMapInsertModel mapView pcre2HashMapInsert)
-    (h_core : GrepPcre2CoreModel isUpper Char.is_uppercase must_use
-      OptionShared0T.copied strCharsNext)
+    (h_upper : CharIsUppercaseModel isUpper Char.is_uppercase)
+    (h_must_use : HintMustUseModel must_use)
     (h_char : GrepPcre2CharFromU8Contract)
+    (h_next : AeneasStrCharsNextContract)
     (h_trace : TraceFinalRegexContract) :
     build self pattern ⦃
       (res : core.result.Result matcher.RegexMatcher error.Error) =>
@@ -547,39 +648,43 @@ theorem matcher.RegexMatcherBuilder.build_spec
 
 /-- **Spec theorem for `RegexMatcher::new`**
 
-Creates a default `RegexMatcherBuilder` (`RegexMatcherBuilder::new`, conditional
-on `Pcre2BuilderNewModel`) and compiles `pattern` via `build` with all local
-flags disabled (narrowed under Aeneas `fmt::Arguments → Unit` erasure via
-`fmtOut`).
+Creates a default `RegexMatcherBuilder` (`RegexMatcherBuilder::new`) and
+compiles `pattern` within `BuildSourceExpansionValid false false false patStr`
+via `build` with all local flags disabled (narrowed under Aeneas
+`fmt::Arguments → Unit` erasure via `fmtOut`). Because all local flags are
+`false` and the pattern slice is non-empty, requires ONLY the operations
+actually reached (omitting `pcre2::escape`, `caseless`, `has_uppercase_literal`
+helpers, and empty-sentinel `ToString`).
 Claim: `conditional` (narrowed for `fmt::Arguments → Unit` erasure) on
-`Pcre2BuilderNewModel` plus the `build_spec` hypotheses (without smart-case or
-escaping). -/
+`Pcre2BuilderNewModel`, `GrepPcre2StrAsRefContract`,
+`GrepPcre2SharedAsRefContract`, `Pcre2EngineInvariants`,
+`Pcre2BuilderCloneModel`, `Pcre2BuildModel`, `Pcre2ErrToStringModel`,
+`Pcre2CaptureNamesModel`, `StringDerefModel`, `SliceJoinStringModel`,
+`ToStrFromStringModel`, `FormatOutputModel`, `HashMapNewModel`,
+`HashMapInsertModel`, `HintMustUseModel`, and `TraceFinalRegexContract`. -/
 @[step]
-theorem matcher.RegexMatcher.new_spec
-    (v : Pcre2ApiViews Pcre2RB Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+theorem matcher.RegexMatcher.new_spec {RBase : Type}
+    (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
     (mapView : CaptureNameMap → String → Option Usize)
-    (isUpper : Char → Bool) (fmtOut : String)
+    (fmtOut : String)
     (pattern : Str) (patStr : String)
     (h_pat : StrRepresentable pattern patStr)
-    (h_cap : BuildManyCapacityValid 1)
+    (h_src_exp : BuildSourceExpansionValid false false false patStr)
     (h_new : Pcre2BuilderNewModel v.builderCfg RegexBuilder.new)
     (h_str_ref : GrepPcre2StrAsRefContract)
     (h_shared_ref : GrepPcre2SharedAsRefContract)
     (h_inv : Pcre2EngineInvariants v)
     (h_rb_clone : Pcre2BuilderCloneModel v.builderCfg pcre2RBClone)
-    (h_caseless : Pcre2BuilderSetterModel v.builderCfg
-      (fun c y => { c with caseless := y }) RegexBuilder.caseless)
-    (h_escape : Pcre2EscapeModel v.escapeFn escape)
     (h_build : Pcre2BuildModel v.builderCfg v.regexBuild RegexBuilder.build)
     (h_err_tostr : Pcre2ErrToStringModel v.errStr pcre2ErrToString)
     (h_cap_names : Pcre2CaptureNamesModel v.regexCaptureNames Regex.capture_names)
-    (h_alloc : GrepPcre2AllocOpsModel fmtOut pcre2StrDeref pcre2StrClone pcre2SliceJoin
-      pcre2ToStrFromStr pcre2ToStrFromString alloc.fmt.format)
+    (h_deref : StringDerefModel pcre2StrDeref)
+    (h_join : SliceJoinStringModel pcre2SliceJoin)
+    (h_str_tostr : ToStrFromStringModel pcre2ToStrFromString)
+    (h_fmt : FormatOutputModel fmtOut alloc.fmt.format)
     (h_hm_new : HashMapNewModel mapView pcre2HashMapNew)
     (h_hm_ins : HashMapInsertModel mapView pcre2HashMapInsert)
-    (h_core : GrepPcre2CoreModel isUpper Char.is_uppercase must_use
-      OptionShared0T.copied strCharsNext)
-    (h_char : GrepPcre2CharFromU8Contract)
+    (h_must_use : HintMustUseModel must_use)
     (h_trace : TraceFinalRegexContract) :
     matcher.RegexMatcher.new pattern ⦃
       (res : core.result.Result matcher.RegexMatcher error.Error) =>
@@ -590,15 +695,18 @@ theorem matcher.RegexMatcher.new_spec
 
 /-- **Spec theorem for `<RegexMatcher as Clone>::clone`**
 
-Clones `self.regex` and `self.names`, preserving match semantics, JIT/stack
-configuration, capture metadata, compatible locations, and capture-name lookup.
-Claim: `conditional` on `Pcre2RegexCloneModel` (`ext-grep_pcre2-pcre2`) and
-`HashMapCloneModel` (`ext-grep_pcre2-std`). -/
+Clones `self.regex` and `self.names`, preserving unified search and capture
+group semantics (`regexSearchAt`, `regexSearchGroupsAt`, and derived
+`regexFindIter`), JIT/stack configuration, capture metadata, compatible
+locations, and capture-name lookup.
+Claim: `conditional` on `Pcre2EngineInvariants`, `Pcre2RegexCloneModel`
+(`ext-grep_pcre2-pcre2`), and `HashMapCloneModel` (`ext-grep_pcre2-std`). -/
 @[step]
-theorem matcher.RegexMatcher.clone_spec
-    (v : Pcre2ApiViews Pcre2RB Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+theorem matcher.RegexMatcher.clone_spec {RBase : Type}
+    (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
     (mapView : CaptureNameMap → String → Option Usize)
     (self : matcher.RegexMatcher)
+    (h_inv : Pcre2EngineInvariants v)
     (h_rclone : Pcre2RegexCloneModel v pcre2RegexClone)
     (h_hm_clone : HashMapCloneModel mapView pcre2HashMapClone) :
     CoreCloneClone.clone self ⦃ (rm : matcher.RegexMatcher) =>
@@ -606,45 +714,48 @@ theorem matcher.RegexMatcher.clone_spec
       v.regexMaxJitStack rm.regex = v.regexMaxJitStack self.regex ∧
       v.regexCapturesLen rm.regex = v.regexCapturesLen self.regex ∧
       v.regexCaptureNames rm.regex = v.regexCaptureNames self.regex ∧
-      (∀ h pos sp, v.regexMatchesAt rm.regex h pos sp ↔ v.regexMatchesAt self.regex h pos sp) ∧
+      (∀ hay pos, v.regexSearchAt rm.regex hay pos = v.regexSearchAt self.regex hay pos) ∧
+      (∀ hay pos i, v.regexSearchGroupsAt rm.regex hay pos i =
+        v.regexSearchGroupsAt self.regex hay pos i) ∧
+      (∀ h : Slice U8, v.regexFindIter rm.regex h = v.regexFindIter self.regex h) ∧
       (∀ cl, v.locsCompat rm.regex cl ↔ v.locsCompat self.regex cl) ∧
       (∀ k, mapView rm.names k = mapView self.names k) ⦄ := by
   sorry
 
 /-- **Spec theorem for `<RegexMatcher as Debug>::fmt`**
 
-Formats `RegexMatcher` via `Formatter::debug_struct_field2_finish`, returning
-`(.Ok (), f)` without panicking under Aeneas's simplified `Formatter`.
-Claim: `exact`. -/
+Formats `RegexMatcher` via `Formatter::debug_struct_field2_finish`. Because
+Aeneas stubs `Formatter` finish helpers to `ok (.Ok (), f)`, emitted text and
+sink `core.fmt.Error` propagation are unobservable.
+Claim: `narrowed` (Aeneas `core.fmt.Formatter` stub). -/
 @[step]
 theorem matcher.RegexMatcher.debug_fmt_spec
     (self : matcher.RegexMatcher) (f : core.fmt.Formatter) :
     CoreFmtDebug.fmt self f ⦃
       ((res, f') : core.result.Result Unit core.fmt.Error × core.fmt.Formatter) =>
-      f' = f ∧
-      match res with
-      | .Ok u => u = ()
-      | .Err _ => False ⦄ := by
+      AeneasFmtStubPost f res f' ⦄ := by
   sorry
 
 /-- **Spec theorem for `<RegexMatcher as Matcher>::find_at`**
 
-On a valid starting offset `pos ≤ haystack.length` (equality with haystack
-length is valid) and valid JIT stack configuration (`JitStackAllocValid`),
-delegates to `pcre2::bytes::Regex::find_at`, establishing in-bounds match
-ranges (`pos ≤ s ≤ e ≤ haystack.length`) and semantic `regexMatchesAt`
-agreement on `Ok`, or `ErrorKind.Regex` on PCRE2 runtime error.
-Claim: `conditional` on `Pcre2FindAtModel`, `Pcre2MatchSpanModel`,
-`Pcre2ErrToStringModel` (`ext-grep_pcre2-pcre2`), and `GrepPcre2MatchModel`
-(`ext-grep_pcre2-grep_matcher`). -/
+On a valid starting offset `pos ≤ haystack.length` and valid custom JIT stack
+configuration (`JitStackAllocValid`, assuming non-OOM host memory), delegates
+to `pcre2::bytes::Regex::find_at`, establishing exact consumer `Match`
+construction (`gm = mkMatch s e ∧ matchRange gm = (s, e)`), in-bounds ordered
+ranges, unified `regexSearchAt` agreement on `Ok`, and `ErrorKind.Regex` with
+representable message on PCRE2 runtime error.
+Claim: `conditional` on `Pcre2EngineInvariants`, `Pcre2FindAtModel`,
+`Pcre2MatchSpanModel`, `Pcre2ErrToStringModel` (`ext-grep_pcre2-pcre2`), and
+`GrepPcre2MatchModel` (`ext-grep_pcre2-grep_matcher`). -/
 @[step]
-theorem matcher.RegexMatcher.find_at_spec
-    (v : Pcre2ApiViews Pcre2RB Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+theorem matcher.RegexMatcher.find_at_spec {RBase : Type}
+    (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
     (mkMatch : Usize → Usize → ConsumerMatch)
     (matchRange : ConsumerMatch → Usize × Usize)
     (self : matcher.RegexMatcher) (haystack : Slice U8) (pos : Usize)
     (h_pos : pos.val ≤ haystack.val.length)
     (h_jit : JitStackAllocValid (v.regexJitActive self.regex) (v.regexMaxJitStack self.regex))
+    (h_inv : Pcre2EngineInvariants v)
     (h_find : Pcre2FindAtModel v Regex.find_at)
     (h_span : Pcre2MatchSpanModel v.matchSpan Match.start Match.end)
     (h_err_tostr : Pcre2ErrToStringModel v.errStr pcre2ErrToString)
@@ -654,67 +765,86 @@ theorem matcher.RegexMatcher.find_at_spec
       match res with
       | .Ok none =>
         v.regexFindAt self.regex haystack pos = .Ok none ∧
-        ∀ sp, ¬ v.regexMatchesAt self.regex haystack.val pos.val sp
+        v.regexSearchAt self.regex haystack.val pos.val = .Ok none
       | .Ok (some gm) =>
         ∃ pm, v.regexFindAt self.regex haystack pos = .Ok (some pm) ∧
           let (s, e) := v.matchSpan pm
+          gm = mkMatch s e ∧
           matchRange gm = (s, e) ∧
           pos.val ≤ s.val ∧ s.val ≤ e.val ∧ e.val ≤ haystack.val.length ∧
-          v.regexMatchesAt self.regex haystack.val pos.val (s, e)
+          v.regexSearchAt self.regex haystack.val pos.val = .Ok (some (s, e))
       | .Err err =>
         ∃ pe, v.regexFindAt self.regex haystack pos = .Err pe ∧
-          err = { kind := .Regex (v.errStr pe) } ⦄ := by
+          err = { kind := .Regex (v.errStr pe) } ∧
+          StringRepresentable (v.errStr pe) ⦄ := by
   sorry
 
 /-- **Out-of-bounds panic spec for `<RegexMatcher as Matcher>::find_at`**
 
-When `pos > haystack.length`, `pcre2::bytes::Regex::find_at` asserts
-`start <= subject.len()` and panics before returning a `Result`.
+When `pos > haystack.length`, `pcre2::bytes::Regex::find_at` panics before
+returning a `Result`.
 Claim: `conditional` on `Pcre2FindAtModel` (`ext-grep_pcre2-pcre2`). -/
-theorem matcher.RegexMatcher.find_at_oob_panic_spec
-    (v : Pcre2ApiViews Pcre2RB Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+theorem matcher.RegexMatcher.find_at_oob_panic_spec {RBase : Type}
+    (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
     (self : matcher.RegexMatcher) (haystack : Slice U8) (pos : Usize)
     (h_oob : pos.val > haystack.val.length)
     (h_find : Pcre2FindAtModel v Regex.find_at) :
     Grep_matcherMatcherRegexCapturesError.find_at self haystack pos = fail .panic := by
   sorry
 
+/-- **Deterministic JIT-stack allocation panic spec for `<RegexMatcher as Matcher>::find_at`**
+
+Even on a valid starting offset `pos ≤ haystack.length`, when JIT is active and
+`max_jit_stack_size` falls outside `JitStackAllocValid` (i.e., `Some(0)` or
+`Some(m)` with `m > Usize.max - 8192`), `Regex::find_at`'s pooled `MatchData`
+allocation panics deterministically.
+Claim: `conditional` on `Pcre2FindAtModel` (`ext-grep_pcre2-pcre2`). -/
+theorem matcher.RegexMatcher.find_at_jit_stack_panic_spec {RBase : Type}
+    (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+    (self : matcher.RegexMatcher) (haystack : Slice U8) (pos : Usize)
+    (h_bad_jit : ¬ JitStackAllocValid (v.regexJitActive self.regex) (v.regexMaxJitStack self.regex))
+    (h_find : Pcre2FindAtModel v Regex.find_at) :
+    Grep_matcherMatcherRegexCapturesError.find_at self haystack pos = fail .panic := by
+  sorry
+
 /-- **Spec theorem for `<RegexMatcher as Matcher>::new_captures`**
 
-Under valid JIT stack configuration (`JitStackAllocValid`), allocates fresh
-capture locations compatible with `self.regex` (`locsCompat self.regex rc.locs`
-and `locsLen rc.locs = regexCapturesLen self.regex ≥ 1`) and returns `Ok`.
-Claim: `conditional` on `Pcre2CaptureLocsModel` (`ext-grep_pcre2-pcre2`). -/
+Under valid JIT stack configuration (`JitStackAllocValid`, assuming non-OOM
+host memory), allocates fresh UNPOPULATED capture locations compatible with
+`self.regex` (`locsCompat`, `locsLen = regexCapturesLen ≥ 1`, and
+`¬ locsPopulated rc.locs`) and returns `Ok`.
+Claim: `conditional` on `Pcre2EngineInvariants` and `Pcre2CaptureLocsModel`
+(`ext-grep_pcre2-pcre2`). -/
 @[step]
-theorem matcher.RegexMatcher.new_captures_spec
-    (v : Pcre2ApiViews Pcre2RB Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+theorem matcher.RegexMatcher.new_captures_spec {RBase : Type}
+    (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
     (self : matcher.RegexMatcher)
     (h_jit : JitStackAllocValid (v.regexJitActive self.regex) (v.regexMaxJitStack self.regex))
-    (h_locs : Pcre2CaptureLocsModel v.regexJitActive v.regexMaxJitStack v.regexNewLocs
-      v.locsCompat v.locsLen v.regexCapturesLen Regex.capture_locations) :
+    (h_inv : Pcre2EngineInvariants v)
+    (h_locs : Pcre2CaptureLocsModel v Regex.capture_locations) :
     Grep_matcherMatcherRegexCapturesError.new_captures self ⦃
       (res : core.result.Result matcher.RegexCaptures error.Error) =>
       match res with
       | .Ok rc =>
         rc = { locs := v.regexNewLocs self.regex } ∧
         v.locsCompat self.regex rc.locs ∧
+        ¬ v.locsPopulated rc.locs ∧
         v.locsLen rc.locs = v.regexCapturesLen self.regex ∧
         1 ≤ (v.locsLen rc.locs).val
       | .Err _ => False ⦄ := by
   sorry
 
-/-- **Zero custom JIT stack panic spec for `<RegexMatcher as Matcher>::new_captures`**
+/-- **Deterministic JIT-stack allocation panic spec for `<RegexMatcher as Matcher>::new_captures`**
 
-When JIT is active on `self.regex` and `max_jit_stack_size = Some(0)`,
-allocating match data in `pcre2 0.2.11` panics deterministically.
+When JIT is active on `self.regex` and `max_jit_stack_size` falls outside
+`JitStackAllocValid` (`Some(0)` or `Some(m)` with `m > Usize.max - 8192`),
+`pcre2::bytes::Regex::capture_locations` panics deterministically.
 Claim: `conditional` on `Pcre2CaptureLocsModel` (`ext-grep_pcre2-pcre2`). -/
-theorem matcher.RegexMatcher.new_captures_zero_jit_stack_panic_spec
-    (v : Pcre2ApiViews Pcre2RB Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+theorem matcher.RegexMatcher.new_captures_jit_stack_panic_spec {RBase : Type}
+    (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
     (self : matcher.RegexMatcher)
-    (h_active : v.regexJitActive self.regex = true)
-    (h_zero : v.regexMaxJitStack self.regex = some 0#usize)
-    (h_locs : Pcre2CaptureLocsModel v.regexJitActive v.regexMaxJitStack v.regexNewLocs
-      v.locsCompat v.locsLen v.regexCapturesLen Regex.capture_locations) :
+    (h_bad_jit : ¬ JitStackAllocValid (v.regexJitActive self.regex) (v.regexMaxJitStack self.regex))
+    (h_locs : Pcre2CaptureLocsModel v Regex.capture_locations) :
     Grep_matcherMatcherRegexCapturesError.new_captures self = fail .panic := by
   sorry
 
@@ -750,32 +880,69 @@ theorem matcher.RegexMatcher.capture_index_spec
       (res : Option Usize) => res = mapView self.names key ⦄ := by
   sorry
 
-/-- **Spec theorem for `<RegexMatcher as Matcher>::try_find_iter`**
+/-- **Single-step operational transition theorem for `try_find_iter_loop.body`**
 
-Under valid JIT stack configuration (`JitStackAllocValid`), iterates the
-non-overlapping `Pcre2IterStream` of `self.regex.find_iter(haystack)`.
-Because `h_cb` (`Pcre2CallbackModel`) only requires `fnInst.call_mut` to return
-on reachable calls in `pcre2ReachableCalls` (leaving any post-stopping call
-unconstrained and free to panic), total correctness enforces immediate stopping
-on `Ok false`, `Err e`, engine error, or exhaustion, with status matching
-`(pcre2TryFindIterTrace mkMatch cbFn stream matched).status` and no progress
-required of `Matches::next` after a PCRE2 engine error.
+Directly specifies one iteration of the extracted `try_find_iter` loop body,
+structurally proving immediate loop termination (`ControlFlow.done`) on
+exhaustion, engine error, callback `Ok false`, or callback `Err e` (ruling out
+any duplicate invocation even for stateless callbacks), and exact state/stream
+advancement (`ControlFlow.cont (iter', matched')`) on callback `Ok true`.
 Claim: `conditional` on `Pcre2FindIterModel`, `Pcre2MatchSpanModel`,
-`Pcre2ErrToStringModel` (`ext-grep_pcre2-pcre2`), `GrepPcre2MatchModel`
-(`ext-grep_pcre2-grep_matcher`), and reachability-guarded `Pcre2CallbackModel`. -/
-@[step]
-theorem matcher.RegexMatcher.try_find_iter_spec {F E : Type}
+`Pcre2ErrToStringModel` (`ext-grep_pcre2-pcre2`), `MatchNewModel`
+(`ext-grep_pcre2-grep_matcher`), and the single-step callback triple. -/
+theorem matcher.RegexMatcher.try_find_iter_loop_body_spec {F E RBase : Type}
     (fnInst : FnMut F ConsumerMatch (core.result.Result Bool E))
-    (v : Pcre2ApiViews Pcre2RB Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+    (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
     (mkMatch : Usize → Usize → ConsumerMatch)
-    (matchRange : ConsumerMatch → Usize × Usize)
     (cbFn : F → ConsumerMatch → core.result.Result Bool E × F)
-    (self : matcher.RegexMatcher) (haystack : Slice U8) (matched : F)
-    (h_jit : JitStackAllocValid (v.regexJitActive self.regex) (v.regexMaxJitStack self.regex))
+    (iter : Pcre2Matches) (matched : F)
     (h_iter : Pcre2FindIterModel v Regex.find_iter pcre2MatchesNext)
     (h_span : Pcre2MatchSpanModel v.matchSpan Match.start Match.end)
     (h_err_tostr : Pcre2ErrToStringModel v.errStr pcre2ErrToString)
-    (h_match : GrepPcre2MatchModel mkMatch matchRange consumerMatchNew)
+    (h_match : MatchNewModel mkMatch consumerMatchNew)
+    (h_step : ∀ s e rest, v.iterStream iter = .matchCons (s, e) rest →
+      fnInst.call_mut matched (mkMatch s e) ⦃
+        ((r, st') : core.result.Result Bool E × F) => (r, st') = cbFn matched (mkMatch s e) ⦄) :
+    Grep_matcherMatcherRegexCapturesError.try_find_iter_loop.body fnInst iter matched ⦃
+      (cf : ControlFlow (Pcre2Matches × F)
+        (core.result.Result (core.result.Result Unit E) error.Error)) =>
+      match v.iterStream iter with
+      | .done => cf = .done (.Ok (.Ok ()))
+      | .err msg => cf = .done (.Err { kind := .Regex msg })
+      | .matchCons (s, e) rest =>
+        let (r, matched') := cbFn matched (mkMatch s e)
+        match r with
+        | .Ok true =>
+          ∃ iter', cf = .cont (iter', matched') ∧ v.iterStream iter' = rest
+        | .Ok false => cf = .done (.Ok (.Ok ()))
+        | .Err err => cf = .done (.Ok (.Err err)) ⦄ := by
+  sorry
+
+/-- **Spec theorem for `<RegexMatcher as Matcher>::try_find_iter`**
+
+Under valid JIT stack configuration (`JitStackAllocValid`, assuming non-OOM
+host memory), iterates the unified non-overlapping `Pcre2IterStream`
+(`v.regexFindIter self.regex haystack = pcre2IterStreamFromSearch ...`) and
+returns the exact status of `pcre2TryFindIterTrace` (stopping immediately on
+`Ok false`, `Err e`, engine error, or exhaustion; see
+`try_find_iter_loop_body_spec` and `try_find_iter_trace_refinement_spec`).
+Claim: `conditional` on `Pcre2EngineInvariants`, `Pcre2FindIterModel`,
+`Pcre2MatchSpanModel`, `Pcre2ErrToStringModel` (`ext-grep_pcre2-pcre2`),
+`MatchNewModel` (`ext-grep_pcre2-grep_matcher`), and reachability-guarded
+`Pcre2CallbackModel`. -/
+@[step]
+theorem matcher.RegexMatcher.try_find_iter_spec {F E RBase : Type}
+    (fnInst : FnMut F ConsumerMatch (core.result.Result Bool E))
+    (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+    (mkMatch : Usize → Usize → ConsumerMatch)
+    (cbFn : F → ConsumerMatch → core.result.Result Bool E × F)
+    (self : matcher.RegexMatcher) (haystack : Slice U8) (matched : F)
+    (h_jit : JitStackAllocValid (v.regexJitActive self.regex) (v.regexMaxJitStack self.regex))
+    (h_inv : Pcre2EngineInvariants v)
+    (h_iter : Pcre2FindIterModel v Regex.find_iter pcre2MatchesNext)
+    (h_span : Pcre2MatchSpanModel v.matchSpan Match.start Match.end)
+    (h_err_tostr : Pcre2ErrToStringModel v.errStr pcre2ErrToString)
+    (h_match : MatchNewModel mkMatch consumerMatchNew)
     (h_cb : Pcre2CallbackModel fnInst mkMatch cbFn
       (v.regexFindIter self.regex haystack) matched) :
     Grep_matcherMatcherRegexCapturesError.try_find_iter fnInst self haystack matched ⦃
@@ -788,31 +955,88 @@ theorem matcher.RegexMatcher.try_find_iter_spec {F E : Type}
       | .Err err => trace.status = .Err err ⦄ := by
   sorry
 
+/-- **Trace-refinement theorem for `<RegexMatcher as Matcher>::try_find_iter`**
+
+Instantiates `try_find_iter` with the budget-checked observer callback
+`pcre2TraceObserverFnMut matchRange cbFn trace.delivered.length` (which panics
+immediately if invoked more than `trace.delivered.length` times or after a stop),
+directly proving that the exact delivered match sequence and final callback
+state equal `(trace.delivered, trace.finalState)` on callback stop/error and
+that no extra calls occur on exhaustion or engine error.
+Claim: `conditional` on `Pcre2EngineInvariants`, `Pcre2FindIterModel`,
+`Pcre2MatchSpanModel`, `Pcre2ErrToStringModel` (`ext-grep_pcre2-pcre2`), and
+`GrepPcre2MatchModel` (`ext-grep_pcre2-grep_matcher`). -/
+theorem matcher.RegexMatcher.try_find_iter_trace_refinement_spec {F E RBase : Type}
+    (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+    (mkMatch : Usize → Usize → ConsumerMatch)
+    (matchRange : ConsumerMatch → Usize × Usize)
+    (cbFn : F → ConsumerMatch → core.result.Result Bool E × F)
+    (self : matcher.RegexMatcher) (haystack : Slice U8) (matched : F)
+    (h_jit : JitStackAllocValid (v.regexJitActive self.regex) (v.regexMaxJitStack self.regex))
+    (h_inv : Pcre2EngineInvariants v)
+    (h_iter : Pcre2FindIterModel v Regex.find_iter pcre2MatchesNext)
+    (h_span : Pcre2MatchSpanModel v.matchSpan Match.start Match.end)
+    (h_err_tostr : Pcre2ErrToStringModel v.errStr pcre2ErrToString)
+    (h_match : GrepPcre2MatchModel mkMatch matchRange consumerMatchNew) :
+    let trace := pcre2TryFindIterTrace mkMatch cbFn
+      (v.regexFindIter self.regex haystack) matched
+    let obsInst := pcre2TraceObserverFnMut matchRange cbFn trace.delivered.length
+    Grep_matcherMatcherRegexCapturesError.try_find_iter obsInst self haystack
+      { state := matched, idx := 0, log := [] } ⦃
+      (res : core.result.Result
+        (core.result.Result Unit (Option E × List (Usize × Usize) × F)) error.Error) =>
+      match res with
+      | .Ok (.Ok u) => u = () ∧ trace.status = .Ok (.Ok ())
+      | .Ok (.Err (none, log, st')) =>
+        log = trace.delivered ∧ st' = trace.finalState ∧ trace.status = .Ok (.Ok ())
+      | .Ok (.Err (some e, log, st')) =>
+        log = trace.delivered ∧ st' = trace.finalState ∧ trace.status = .Ok (.Err e)
+      | .Err err => trace.status = .Err err ⦄ := by
+  sorry
+
+/-- **Deterministic JIT-stack allocation panic spec for `<RegexMatcher as Matcher>::try_find_iter`**
+
+When JIT is active and `max_jit_stack_size` falls outside `JitStackAllocValid`
+(`Some(0)` or `Some(m)` with `m > Usize.max - 8192`), `Regex::find_iter`'s
+pooled `MatchData` allocation panics deterministically before iteration begins.
+Claim: `conditional` on `Pcre2FindIterModel` (`ext-grep_pcre2-pcre2`). -/
+theorem matcher.RegexMatcher.try_find_iter_jit_stack_panic_spec {F E RBase : Type}
+    (fnInst : FnMut F ConsumerMatch (core.result.Result Bool E))
+    (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+    (self : matcher.RegexMatcher) (haystack : Slice U8) (matched : F)
+    (h_bad_jit : ¬ JitStackAllocValid (v.regexJitActive self.regex) (v.regexMaxJitStack self.regex))
+    (h_iter : Pcre2FindIterModel v Regex.find_iter pcre2MatchesNext) :
+    Grep_matcherMatcherRegexCapturesError.try_find_iter fnInst self haystack matched =
+      fail .panic := by
+  sorry
+
 /-- **Spec theorem for `<RegexMatcher as Matcher>::captures_at`**
 
-On a valid starting offset `pos ≤ haystack.length`, compatible capture storage
-`v.locsCompat self.regex caps.locs` (as produced by `new_captures` or its
-clones), and valid JIT stack configuration (`JitStackAllocValid`):
+On a valid starting offset `pos ≤ haystack.length` and existing compatible
+capture storage `v.locsCompat self.regex caps.locs` (as produced by
+`new_captures` or its clones), reuses `caps.locs` directly WITHOUT allocating
+new `MatchData` or a new JIT stack (hence requiring no `JitStackAllocValid`
+re-check):
 - Preserves `v.locsCompat self.regex caps'.locs` across all outcomes;
-- On `Ok true`, establishes that group 0 (`v.locsGet caps'.locs 0#usize`)
-  holds the overall in-bounds match `(s, e)` with `pos ≤ s ≤ e ≤ haystack.length`,
-  `v.regexMatchesAt self.regex haystack.val pos.val (s, e)`, and every
-  participating group is in-bounds;
-- On `Ok false`, establishes no match at `pos` while leaving buffer contents
-  unspecified (matching Rust);
-- On `Err err`, wraps the PCRE2 error in `ErrorKind.Regex`.
-Incompatible capture buffers (`¬ v.locsCompat self.regex caps.locs`) may panic
-inside `pcre2` and are outside the returning domain.
-Claim: `conditional` on `Pcre2CapturesReadAtModel` and `Pcre2ErrToStringModel`
-(`ext-grep_pcre2-pcre2`). -/
+- On `Ok true`, establishes **`v.locsPopulated caps'.locs`**, group 0 =
+  `some (s, e)` with `pos ≤ s ≤ e ≤ haystack.length`, unified
+  `v.regexSearchAt` agreement, exact subgroup agreement
+  `∀ i, v.locsGet caps'.locs i = v.regexSearchGroupsAt self.regex haystack.val pos.val i`,
+  and in-bounds ordered spans for every participating group;
+- On `Ok false`, establishes `v.regexSearchAt = .Ok none` while leaving
+  `locsPopulated` unguaranteed (matching PCRE2);
+- On `Err err`, wraps the PCRE2 error in `ErrorKind.Regex` with representable
+  message.
+Claim: `conditional` on `Pcre2EngineInvariants`, `Pcre2CapturesReadAtModel`,
+and `Pcre2ErrToStringModel` (`ext-grep_pcre2-pcre2`). -/
 @[step]
-theorem matcher.RegexMatcher.captures_at_spec
-    (v : Pcre2ApiViews Pcre2RB Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+theorem matcher.RegexMatcher.captures_at_spec {RBase : Type}
+    (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
     (self : matcher.RegexMatcher) (haystack : Slice U8) (pos : Usize)
     (caps : matcher.RegexCaptures)
     (h_pos : pos.val ≤ haystack.val.length)
     (h_compat : v.locsCompat self.regex caps.locs)
-    (h_jit : JitStackAllocValid (v.regexJitActive self.regex) (v.regexMaxJitStack self.regex))
+    (h_inv : Pcre2EngineInvariants v)
     (h_read : Pcre2CapturesReadAtModel v Regex.captures_read_at)
     (h_err_tostr : Pcre2ErrToStringModel v.errStr pcre2ErrToString) :
     Grep_matcherMatcherRegexCapturesError.captures_at self haystack pos caps ⦃
@@ -825,15 +1049,20 @@ theorem matcher.RegexMatcher.captures_at_spec
         ∃ pm, readRes.1 = .Ok (some pm) ∧
           let (s, e) := v.matchSpan pm
           pos.val ≤ s.val ∧ s.val ≤ e.val ∧ e.val ≤ haystack.val.length ∧
-          v.regexMatchesAt self.regex haystack.val pos.val (s, e) ∧
+          v.regexSearchAt self.regex haystack.val pos.val = .Ok (some (s, e)) ∧
+          v.locsPopulated caps'.locs ∧
           v.locsGet caps'.locs 0#usize = some (s, e) ∧
+          (∀ i, v.locsGet caps'.locs i =
+            v.regexSearchGroupsAt self.regex haystack.val pos.val i) ∧
           (∀ i gs ge, v.locsGet caps'.locs i = some (gs, ge) →
             gs.val ≤ ge.val ∧ ge.val ≤ haystack.val.length)
       | .Ok false =>
         readRes.1 = .Ok none ∧
-        ∀ sp, ¬ v.regexMatchesAt self.regex haystack.val pos.val sp
+        v.regexSearchAt self.regex haystack.val pos.val = .Ok none
       | .Err err =>
-        ∃ pe, readRes.1 = .Err pe ∧ err = { kind := .Regex (v.errStr pe) } ⦄ := by
+        ∃ pe, readRes.1 = .Err pe ∧
+          err = { kind := .Regex (v.errStr pe) } ∧
+          StringRepresentable (v.errStr pe) ⦄ := by
   sorry
 
 /-- **Out-of-bounds panic spec for `<RegexMatcher as Matcher>::captures_at`**
@@ -841,8 +1070,8 @@ theorem matcher.RegexMatcher.captures_at_spec
 When `pos > haystack.length`, `pcre2::bytes::Regex::captures_read_at` asserts
 `start <= subject.len()` and panics before returning a `Result`.
 Claim: `conditional` on `Pcre2CapturesReadAtModel` (`ext-grep_pcre2-pcre2`). -/
-theorem matcher.RegexMatcher.captures_at_oob_panic_spec
-    (v : Pcre2ApiViews Pcre2RB Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+theorem matcher.RegexMatcher.captures_at_oob_panic_spec {RBase : Type}
+    (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
     (self : matcher.RegexMatcher) (haystack : Slice U8) (pos : Usize)
     (caps : matcher.RegexCaptures)
     (h_oob : pos.val > haystack.val.length)
@@ -854,37 +1083,38 @@ theorem matcher.RegexMatcher.captures_at_oob_panic_spec
 
 /-- **Spec theorem for `<RegexCaptures as Clone>::clone`**
 
-Clones `self.locs` via `CaptureLocations::clone`, preserving capture length,
-all stored group spans, and regex compatibility.
+Delegates to `pcre2::bytes::CaptureLocations::clone` (`pcre2 0.2.11`), which
+clones the compiled `Code` handle and allocates FRESH unpopulated `MatchData`
+without copying prior ovector offsets: preserves `locsLen` and `locsCompat`,
+establishes `¬ locsPopulated rc.locs`, and requires a subsequent successful
+`captures_at` before observing populated group offsets.
 Claim: `conditional`, `opaque-passthrough` on `Pcre2LocsCloneModel` for
 `pcre2::bytes::CaptureLocations::clone` (`ext-grep_pcre2-pcre2`). -/
 @[step]
 theorem matcher.RegexCaptures.clone_spec
     (locsCompat : Pcre2Regex → Pcre2Locs → Prop)
+    (locsPopulated : Pcre2Locs → Prop)
     (locsLen : Pcre2Locs → Usize)
-    (locsGet : Pcre2Locs → Usize → Option (Usize × Usize))
     (self : matcher.RegexCaptures)
-    (h_clone : Pcre2LocsCloneModel locsCompat locsLen locsGet pcre2LocsClone) :
+    (h_clone : Pcre2LocsCloneModel locsCompat locsPopulated locsLen pcre2LocsClone) :
     CoreCloneClone.clone self ⦃ (rc : matcher.RegexCaptures) =>
       locsLen rc.locs = locsLen self.locs ∧
-      (∀ i, locsGet rc.locs i = locsGet self.locs i) ∧
+      ¬ locsPopulated rc.locs ∧
       (∀ r, locsCompat r rc.locs ↔ locsCompat r self.locs) ⦄ := by
   sorry
 
 /-- **Spec theorem for `<RegexCaptures as Debug>::fmt`**
 
-Formats `RegexCaptures` via `Formatter::debug_struct_field1_finish`, returning
-`(.Ok (), f)` without panicking under Aeneas's simplified `Formatter`.
-Claim: `exact`. -/
+Formats `RegexCaptures` via `Formatter::debug_struct_field1_finish`. Because
+Aeneas stubs `Formatter` finish helpers to `ok (.Ok (), f)`, emitted text and
+sink `core.fmt.Error` propagation are unobservable.
+Claim: `narrowed` (Aeneas `core.fmt.Formatter` stub). -/
 @[step]
 theorem matcher.RegexCaptures.debug_fmt_spec
     (self : matcher.RegexCaptures) (f : core.fmt.Formatter) :
     CoreFmtDebug.fmt self f ⦃
       ((res, f') : core.result.Result Unit core.fmt.Error × core.fmt.Formatter) =>
-      f' = f ∧
-      match res with
-      | .Ok u => u = ()
-      | .Err _ => False ⦄ := by
+      AeneasFmtStubPost f res f' ⦄ := by
   sorry
 
 /-- **Spec theorem for `<RegexCaptures as Captures>::len`**
@@ -902,27 +1132,31 @@ theorem matcher.RegexCaptures.len_spec
 
 /-- **Spec theorem for `<RegexCaptures as Captures>::get`**
 
-Returns the `i`-th capture group as a consumer `Match` if present (with
-`s ≤ e`), or `none` if the group did not participate in the match or
-`i ≥ locsLen self.locs`.
+On any out-of-bounds index `i ≥ locsLen self.locs`, ALWAYS returns `none`
+(independent of `locsPopulated`, matching `pcre2 0.2.11`'s checked indexing).
+On any populated capture buffer (`locsPopulated self.locs`, as established by
+a successful `captures_at`), returns `some (mkMatch s e)` with `s ≤ e` and
+`matchRange gm = (s, e)` if group `i` matched, or `none` if it did not.
 Claim: `conditional` on `Pcre2LocsGetModel` (`ext-grep_pcre2-pcre2`) and
 `GrepPcre2MatchModel` (`ext-grep_pcre2-grep_matcher`). -/
 @[step]
 theorem matcher.RegexCaptures.get_spec
     (locsLen : Pcre2Locs → Usize)
+    (locsPopulated : Pcre2Locs → Prop)
     (locsGet : Pcre2Locs → Usize → Option (Usize × Usize))
     (mkMatch : Usize → Usize → ConsumerMatch)
     (matchRange : ConsumerMatch → Usize × Usize)
     (self : matcher.RegexCaptures) (i : Usize)
-    (h_get : Pcre2LocsGetModel locsLen locsGet CaptureLocations.get)
+    (h_valid : i.val ≥ (locsLen self.locs).val ∨ locsPopulated self.locs)
+    (h_get : Pcre2LocsGetModel locsLen locsPopulated locsGet CaptureLocations.get)
     (h_match : GrepPcre2MatchModel mkMatch matchRange consumerMatchNew) :
     Grep_matcherCaptures.get self i ⦃ (res : Option ConsumerMatch) =>
       (i.val ≥ (locsLen self.locs).val → res = none) ∧
       match res with
       | none => locsGet self.locs i = none
       | some gm =>
-        let (s, e) := matchRange gm
-        locsGet self.locs i = some (s, e) ∧ s.val ≤ e.val ⦄ := by
+        ∃ s e, locsGet self.locs i = some (s, e) ∧ s.val ≤ e.val ∧
+          gm = mkMatch s e ∧ matchRange gm = (s, e) ⦄ := by
   sorry
 
 end grep_pcre2

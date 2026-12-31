@@ -6,32 +6,57 @@ import Specs.Defs.ExternalContracts
 # Domain Models and Boundary Contracts for `grep_pcre2` (`Specs.Defs.GrepPcre2`)
 
 Pure mathematical models for `RegexMatcherBuilder` configuration (including
-mutually exclusive `JitChoice` policy and `ucp`→`utf` effective UTF mode),
-Unicode smart-case scanning, RFC 3629 UTF-8 string representation, PCRE2 search
-and capture semantics (valid starting offsets, capture-location compatibility,
-custom JIT stack validity, non-overlapping iteration, and immediate callback
-stopping), factored operation-level boundary contracts, zero-parameter
-record-bound contracts (`opaque-035`, `ext-grep_pcre2-*`), and concrete joint
-returning witnesses at the exact specializations used by public theorems.
+mutually exclusive `JitChoice` policy, `Pcre2MatchOpts`, and `ucp`→`utf`
+effective UTF mode), exact versioned Unicode 18.0.0 smart-case scanning
+(matching `rustc 1.101.0` `char::is_uppercase` over all Unicode scalar values),
+exact `pcre2::escape` metacharacter escaping and source-grounded compilation
+expansion ceilings, unified PCRE2 match-selection semantics (`find_at`,
+`captures_read_at`, `find_iter`, and `clone` derived from one search model),
+complete deterministic PCRE2 custom JIT stack rejection bounds
+(`m = 0 ∨ m > Usize.max - 8192`), separated capture storage compatibility vs
+populated state (with fresh unpopulated storage on `new_captures` and `clone`),
+single-step operational loop-body and trace-refinement models, factored
+operation-level boundary contracts, zero-parameter record-bound contracts, and
+concrete joint returning witnesses at the exact specializations used by public
+theorems.
 
-Unstitched provider boundary disclosure: `grep_pcre2` is extracted independently
-of `grep_matcher` (`ext-grep_pcre2-grep_matcher`), so consumer types
-`grep_pcre2.grep_matcher.Match` and the six-method consumer `Matcher` dictionary
-are standalone and do not instantiate provider default methods (`is_match`,
-`shortest_match_at`, `find_candidate_line`, `line_terminator`,
-`non_matching_bytes`).
+Shared UTF-8 codec: reuses the canonical RFC 3629 UTF-8 encoder/decoder and
+`ByteArray`/`toStr` agreement lemmas from `Specs.Utf8` in
+`Specs.Defs.ExternalContracts`.
 
-Formatting erasure disclosure: Aeneas erases `core.fmt.Arguments` to `Unit`, so
-`format!`-assembled pattern templates in `build_many` (`(?:...)`, `whole_line`,
-`word`) and `Error`'s `Display` payload are narrowed honestly where erased,
-while non-erased builder configuration, empty-pattern sentinel compilation,
-Unicode `has_uppercase_literal`, and PCRE2 search/capture delegation retain
-exact or conditional specifications.
+Disclosures:
+- Unstitched provider boundary: `grep_pcre2` is extracted independently of
+  `grep_matcher` (`ext-grep_pcre2-grep_matcher`), so consumer types
+  `grep_pcre2.grep_matcher.Match` and the six-method consumer `Matcher`
+  dictionary are standalone and do not instantiate provider default methods
+  (`is_match`, `shortest_match_at`, `find_candidate_line`, `line_terminator`,
+  `non_matching_bytes`).
+- Formatting erasure: Aeneas erases `core.fmt.Arguments` to `Unit` and stubs
+  `core.fmt.Formatter` helpers (`write_fmt`, `debug_*_finish`) to constant
+  `ok (.Ok (), f)`, so `format!`-assembled pattern templates in `build_many`
+  and `Debug`/`Display` formatter outputs and sink failures are narrowed
+  honestly where erased, while non-erased builder configuration, empty-pattern
+  sentinel compilation, Unicode `has_uppercase_literal`, `pcre2::escape`,
+  source expansion bounds, and PCRE2 search/capture delegation retain exact or
+  conditional specifications.
+- External re-export disposition: `pub use pcre2::{is_jit_available, version}`
+  in `crates/pcre2/src/lib.rs` are direct re-exports from `pcre2 0.2.11` with
+  no extracted Lean bodies (`version` returns `(PCRE2_MAJOR, PCRE2_MINOR)`;
+  `is_jit_available` queries `pcre2_config_8(PCRE2_CONFIG_JIT)`).
+- Imported Aeneas primitive: `core.str.iter.IteratorChars.next` is an opaque
+  primitive imported from `Aeneas.Std.StringIter` (not a crate-local `core.*`
+  axiom in `GrepPcre2.lean`) and is modeled separately from
+  `GrepPcre2CoreContract` via `AeneasStrCharsNextContract`.
+- Host OS allocation assumption: deterministic PCRE2 JIT stack rejection
+  (`m = 0 ∨ m > Usize.max - 8192`) is modeled explicitly by
+  `JitStackAllocValid`; general host out-of-memory failures in `malloc` /
+  `pcre2_match_context_create` / `pcre2_match_data_create_from_pattern` remain
+  an environmental non-OOM assumption on allocating Rust/PCRE2 operations.
 -/
 
 open Aeneas Aeneas.Std Result
 open Aeneas.Std.core.ops.function
-open Specs.External grep_pcre2
+open Specs.External Specs.Utf8 grep_pcre2
 
 namespace Specs.GrepPcre2
 
@@ -42,7 +67,7 @@ open Aeneas.Std.core.str.iter in
 abbrev StrChars := Chars
 
 open Aeneas.Std.core.str.iter in
-/-- Short alias for `core.str.iter.IteratorChars.next`. -/
+/-- Short alias for `Aeneas.Std.StringIter`'s opaque `core.str.iter.IteratorChars.next`. -/
 noncomputable abbrev strCharsNext := IteratorChars.next
 
 open grep_pcre2.grep_matcher in
@@ -167,114 +192,7 @@ noncomputable def pcre2MatchesNext :
     Pcre2Matches → Result (Option (core.result.Result Pcre2Match Pcre2Err) × Pcre2Matches) :=
   CoreIterTraitsIteratorIteratorResultMatchError.next
 
-/-! ## Canonical RFC 3629 UTF-8 codec and representable-string domain -/
-
-/-- Pure RFC 3629 UTF-8 encoding of a single Unicode scalar value `c : Char`. -/
-def charUtf8Bytes (c : Char) : List U8 :=
-  let n := c.toNat
-  if _h1 : n ≤ 0x7F then
-    [UScalar.ofNatCore n (by scalar_tac)]
-  else if _h2 : n ≤ 0x7FF then
-    [UScalar.ofNatCore (0xC0 + n / 64) (by scalar_tac),
-     UScalar.ofNatCore (0x80 + n % 64) (by scalar_tac)]
-  else if _h3 : n ≤ 0xFFFF then
-    [UScalar.ofNatCore (0xE0 + n / 4096) (by scalar_tac),
-     UScalar.ofNatCore (0x80 + (n / 64) % 64) (by scalar_tac),
-     UScalar.ofNatCore (0x80 + n % 64) (by scalar_tac)]
-  else if _h4 : n ≤ 0x10FFFF then
-    [UScalar.ofNatCore (0xF0 + n / 262144) (by scalar_tac),
-     UScalar.ofNatCore (0x80 + (n / 4096) % 64) (by scalar_tac),
-     UScalar.ofNatCore (0x80 + (n / 64) % 64) (by scalar_tac),
-     UScalar.ofNatCore (0x80 + n % 64) (by scalar_tac)]
-  else []
-
-/-- Pure, kernel-reducible UTF-8 byte encoding of a Lean `String`. -/
-def stringUtf8Bytes (s : String) : List U8 :=
-  s.toList.flatMap charUtf8Bytes
-
-/-- Whether a byte is a UTF-8 continuation byte (`0x80..0xBF`). -/
-def isUtf8Cont (b : U8) : Bool :=
-  128 ≤ b.val && b.val ≤ 191
-
-/-- Decode one valid RFC 3629 UTF-8 scalar value at the head of `bs`, returning
-`(c, byteLen)` with `1 ≤ byteLen ≤ 4`, or `none` on invalid/truncated UTF-8. -/
-def decodeUtf8Head : List U8 → Option (Char × Nat)
-  | b0 :: rest =>
-    if b0.val ≤ 127 then
-      some (Char.ofNat b0.val, 1)
-    else if 194 ≤ b0.val && b0.val ≤ 223 then
-      match rest with
-      | b1 :: _ =>
-        if isUtf8Cont b1 then
-          some (Char.ofNat ((b0.val - 192) * 64 + (b1.val - 128)), 2)
-        else none
-      | _ => none
-    else if b0.val = 224 then
-      match rest with
-      | b1 :: b2 :: _ =>
-        if (160 ≤ b1.val && b1.val ≤ 191) && isUtf8Cont b2 then
-          some (Char.ofNat ((b0.val - 224) * 4096 + (b1.val - 128) * 64 + (b2.val - 128)), 3)
-        else none
-      | _ => none
-    else if (225 ≤ b0.val && b0.val ≤ 236) || (238 ≤ b0.val && b0.val ≤ 239) then
-      match rest with
-      | b1 :: b2 :: _ =>
-        if isUtf8Cont b1 && isUtf8Cont b2 then
-          some (Char.ofNat ((b0.val - 224) * 4096 + (b1.val - 128) * 64 + (b2.val - 128)), 3)
-        else none
-      | _ => none
-    else if b0.val = 237 then
-      match rest with
-      | b1 :: b2 :: _ =>
-        if (128 ≤ b1.val && b1.val ≤ 159) && isUtf8Cont b2 then
-          some (Char.ofNat ((b0.val - 224) * 4096 + (b1.val - 128) * 64 + (b2.val - 128)), 3)
-        else none
-      | _ => none
-    else if b0.val = 240 then
-      match rest with
-      | b1 :: b2 :: b3 :: _ =>
-        if (144 ≤ b1.val && b1.val ≤ 191) && isUtf8Cont b2 && isUtf8Cont b3 then
-          some (Char.ofNat ((b0.val - 240) * 262144 + (b1.val - 128) * 4096 +
-            (b2.val - 128) * 64 + (b3.val - 128)), 4)
-        else none
-      | _ => none
-    else if 241 ≤ b0.val && b0.val ≤ 243 then
-      match rest with
-      | b1 :: b2 :: b3 :: _ =>
-        if isUtf8Cont b1 && isUtf8Cont b2 && isUtf8Cont b3 then
-          some (Char.ofNat ((b0.val - 240) * 262144 + (b1.val - 128) * 4096 +
-            (b2.val - 128) * 64 + (b3.val - 128)), 4)
-        else none
-      | _ => none
-    else if b0.val = 244 then
-      match rest with
-      | b1 :: b2 :: b3 :: _ =>
-        if (128 ≤ b1.val && b1.val ≤ 143) && isUtf8Cont b2 && isUtf8Cont b3 then
-          some (Char.ofNat ((b0.val - 240) * 262144 + (b1.val - 128) * 4096 +
-            (b2.val - 128) * 64 + (b3.val - 128)), 4)
-        else none
-      | _ => none
-    else none
-  | [] => none
-
-/-- Decode a valid RFC 3629 UTF-8 byte list into its exact sequence of Unicode
-scalar values, returning `none` if any byte sequence is invalid UTF-8. -/
-def decodeUtf8Chars (bs : List U8) : Option (List Char) :=
-  go bs.length bs
-where
-  go : Nat → List U8 → Option (List Char)
-    | 0, [] => some []
-    | 0, _ :: _ => none
-    | _ + 1, [] => some []
-    | fuel + 1, cur =>
-      match decodeUtf8Head cur with
-      | some (c, k) => (go fuel (cur.drop k)).map (c :: ·)
-      | none => none
-
-/-- Canonical content-preserving decoder from a Rust `&str` (`Str`) to its
-mathematical Lean `String` value (`none` only on invalid UTF-8 bytes). -/
-def strToString (s : Str) : Option String :=
-  (decodeUtf8Chars s.val).map String.ofList
+/-! ## Representable-string domain, `pcre2::escape`, and source expansion bounds -/
 
 /-- Representability domain for Rust `String` / `&str` values within Rust's
 `isize::MAX` byte allocation ceiling (`Isize.max.toNat ≤ Usize.max`). -/
@@ -282,193 +200,69 @@ def StringRepresentable (s : String) : Prop :=
   (stringUtf8Bytes s).length ≤ Isize.max.toNat
 
 /-- Valid UTF-8 `Str` whose byte length also fits within Rust's `isize::MAX`
-allocation ceiling, exposing its unique decoded `String`. -/
+allocation ceiling, exposing its unique decoded `String` via shared `Specs.Utf8`. -/
 def StrRepresentable (s : Str) (str : String) : Prop :=
   s.val = stringUtf8Bytes str ∧ StringRepresentable str
 
-/-- Allocation-capacity domain for `RegexMatcherBuilder::build_many`:
-1. `Vec<String>::with_capacity(patterns.len())` fits within `isize::MAX` bytes
-   (excluding large zero-sized-element slices such as `[(); isize::MAX]`, where
-   `sizeof(String) = 3 * wordBytes`);
-2. Every intermediate pattern / joined string fits `StringRepresentable`. -/
+/-- Exact PCRE2 regex metacharacter predicate matching `pcre2 0.2.11`
+`pcre2::ffi::escape::is_meta_character`. -/
+def isPcre2MetaChar (c : Char) : Bool :=
+  c == '\\' || c == '.' || c == '+' || c == '*' || c == '?' ||
+  c == '(' || c == ')' || c == '|' || c == '[' || c == ']' ||
+  c == '{' || c == '}' || c == '^' || c == '$' || c == '#' || c == '-'
+
+/-- Exact character-level transformation of `pcre2::ffi::escape`. -/
+def pcre2EscapeChars : List Char → List Char
+  | [] => []
+  | c :: rest =>
+    if isPcre2MetaChar c then '\\' :: c :: pcre2EscapeChars rest
+    else c :: pcre2EscapeChars rest
+
+/-- Exact mathematical model of `pcre2::ffi::escape`: prepends `'\\'` to every
+PCRE2 regex metacharacter in `s`. -/
+def pcre2Escape (s : String) : String :=
+  String.ofList (pcre2EscapeChars s.toList)
+
+/-- Exact per-pattern grouped string constructed in Rust `build_many`. -/
+def rustGroupedPattern (fixedStrings : Bool) (pat : String) : String :=
+  "(?:" ++ (if fixedStrings then pcre2Escape pat else pat) ++ ")"
+
+/-- Exact base pattern string constructed in Rust `build_many` before
+`whole_line`/`word` wrapping. -/
+def rustBasePattern (fixedStrings : Bool) (pats : List String) : String :=
+  if pats.isEmpty then "[^\\S\\s]"
+  else String.intercalate "|" (pats.map (rustGroupedPattern fixedStrings))
+
+/-- Exact final pattern string constructed in Rust `build_many` after
+`whole_line`/`word` wrapping. -/
+def rustFinalPattern (fixedStrings wholeLine word : Bool) (pats : List String) : String :=
+  let base := rustBasePattern fixedStrings pats
+  if wholeLine then "(?m:^)(?:" ++ base ++ ")(?m:$)"
+  else if word then "(?<!\\w)(?:" ++ base ++ ")(?!\\w)"
+  else base
+
+/-- `Vec<String>::with_capacity(patterns.len())` allocation-capacity domain
+(`sizeof(String) = 3 * wordBytes`). -/
 def BuildManyCapacityValid (patternsLen : Nat) : Prop :=
   patternsLen * (3 * (System.Platform.numBits / 8)) ≤ Isize.max.toNat
 
-/-- Helper: `decodeUtf8Head` inverts `charUtf8Bytes` on any valid `Char`. -/
-theorem decodeUtf8Head_charUtf8Bytes (c : Char) (rest : List U8) :
-    decodeUtf8Head (charUtf8Bytes c ++ rest) = some (c, (charUtf8Bytes c).length) := by
-  have hvalid := c.valid
-  unfold UInt32.isValidChar Nat.isValidChar at hvalid
-  have htoNat : c.toNat = c.val.toNat := rfl
-  unfold charUtf8Bytes
-  by_cases h1 : c.toNat ≤ 0x7F
-  · simp only [h1, ↓reduceDIte, List.cons_append, List.nil_append, List.length_singleton,
-      decodeUtf8Head, UScalar.ofNatCore_val_eq]
-    simp only [↓reduceIte, Char.ofNat_toNat]
-  · by_cases h2 : c.toNat ≤ 0x7FF
-    · simp only [h1, h2, ↓reduceDIte, List.cons_append, List.nil_append, List.length_cons,
-        List.length_nil, decodeUtf8Head, UScalar.ofNatCore_val_eq, isUtf8Cont]
-      have hb0_not : ¬ (0xC0 + c.toNat / 64 ≤ 127) := by scalar_tac
-      have hb0_lo : 194 ≤ 0xC0 + c.toNat / 64 := by scalar_tac
-      have hb0_hi : 0xC0 + c.toNat / 64 ≤ 223 := by scalar_tac
-      have hb1_lo : 128 ≤ 0x80 + c.toNat % 64 := by scalar_tac
-      have hb1_hi : 0x80 + c.toNat % 64 ≤ 191 := by scalar_tac
-      simp [hb0_not, hb0_lo, hb0_hi, hb1_lo, hb1_hi]
-      rw [show c.toNat / 64 * 64 + c.toNat % 64 = c.toNat by scalar_tac, Char.ofNat_toNat]
-    · by_cases h3 : c.toNat ≤ 0xFFFF
-      · simp only [h1, h2, h3, ↓reduceDIte, List.cons_append, List.nil_append, List.length_cons,
-          List.length_nil, decodeUtf8Head, UScalar.ofNatCore_val_eq, isUtf8Cont]
-        have hb0_not1 : ¬ (0xE0 + c.toNat / 4096 ≤ 127) := by scalar_tac
-        have hb2_c : 128 ≤ 0x80 + c.toNat % 64 ∧ 0x80 + c.toNat % 64 ≤ 191 := by scalar_tac
-        by_cases h224 : 0xE0 + c.toNat / 4096 = 224
-        · have hb1_r : 160 ≤ 0x80 + c.toNat / 64 % 64 ∧ 0x80 + c.toNat / 64 % 64 ≤ 191 := by
-            scalar_tac
-          simp [h224, hb1_r.1, hb1_r.2, hb2_c.1, hb2_c.2]
-          rw [show c.toNat / 64 % 64 * 64 + c.toNat % 64 = c.toNat by scalar_tac, Char.ofNat_toNat]
-        · by_cases h237 : 0xE0 + c.toNat / 4096 = 237
-          · have hlt_surr : c.toNat < 0xD800 := by
-              rcases hvalid with hv | ⟨hv1, _⟩
-              · scalar_tac
-              · scalar_tac
-            have hb1_r : 128 ≤ 0x80 + c.toNat / 64 % 64 ∧ 0x80 + c.toNat / 64 % 64 ≤ 159 := by
-              scalar_tac
-            simp [h237, hb1_r.1, hb1_r.2, hb2_c.1, hb2_c.2]
-            rw [show 53248 + c.toNat / 64 % 64 * 64 + c.toNat % 64 = c.toNat by scalar_tac,
-              Char.ofNat_toNat]
-          · have hmid : (225 ≤ 0xE0 + c.toNat / 4096 ∧ 0xE0 + c.toNat / 4096 ≤ 236) ∨
-                (238 ≤ 0xE0 + c.toNat / 4096 ∧ 0xE0 + c.toNat / 4096 ≤ 239) := by scalar_tac
-            have hb1_c : 128 ≤ 0x80 + c.toNat / 64 % 64 ∧ 0x80 + c.toNat / 64 % 64 ≤ 191 := by
-              scalar_tac
-            have hmidB :
-                ((225 ≤ 0xE0 + c.toNat / 4096 && 0xE0 + c.toNat / 4096 ≤ 236) ||
-                 (238 ≤ 0xE0 + c.toNat / 4096 && 0xE0 + c.toNat / 4096 ≤ 239)) = true := by
-              rcases hmid with ⟨a, b⟩ | ⟨a, b⟩ <;> simp [a, b]
-            have hnot2b : (decide (194 ≤ 0xE0 + c.toNat / 4096) &&
-                decide (0xE0 + c.toNat / 4096 ≤ 223)) = false := by
-              have h1' : ¬ (0xE0 + c.toNat / 4096 ≤ 223) := by scalar_tac
-              simp [h1']
-            have hnotlt : ¬ (c.toNat < 4096) := by scalar_tac
-            simp [hb0_not1, hnot2b, hmidB, hb1_c.1, hb1_c.2, hb2_c.1, hb2_c.2, hnotlt]
-            rw [show c.toNat / 4096 * 4096 + c.toNat / 64 % 64 * 64 + c.toNat % 64 = c.toNat by
-                scalar_tac,
-              Char.ofNat_toNat]
-      · have h4 : c.toNat ≤ 0x10FFFF := by
-          rcases hvalid with hv | ⟨_, hv2⟩ <;> scalar_tac
-        simp only [h1, h2, h3, h4, ↓reduceDIte, List.cons_append, List.nil_append, List.length_cons,
-          List.length_nil, decodeUtf8Head, UScalar.ofNatCore_val_eq, isUtf8Cont]
-        have hb0_not1 : ¬ (0xF0 + c.toNat / 262144 ≤ 127) := by scalar_tac
-        have hb0_not2 : (decide (194 ≤ 0xF0 + c.toNat / 262144) &&
-            decide (0xF0 + c.toNat / 262144 ≤ 223)) = false := by
-          have h1' : ¬ (0xF0 + c.toNat / 262144 ≤ 223) := by scalar_tac
-          simp [h1']
-        have hb0_n224 : 0xF0 + c.toNat / 262144 ≠ 224 := by scalar_tac
-        have hb0_nmid :
-            ((225 ≤ 0xF0 + c.toNat / 262144 && 0xF0 + c.toNat / 262144 ≤ 236) ||
-             (238 ≤ 0xF0 + c.toNat / 262144 && 0xF0 + c.toNat / 262144 ≤ 239)) = false := by
-          have h1' : ¬ (0xF0 + c.toNat / 262144 ≤ 236) := by scalar_tac
-          have h2' : ¬ (0xF0 + c.toNat / 262144 ≤ 239) := by scalar_tac
-          simp [h1', h2']
-        have hb0_n237 : 0xF0 + c.toNat / 262144 ≠ 237 := by scalar_tac
-        have hb2_c : 128 ≤ 0x80 + c.toNat / 64 % 64 ∧ 0x80 + c.toNat / 64 % 64 ≤ 191 := by
-          scalar_tac
-        have hb3_c : 128 ≤ 0x80 + c.toNat % 64 ∧ 0x80 + c.toNat % 64 ≤ 191 := by scalar_tac
-        by_cases h240 : 0xF0 + c.toNat / 262144 = 240
-        · have hb1_r : 144 ≤ 0x80 + c.toNat / 4096 % 64 ∧ 0x80 + c.toNat / 4096 % 64 ≤ 191 := by
-            scalar_tac
-          simp [h240, hb1_r.1, hb1_r.2, hb2_c.1, hb2_c.2, hb3_c.1, hb3_c.2]
-          rw [show c.toNat / 4096 % 64 * 4096 + c.toNat / 64 % 64 * 64 + c.toNat % 64 = c.toNat by
-              scalar_tac,
-            Char.ofNat_toNat]
-        · by_cases h244 : 0xF0 + c.toNat / 262144 = 244
-          · have hb1_r : 128 ≤ 0x80 + c.toNat / 4096 % 64 ∧ 0x80 + c.toNat / 4096 % 64 ≤ 143 := by
-              scalar_tac
-            simp [h244, hb1_r.1, hb1_r.2, hb2_c.1, hb2_c.2, hb3_c.1, hb3_c.2]
-            rw [show 1048576 + c.toNat / 4096 % 64 * 4096 + c.toNat / 64 % 64 * 64 +
-                c.toNat % 64 = c.toNat by scalar_tac,
-              Char.ofNat_toNat]
-          · have h241 : 241 ≤ 0xF0 + c.toNat / 262144 ∧ 0xF0 + c.toNat / 262144 ≤ 243 := by
-              scalar_tac
-            have hb1_c : 128 ≤ 0x80 + c.toNat / 4096 % 64 ∧ 0x80 + c.toNat / 4096 % 64 ≤ 191 := by
-              scalar_tac
-            have hnotlt : ¬ (c.toNat < 262144) := by scalar_tac
-            simp [hb0_not1, hb0_not2, hb0_n224, hb0_nmid, hb0_n237, h241.1, h241.2,
-              hb1_c.1, hb1_c.2, hb2_c.1, hb2_c.2, hb3_c.1, hb3_c.2, hnotlt]
-            rw [show c.toNat / 262144 * 262144 + c.toNat / 4096 % 64 * 4096 +
-                c.toNat / 64 % 64 * 64 + c.toNat % 64 = c.toNat by scalar_tac,
-              Char.ofNat_toNat]
+/-- Source-grounded Rust allocation-expansion guard for `build_many`:
+bounds the `Vec<String>` reservation, every escaped component, every grouped
+`(?:...)` element (+4 bytes), the `|`-joined base pattern, and the final
+`whole_line` (+16 bytes) or `word` (+17 bytes) wrapped pattern against Rust's
+`isize::MAX` allocation ceiling (independent of Aeneas `fmt::Arguments` erasure). -/
+def BuildManySourceExpansionValid (fixedStrings wholeLine word : Bool)
+    (pats : List String) : Prop :=
+  BuildManyCapacityValid pats.length ∧
+  (fixedStrings = true → ∀ p ∈ pats, StringRepresentable (pcre2Escape p)) ∧
+  (∀ p ∈ pats, StringRepresentable (rustGroupedPattern fixedStrings p)) ∧
+  StringRepresentable (rustBasePattern fixedStrings pats) ∧
+  StringRepresentable (rustFinalPattern fixedStrings wholeLine word pats)
 
-/-- Every `charUtf8Bytes c` has length at least 1. -/
-theorem charUtf8Bytes_length_pos (c : Char) : 1 ≤ (charUtf8Bytes c).length := by
-  have hvalid := c.valid
-  unfold UInt32.isValidChar Nat.isValidChar at hvalid
-  have hto : c.toNat = c.val.toNat := rfl
-  unfold charUtf8Bytes
-  by_cases h1 : c.toNat ≤ 0x7F
-  · simp [h1]
-  · by_cases h2 : c.toNat ≤ 0x7FF
-    · simp [h1, h2]
-    · by_cases h3 : c.toNat ≤ 0xFFFF
-      · simp [h1, h2, h3]
-      · have h4 : c.toNat ≤ 0x10FFFF := by rcases hvalid with hv | ⟨_, hv2⟩ <;> scalar_tac
-        simp [h1, h2, h3, h4]
-
-/-- `decodeUtf8Chars.go` with sufficient fuel decodes any encoded `List Char`. -/
-theorem decodeUtf8Chars_go_flatMap (cs : List Char) :
-    ∀ fuel, (cs.flatMap charUtf8Bytes).length ≤ fuel →
-      decodeUtf8Chars.go fuel (cs.flatMap charUtf8Bytes) = some cs := by
-  induction cs with
-  | nil =>
-    intro fuel _
-    cases fuel <;> simp [decodeUtf8Chars.go]
-  | cons c rest ih =>
-    intro fuel hfuel
-    have hpos := charUtf8Bytes_length_pos c
-    have hlen : (charUtf8Bytes c).length + (rest.flatMap charUtf8Bytes).length ≤ fuel := by
-      simpa [List.flatMap_cons, List.length_append] using hfuel
-    cases fuel with
-    | zero => scalar_tac
-    | succ fuel' =>
-      have hfuel' : (rest.flatMap charUtf8Bytes).length ≤ fuel' := by scalar_tac
-      have hne : (charUtf8Bytes c ++ rest.flatMap charUtf8Bytes) ≠ [] := by
-        intro hnil
-        have := congrArg List.length hnil
-        simp at this
-        scalar_tac
-      cases hcur : (charUtf8Bytes c ++ rest.flatMap charUtf8Bytes) with
-      | nil => exact absurd hcur hne
-      | cons b bs =>
-        simp only [List.flatMap_cons]
-        rw [hcur]
-        simp only [decodeUtf8Chars.go]
-        rw [← hcur, decodeUtf8Head_charUtf8Bytes]
-        simp only [List.drop_left]
-        rw [ih fuel' hfuel']
-        rfl
-
-/-- Exact round-trip: `decodeUtf8Chars (stringUtf8Bytes s) = some s.toList`. -/
-theorem decodeUtf8Chars_stringUtf8Bytes (s : String) :
-    decodeUtf8Chars (stringUtf8Bytes s) = some s.toList := by
-  unfold decodeUtf8Chars stringUtf8Bytes
-  exact decodeUtf8Chars_go_flatMap s.toList _ (Nat.le_refl _)
-
-/-- Exact content-preserving string recovery: whenever `s.val = stringUtf8Bytes str`,
-`strToString s = some str`. -/
-theorem strToString_of_utf8Bytes (s : Str) (str : String) (h : s.val = stringUtf8Bytes str) :
-    strToString s = some str := by
-  unfold strToString
-  rw [h, decodeUtf8Chars_stringUtf8Bytes]
-  simp [String.ofList_toList]
-
-/-- `stringUtf8Bytes` is injective on Lean `String`. -/
-theorem stringUtf8Bytes_injective {s1 s2 : String}
-    (h : stringUtf8Bytes s1 = stringUtf8Bytes s2) : s1 = s2 := by
-  have h1 := decodeUtf8Chars_stringUtf8Bytes s1
-  have h2 := decodeUtf8Chars_stringUtf8Bytes s2
-  rw [h] at h1
-  rw [h1] at h2
-  injection h2 with hlist
-  have := congrArg String.ofList hlist
-  simpa [String.ofList_toList] using this
+/-- Source-grounded Rust allocation-expansion guard for singleton `build` and
+`RegexMatcher::new`, derived directly from `BuildManySourceExpansionValid`. -/
+def BuildSourceExpansionValid (fixedStrings wholeLine word : Bool) (pat : String) : Prop :=
+  BuildManySourceExpansionValid fixedStrings wholeLine word [pat]
 
 /-- Kernel-verified literal identities for `toStr` constants used in `grep_pcre2`. -/
 theorem toStr_pipe_eq : (toStr "|").val = stringUtf8Bytes "|" := by decide +kernel
@@ -481,7 +275,33 @@ theorem strToString_pipe : strToString (toStr "|") = some "|" :=
 theorem strToString_empty_sentinel : strToString (toStr "[^\\S\\s]") = some "[^\\S\\s]" :=
   strToString_of_utf8Bytes (toStr "[^\\S\\s]") "[^\\S\\s]" toStr_empty_sentinel_eq
 
-/-! ## Pure PCRE2 configuration, JIT choice, smart-case, and capture-name models -/
+/-! ## Pure `Error` semantic payload vs `description` models and formatter stub helper -/
+
+/-- Exact Rust `<Error as Display>::fmt` payload text (the inner `String` of
+`ErrorKind::Regex(s)`), distinct from static `Error::description`. -/
+def errorDisplayPayload (e : error.Error) : String :=
+  match e.kind with
+  | .Regex s => s
+
+/-- Exact Rust `<Error as std::error::Error>::description` static string. -/
+def errorDescriptionText : String := "regex error"
+
+/-- Shared postcondition for Aeneas's simplified `core.fmt.Formatter` stub
+(`write_fmt` and `debug_*_finish` unconditionally return `(.Ok (), f)`). -/
+def AeneasFmtStubPost (f : core.fmt.Formatter)
+    (res : core.result.Result Unit core.fmt.Error) (f' : core.fmt.Formatter) : Prop :=
+  f' = f ∧
+  match res with
+  | .Ok u => u = ()
+  | .Err _ => False
+
+theorem errorDisplayPayload_distinguishes :
+    errorDisplayPayload { kind := .Regex "first" } ≠
+      errorDisplayPayload { kind := .Regex "second" } ∧
+    errorDisplayPayload { kind := .Regex "syntax error" } ≠ errorDescriptionText := by
+  decide
+
+/-! ## Pure PCRE2 options, JIT policy, complete JIT stack bounds, and Unicode 18.0.0 -/
 
 /-- Mutually exclusive PCRE2 JIT mode matching `pcre2::bytes::JITChoice`
 (`Never`, `Always`, `Attempt`) with last-call-wins setter semantics. -/
@@ -490,6 +310,21 @@ inductive JitChoice where
   | always
   | attempt
   deriving DecidableEq, Repr
+
+/-- Non-JIT PCRE2 compilation and matching options. -/
+structure Pcre2MatchOpts where
+  caseless : Bool := false
+  dotall : Bool := false
+  extended : Bool := false
+  multi_line : Bool := false
+  crlf : Bool := false
+  ucp : Bool := false
+  utf : Bool := false
+  deriving DecidableEq
+
+/-- Effective UTF matching mode: enabling `ucp` implies UTF mode in PCRE2. -/
+def Pcre2MatchOpts.effectiveUtf (opts : Pcre2MatchOpts) : Bool :=
+  opts.utf || opts.ucp
 
 /-- Pure configuration view of a `pcre2::bytes::RegexBuilder`. -/
 structure Pcre2BuilderConfig where
@@ -504,58 +339,109 @@ structure Pcre2BuilderConfig where
   max_jit_stack_size : Option Usize := none
   deriving DecidableEq
 
-/-- Effective UTF matching mode of a `Pcre2BuilderConfig`: enabling `ucp`
-implies UTF matching mode in PCRE2 (`utf || ucp`). -/
+/-- Project the non-JIT compilation/matching options of a `Pcre2BuilderConfig`. -/
+def Pcre2BuilderConfig.matchOpts (cfg : Pcre2BuilderConfig) : Pcre2MatchOpts := {
+  caseless := cfg.caseless
+  dotall := cfg.dotall
+  extended := cfg.extended
+  multi_line := cfg.multi_line
+  crlf := cfg.crlf
+  ucp := cfg.ucp
+  utf := cfg.utf
+}
+
+/-- Effective UTF matching mode of a `Pcre2BuilderConfig` (`utf || ucp`). -/
 def Pcre2BuilderConfig.effectiveUtf (cfg : Pcre2BuilderConfig) : Bool :=
-  cfg.utf || cfg.ucp
+  cfg.matchOpts.effectiveUtf
 
-/-- Match-data / JIT-stack allocation validity condition: on a regex whose JIT
-is active (`jitActive = true`), configuring `max_jit_stack_size = Some(0)`
-causes `pcre2 0.2.11` to allocate a zero-size JIT stack and assert non-null
-(panicking deterministically). -/
+/-- Bundled PCRE2 `STACK_GROWTH_RATE` constant (`8192` bytes in
+`pcre2-sys 0.2.10`, `pcre2_jit_compile.c:106`). -/
+def pcre2JitStackGrowthRate : Nat := 8192
+
+/-- Complete deterministic non-rejection domain for PCRE2 custom JIT stack
+creation (`pcre2_jit_stack_create` in `pcre2-sys 0.2.10`, `pcre2_jit_misc.c:140`):
+when `jitActive = true` and `maxStack = some m`, PCRE2 deterministically returns
+`NULL` (causing `MatchData::new` to panic) iff `m = 0` or
+`m > Usize.max - 8192`. Host OS out-of-memory failures remain a separate
+environmental non-OOM assumption. -/
 def JitStackAllocValid (jitActive : Bool) (maxStack : Option Usize) : Prop :=
-  jitActive = true → maxStack ≠ some 0#usize
+  jitActive = true →
+  match maxStack with
+  | none => True
+  | some m => 1 ≤ m.val ∧ m.val ≤ Usize.max - pcre2JitStackGrowthRate
 
-/-- Specification of Rust's `char::is_uppercase` (Unicode `Uppercase` property
-`Lu ∪ Other_Uppercase`):
-1. Exact agreement with ASCII uppercase `'A'..'Z'` on all ASCII scalars;
-2. Concrete non-ASCII Unicode uppercase/lowercase checkpoints (Greek `Δ`/`δ`,
-   Latin-1 `Ä`/`ä`, Cyrillic `Ж`/`ж`, Kelvin `K`), ruling out ASCII-only
-   predicates such as Lean's `Char.isUpper`. -/
+/-- Exact sorted `(lo, hi, step)` table for the Unicode 18.0.0 `Uppercase`
+property (`Lu ∪ Other_Uppercase`), verified against `rustc 1.101.0`
+`char::is_uppercase` over every Unicode scalar value `U+0000..=U+10FFFF`. -/
+def rustUnicodeUppercaseTable : List (Nat × Nat × Nat) := [
+  (0x41, 0x5A, 1), (0xC0, 0xD6, 1), (0xD8, 0xDE, 1), (0x100, 0x136, 2),
+  (0x139, 0x147, 2), (0x14A, 0x178, 2), (0x179, 0x17D, 2), (0x181, 0x182, 1),
+  (0x184, 0x186, 2), (0x187, 0x189, 2), (0x18A, 0x18B, 1), (0x18E, 0x191, 1),
+  (0x193, 0x194, 1), (0x196, 0x198, 1), (0x19C, 0x19D, 1), (0x19F, 0x1A0, 1),
+  (0x1A2, 0x1A6, 2), (0x1A7, 0x1A9, 2), (0x1AC, 0x1AE, 2), (0x1AF, 0x1B1, 2),
+  (0x1B2, 0x1B3, 1), (0x1B5, 0x1B7, 2), (0x1B8, 0x1B8, 1), (0x1BC, 0x1BC, 1),
+  (0x1C4, 0x1C4, 1), (0x1C7, 0x1C7, 1), (0x1CA, 0x1CA, 1), (0x1CD, 0x1DB, 2),
+  (0x1DE, 0x1EE, 2), (0x1F1, 0x1F1, 1), (0x1F4, 0x1F6, 2), (0x1F7, 0x1F8, 1),
+  (0x1FA, 0x232, 2), (0x23A, 0x23B, 1), (0x23D, 0x23E, 1), (0x241, 0x243, 2),
+  (0x244, 0x246, 1), (0x248, 0x24E, 2), (0x370, 0x372, 2), (0x376, 0x376, 1),
+  (0x37F, 0x37F, 1), (0x386, 0x388, 2), (0x389, 0x38A, 1), (0x38C, 0x38E, 2),
+  (0x38F, 0x391, 2), (0x392, 0x3A1, 1), (0x3A3, 0x3AB, 1), (0x3CF, 0x3CF, 1),
+  (0x3D2, 0x3D4, 1), (0x3D8, 0x3EE, 2), (0x3F4, 0x3F4, 1), (0x3F7, 0x3F9, 2),
+  (0x3FA, 0x3FA, 1), (0x3FD, 0x42F, 1), (0x460, 0x480, 2), (0x48A, 0x4C0, 2),
+  (0x4C1, 0x4CD, 2), (0x4D0, 0x52E, 2), (0x531, 0x556, 1), (0x10A0, 0x10C5, 1),
+  (0x10C7, 0x10C7, 1), (0x10CD, 0x10CD, 1), (0x13A0, 0x13F5, 1), (0x1C89, 0x1C89, 1),
+  (0x1C90, 0x1CBA, 1), (0x1CBD, 0x1CBF, 1), (0x1E00, 0x1E94, 2), (0x1E9E, 0x1EFE, 2),
+  (0x1F08, 0x1F0F, 1), (0x1F18, 0x1F1D, 1), (0x1F28, 0x1F2F, 1), (0x1F38, 0x1F3F, 1),
+  (0x1F48, 0x1F4D, 1), (0x1F59, 0x1F5F, 2), (0x1F68, 0x1F6F, 1), (0x1FB8, 0x1FBB, 1),
+  (0x1FC8, 0x1FCB, 1), (0x1FD8, 0x1FDB, 1), (0x1FE8, 0x1FEC, 1), (0x1FF8, 0x1FFB, 1),
+  (0x2102, 0x2102, 1), (0x2107, 0x2107, 1), (0x210B, 0x210D, 1), (0x2110, 0x2112, 1),
+  (0x2115, 0x2115, 1), (0x2119, 0x211D, 1), (0x2124, 0x212A, 2), (0x212B, 0x212D, 1),
+  (0x2130, 0x2133, 1), (0x213E, 0x213F, 1), (0x2145, 0x2145, 1), (0x2160, 0x216F, 1),
+  (0x2183, 0x2183, 1), (0x24B6, 0x24CF, 1), (0x2C00, 0x2C2F, 1), (0x2C60, 0x2C62, 2),
+  (0x2C63, 0x2C64, 1), (0x2C67, 0x2C6D, 2), (0x2C6E, 0x2C70, 1), (0x2C72, 0x2C72, 1),
+  (0x2C75, 0x2C75, 1), (0x2C7E, 0x2C80, 1), (0x2C82, 0x2CE2, 2), (0x2CEB, 0x2CED, 2),
+  (0x2CF2, 0x2CF2, 1), (0xA640, 0xA66C, 2), (0xA680, 0xA69A, 2), (0xA722, 0xA72E, 2),
+  (0xA732, 0xA76E, 2), (0xA779, 0xA77D, 2), (0xA77E, 0xA786, 2), (0xA78B, 0xA78D, 2),
+  (0xA790, 0xA792, 2), (0xA796, 0xA7AA, 2), (0xA7AB, 0xA7AE, 1), (0xA7B0, 0xA7B4, 1),
+  (0xA7B6, 0xA7C4, 2), (0xA7C5, 0xA7C7, 1), (0xA7C9, 0xA7CB, 2), (0xA7CC, 0xA7DC, 2),
+  (0xA7DD, 0xA7DD, 1), (0xA7E2, 0xA7E2, 1), (0xA7F5, 0xA7F5, 1), (0xAB6C, 0xAB6D, 1),
+  (0xFF21, 0xFF3A, 1), (0x10400, 0x10427, 1), (0x104B0, 0x104D3, 1), (0x10570, 0x1057A, 1),
+  (0x1057C, 0x1058A, 1), (0x1058C, 0x10592, 1), (0x10594, 0x10595, 1), (0x10C80, 0x10CB2, 1),
+  (0x10D50, 0x10D65, 1), (0x118A0, 0x118BF, 1), (0x16E40, 0x16E5F, 1), (0x16EA0, 0x16EB8, 1),
+  (0x1D400, 0x1D419, 1), (0x1D434, 0x1D44D, 1), (0x1D468, 0x1D481, 1), (0x1D49C, 0x1D49E, 2),
+  (0x1D49F, 0x1D49F, 1), (0x1D4A2, 0x1D4A2, 1), (0x1D4A5, 0x1D4A6, 1), (0x1D4A9, 0x1D4AC, 1),
+  (0x1D4AE, 0x1D4B5, 1), (0x1D4D0, 0x1D4E9, 1), (0x1D504, 0x1D505, 1), (0x1D507, 0x1D50A, 1),
+  (0x1D50D, 0x1D514, 1), (0x1D516, 0x1D51C, 1), (0x1D538, 0x1D539, 1), (0x1D53B, 0x1D53E, 1),
+  (0x1D540, 0x1D544, 1), (0x1D546, 0x1D546, 1), (0x1D54A, 0x1D550, 1), (0x1D56C, 0x1D585, 1),
+  (0x1D5A0, 0x1D5B9, 1), (0x1D5D4, 0x1D5ED, 1), (0x1D608, 0x1D621, 1), (0x1D63C, 0x1D655, 1),
+  (0x1D670, 0x1D689, 1), (0x1D6A8, 0x1D6C0, 1), (0x1D6E2, 0x1D6FA, 1), (0x1D71C, 0x1D734, 1),
+  (0x1D756, 0x1D76E, 1), (0x1D790, 0x1D7A8, 1), (0x1D7CA, 0x1D7CA, 1), (0x1DF40, 0x1DF40, 1),
+  (0x1DF48, 0x1DF4A, 2), (0x1DF4D, 0x1DF4D, 1), (0x1DF51, 0x1DF51, 1), (0x1DF68, 0x1DF6E, 2),
+  (0x1DF72, 0x1DF7E, 2), (0x1E900, 0x1E921, 1), (0x1F130, 0x1F149, 1), (0x1F150, 0x1F169, 1),
+  (0x1F170, 0x1F189, 1)
+]
+
+/-- Complete executable model of Rust `char::is_uppercase` (Unicode 18.0.0)
+over every Unicode scalar value. -/
+def rustUnicodeUppercase (c : Char) : Bool :=
+  let n := c.val.toNat
+  rustUnicodeUppercaseTable.any fun (lo, hi, step) =>
+    lo ≤ n && n ≤ hi && (n - lo) % step == 0
+
+/-- Complete Unicode `Uppercase` specification: exact extensional agreement
+with `rustUnicodeUppercase` across all Unicode scalar values. -/
 def RustUnicodeUppercaseSpec (isUpper : Char → Bool) : Prop :=
-  (∀ c : Char, c.val.toNat < 128 → isUpper c = decide (65 ≤ c.val.toNat ∧ c.val.toNat ≤ 90)) ∧
-  isUpper 'Δ' = true ∧
-  isUpper 'δ' = false ∧
-  isUpper 'Ä' = true ∧
-  isUpper 'ä' = false ∧
-  isUpper 'Ж' = true ∧
-  isUpper 'ж' = false ∧
-  isUpper 'K' = true
+  ∀ c : Char, isUpper c = rustUnicodeUppercase c
 
 /-- Lean's ASCII-only `Char.isUpper` provably fails `RustUnicodeUppercaseSpec`
-(witnessed by `'Δ'`). -/
+(witnessed by `'É'`). -/
 theorem char_isUpper_not_rust_unicode : ¬ RustUnicodeUppercaseSpec Char.isUpper := by
   intro h
-  have hDelta : Char.isUpper 'Δ' = true := h.2.1
-  have hFalse : Char.isUpper 'Δ' = false := by decide
-  rw [hFalse] at hDelta
-  cases hDelta
-
-/-- Concrete kernel-reducible Unicode uppercase predicate satisfying
-`RustUnicodeUppercaseSpec`, used in witnesses and examples. -/
-def sampleUnicodeUpper (c : Char) : Bool :=
-  let n := c.val.toNat
-  (65 ≤ n && n ≤ 90) || c = 'Δ' || c = 'Ä' || c = 'Ж' || c = 'K'
-
-theorem sampleUnicodeUpper_valid : RustUnicodeUppercaseSpec sampleUnicodeUpper := by
-  refine ⟨?_, by decide, by decide, by decide, by decide, by decide, by decide, by decide⟩
-  intro c hlt
-  unfold sampleUnicodeUpper
-  have h1 : c ≠ 'Δ' := by intro h; subst h; simp at hlt
-  have h2 : c ≠ 'Ä' := by intro h; subst h; simp at hlt
-  have h3 : c ≠ 'Ж' := by intro h; subst h; simp at hlt
-  have h4 : c ≠ 'K' := by intro h; subst h; simp at hlt
-  simp only [h1, h2, h3, h4, decide_false, Bool.or_false, Bool.decide_and]
+  have hE := h 'É'
+  have hL : Char.isUpper 'É' = false := by decide
+  have hR : rustUnicodeUppercase 'É' = true := by decide
+  rw [hL, hR] at hE
+  cases hE
 
 /-- Pure model of `grep_pcre2::matcher::has_uppercase_literal`:
 scans characters left-to-right, skipping any character immediately following
@@ -590,7 +476,7 @@ def buildCaptureNamesSpec (names : List (Option String)) : String → Option Usi
       go (idx + 1) rest acc'
   go 0 names (fun _ => none)
 
-/-! ## Pure PCRE2 iterator stream and immediate-stopping callback models -/
+/-! ## Unified PCRE2 iterator stream, empty-match advance, and trace refinement -/
 
 /-- Observed prefix of `pcre2::bytes::Matches`:
 - `done`: iterator exhausted (`next` returns `none`);
@@ -604,10 +490,11 @@ inductive Pcre2IterStream where
   | matchCons : (Usize × Usize) → Pcre2IterStream → Pcre2IterStream
   deriving DecidableEq
 
-/-- Well-formedness of a `Pcre2IterStream` relative to a haystack of length
-`hayLen`: every yielded span is in-bounds (`s ≤ e ≤ hayLen`), and consecutive
-spans are non-overlapping with strict progress past empty matches (`s1 = e1 →
-e1 < s2`, otherwise `e1 ≤ s2`). -/
+/-- Exact well-formedness of a `Pcre2IterStream` relative to a haystack of length
+`hayLen`, matching `pcre2 0.2.11`'s `Matches::next` empty-match suppression:
+every yielded span is in-bounds (`s ≤ e ≤ hayLen`), consecutive spans are
+non-overlapping (`pe ≤ s`), and any empty match immediately after a prior match
+(whether empty or nonempty) is suppressed (`s = e → pe < s`, and `ps = pe → pe < s`). -/
 def Pcre2IterStreamValid (hayLen : Nat) : Pcre2IterStream → Option (Usize × Usize) → Prop
   | .done, _ => True
   | .err _, _ => True
@@ -616,53 +503,159 @@ def Pcre2IterStreamValid (hayLen : Nat) : Pcre2IterStream → Option (Usize × U
     (match prev with
      | none => True
      | some (ps, pe) =>
-       if ps.val = pe.val then pe.val < s.val else pe.val ≤ s.val) ∧
+       if ps.val = pe.val || s.val = e.val then pe.val < s.val else pe.val ≤ s.val) ∧
     Pcre2IterStreamValid hayLen rest (some (s, e))
 
-/-- Observable trace and final status of `RegexMatcher::try_find_iter`:
-records the exact sequence of spans delivered to the callback (stopping
-immediately at the first `Ok false`, `Err e`, engine error, or exhaustion)
-together with the final nested `Result`. -/
-structure Pcre2IterTrace (E : Type) where
-  delivered : List (Usize × Usize)
+/-- Exact pure model of `pcre2 0.2.11`'s `Matches::next` iterator loop derived
+directly from the unified leftmost-first search function `search`:
+advances `lastEnd := e + 1` on empty matches (skipping any empty match with
+`some e = lastMatch`) and `lastEnd := e` on non-empty matches, terminating in at
+most `hay.length + 1` steps. -/
+def pcre2IterStreamFromSearch
+    (search : List U8 → Nat → core.result.Result (Option (Usize × Usize)) String)
+    (hay : List U8) : Pcre2IterStream :=
+  go (hay.length + 1) 0 none
+where
+  go : Nat → Nat → Option Nat → Pcre2IterStream
+    | 0, _, _ => .done
+    | fuel + 1, lastEnd, lastMatch =>
+      if lastEnd > hay.length then .done
+      else
+        match search hay lastEnd with
+        | .Err msg => .err msg
+        | .Ok none => .done
+        | .Ok (some (s, e)) =>
+          if s.val = e.val then
+            if lastMatch = some e.val then
+              go fuel (e.val + 1) lastMatch
+            else
+              .matchCons (s, e) (go fuel (e.val + 1) (some e.val))
+          else
+            .matchCons (s, e) (go fuel e.val (some e.val))
+
+/-- A never-matching search function always produces the empty `.done` stream. -/
+theorem pcre2IterStreamFromSearch_never_matches
+    (search : List U8 → Nat → core.result.Result (Option (Usize × Usize)) String)
+    (hay : List U8) (hnone : ∀ pos, pos ≤ hay.length → search hay pos = .Ok none) :
+    pcre2IterStreamFromSearch search hay = .done := by
+  unfold pcre2IterStreamFromSearch pcre2IterStreamFromSearch.go
+  have h0 : ¬ (0 > hay.length) := Nat.not_lt_zero _
+  simp [h0, hnone 0 (Nat.zero_le _)]
+
+/-- Any in-bounds ordered search function produces a `Pcre2IterStreamValid` stream
+(enforcing `pcre2 0.2.11`'s empty-match suppression after both empty and
+non-empty prior matches). -/
+theorem pcre2IterStreamFromSearch_valid
+    (search : List U8 → Nat → core.result.Result (Option (Usize × Usize)) String)
+    (hay : List U8)
+    (hbounds : ∀ pos s e, pos ≤ hay.length → search hay pos = .Ok (some (s, e)) →
+      pos ≤ s.val ∧ s.val ≤ e.val ∧ e.val ≤ hay.length) :
+    Pcre2IterStreamValid hay.length (pcre2IterStreamFromSearch search hay) none := by
+  suffices ∀ fuel lastEnd prev,
+      (match prev with
+       | none => True
+       | some (ps, pe) =>
+         if ps.val = pe.val then pe.val < lastEnd else pe.val ≤ lastEnd) →
+      Pcre2IterStreamValid hay.length
+        (pcre2IterStreamFromSearch.go search hay fuel lastEnd (prev.map (fun p => p.2.val)))
+        prev by
+    exact this (hay.length + 1) 0 none trivial
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro _ _ _
+    simp [pcre2IterStreamFromSearch.go, Pcre2IterStreamValid]
+  | succ k ih =>
+    intro lastEnd prev hprev
+    unfold pcre2IterStreamFromSearch.go
+    split
+    · simp [Pcre2IterStreamValid]
+    · rename_i hnotgt
+      have hpos : lastEnd ≤ hay.length := by scalar_tac
+      cases hs : search hay lastEnd with
+      | Err msg => simp [Pcre2IterStreamValid]
+      | Ok opt =>
+        cases opt with
+        | none => simp [Pcre2IterStreamValid]
+        | some sp =>
+          rcases sp with ⟨s, e⟩
+          have ⟨hge, hle, hlen⟩ := hbounds lastEnd s e hpos hs
+          dsimp only
+          by_cases hemp : s.val = e.val
+          · simp only [hemp, ↓reduceIte]
+            by_cases hskip : prev.map (fun p => p.2.val) = some e.val
+            · simp only [hskip, ↓reduceIte]
+              rw [← hskip]
+              apply ih (e.val + 1) prev
+              cases prev with
+              | none => trivial
+              | some p =>
+                rcases p with ⟨ps, pe⟩
+                simp only [Option.map_some, Option.some.injEq] at hskip
+                dsimp only
+                split <;> scalar_tac
+            · simp only [hskip, ↓reduceIte]
+              refine ⟨hle, hlen, ?_, ?_⟩
+              · cases prev with
+                | none => trivial
+                | some p =>
+                  rcases p with ⟨ps, pe⟩
+                  simp only [Option.map_some, Option.some.injEq] at hskip
+                  dsimp only at hprev ⊢
+                  simp only [hemp, decide_true, Bool.or_true, ↓reduceIte]
+                  split at hprev <;> scalar_tac
+              · exact ih (e.val + 1) (some (s, e)) (by simp [hemp])
+          · simp only [hemp, ↓reduceIte]
+            refine ⟨hle, hlen, ?_, ?_⟩
+            · cases prev with
+              | none => trivial
+              | some p =>
+                rcases p with ⟨ps, pe⟩
+                dsimp only at hprev ⊢
+                simp only [hemp, decide_false, Bool.or_false]
+                split at hprev
+                · rename_i hpeq; simp only [hpeq, decide_true, ↓reduceIte]; scalar_tac
+                · rename_i hpne; simp only [hpne, decide_false, Bool.false_eq_true, ↓reduceIte]
+                  scalar_tac
+            · exact ih e.val (some (s, e)) (by simp [hemp])
+
+/-- Single unified observable trace of `RegexMatcher::try_find_iter`:
+records the exact sequence of `(stateBefore, span)` steps actually executed
+(stopping immediately at the first `Ok false`, `Err e`, engine error, or
+exhaustion), the final callback state, and the final nested `Result`. -/
+structure Pcre2IterTrace (F E : Type) where
+  steps : List (F × (Usize × Usize))
+  finalState : F
   status : core.result.Result (core.result.Result Unit E) error.Error
 
-/-- Pure trace + status specification of `RegexMatcher::try_find_iter`. -/
+/-- Exact list of spans delivered to the callback along a trace. -/
+def Pcre2IterTrace.delivered {F E : Type} (t : Pcre2IterTrace F E) : List (Usize × Usize) :=
+  t.steps.map Prod.snd
+
+/-- Single pure trace + status specification of `RegexMatcher::try_find_iter`. -/
 def pcre2TryFindIterTrace {M F E : Type} (mkMatch : Usize → Usize → M)
     (cbFn : F → M → core.result.Result Bool E × F) :
-    Pcre2IterStream → F → Pcre2IterTrace E
-  | .done, _ => { delivered := [], status := .Ok (.Ok ()) }
-  | .err msg, _ => { delivered := [], status := .Err { kind := .Regex msg } }
+    Pcre2IterStream → F → Pcre2IterTrace F E
+  | .done, f => { steps := [], finalState := f, status := .Ok (.Ok ()) }
+  | .err msg, f => { steps := [], finalState := f, status := .Err { kind := .Regex msg } }
   | .matchCons (s, e) rest, f =>
     let (r, f') := cbFn f (mkMatch s e)
     match r with
     | .Ok true =>
       let tail := pcre2TryFindIterTrace mkMatch cbFn rest f'
-      { delivered := (s, e) :: tail.delivered, status := tail.status }
-    | .Ok false => { delivered := [(s, e)], status := .Ok (.Ok ()) }
-    | .Err err => { delivered := [(s, e)], status := .Ok (.Err err) }
+      { steps := (f, (s, e)) :: tail.steps, finalState := tail.finalState, status := tail.status }
+    | .Ok false => { steps := [(f, (s, e))], finalState := f', status := .Ok (.Ok ()) }
+    | .Err err => { steps := [(f, (s, e))], finalState := f', status := .Ok (.Err err) }
 
-/-- Exact list of `(stateBefore, matchArg)` pairs actually invoked along a
-`try_find_iter` execution, stopping immediately on `Ok false`, `Err e`, or an
-engine error. -/
+/-- Exact list of `(stateBefore, matchArg)` pairs invoked along a
+`try_find_iter` execution, projected directly from `pcre2TryFindIterTrace`. -/
 def pcre2ReachableCalls {M F E : Type} (mkMatch : Usize → Usize → M)
-    (cbFn : F → M → core.result.Result Bool E × F) :
-    Pcre2IterStream → F → List (F × M)
-  | .done, _ => []
-  | .err _, _ => []
-  | .matchCons (s, e) rest, f =>
-    let m := mkMatch s e
-    let (r, f') := cbFn f m
-    match r with
-    | .Ok true => (f, m) :: pcre2ReachableCalls mkMatch cbFn rest f'
-    | .Ok false => [(f, m)]
-    | .Err _ => [(f, m)]
+    (cbFn : F → M → core.result.Result Bool E × F)
+    (stream : Pcre2IterStream) (initState : F) : List (F × M) :=
+  (pcre2TryFindIterTrace mkMatch cbFn stream initState).steps.map
+    fun (st, (s, e)) => (st, mkMatch s e)
 
-/-- Reachability-guarded callback contract for `RegexMatcher::try_find_iter`:
-requires `fnInst.call_mut` to return ONLY on `(st, m)` pairs in
-`pcre2ReachableCalls`; any extra invocation after `Ok false`, `Err e`, or an
-engine error is unconstrained (and may panic), so total correctness of
-`try_find_iter` enforces immediate callback stopping. -/
+/-- Reachability-guarded callback contract for `RegexMatcher::try_find_iter`. -/
 def Pcre2CallbackModel {M F E : Type}
     (fnInst : FnMut F M (core.result.Result Bool E))
     (mkMatch : Usize → Usize → M)
@@ -672,6 +665,48 @@ def Pcre2CallbackModel {M F E : Type}
     (st, m) ∈ pcre2ReachableCalls mkMatch cbFn stream initState →
     fnInst.call_mut st m ⦃ ((r, st') : core.result.Result Bool E × F) =>
       (r, st') = cbFn st m ⦄
+
+/-- Instrumented trace-refinement callback state: tracks the underlying state
+`st`, the exact count of invocations so far, and the reversed/ordered list of
+delivered spans, panicking immediately on any out-of-bounds or post-stop call
+and encoding the exact observed `(delivered, finalState)` in its stop error. -/
+structure Pcre2TraceObserver (F : Type) where
+  state : F
+  idx : Nat
+  log : List (Usize × Usize)
+
+/-- Budget-checked instrumented `FnMut` wrapper for `try_find_iter` that
+verifies every delivered match against the reference trace, panics if called
+past `expected.length` or after a stop, and returns the exact observed
+`(delivered, finalState)` on `Ok false` or `Err e`. -/
+def pcre2TraceObserverFnMut {F E : Type}
+    (matchRange : ConsumerMatch → Usize × Usize)
+    (cbFn : F → ConsumerMatch → core.result.Result Bool E × F)
+    (budget : Nat) :
+    FnMut (Pcre2TraceObserver F) ConsumerMatch
+      (core.result.Result Bool (Option E × List (Usize × Usize) × F)) := {
+  FnOnceInst := {
+    call_once := fun obs m =>
+      if obs.idx ≥ budget then fail .panic
+      else
+        let (r, st') := cbFn obs.state m
+        let log' := obs.log ++ [matchRange m]
+        match r with
+        | .Ok true => ok (.Ok true)
+        | .Ok false => ok (.Err (none, log', st'))
+        | .Err e => ok (.Err (some e, log', st'))
+  }
+  call_mut := fun obs m =>
+    if obs.idx ≥ budget then fail .panic
+    else
+      let (r, st') := cbFn obs.state m
+      let log' := obs.log ++ [matchRange m]
+      let obs' : Pcre2TraceObserver F := { state := st', idx := obs.idx + 1, log := log' }
+      match r with
+      | .Ok true => ok (.Ok true, obs')
+      | .Ok false => ok (.Err (none, log', st'), obs')
+      | .Err e => ok (.Err (some e, log', st'), obs')
+}
 
 /-! ## Shared postcondition helpers for setter and compilation families -/
 
@@ -698,10 +733,11 @@ def DelegatedSetterPost (builderCfg : Pcre2RB → Pcre2BuilderConfig)
 
 /-- Model for `matcher::trace_final_regex` (`opaque-035-grep_pcre2-matcher-trace_final_regex`):
 invoked on the final compiled pattern slice immediately prior to
-`RegexBuilder::build` (both on compilation success and error). Because Lean's
-pure `Result` monad does not model the global `log::Log` sink, runtime trace
-record emission (enabled/disabled level and record fields) is an unmodeled side
-effect audited externally by the translation patch equivalence gate. -/
+`RegexBuilder::build` (both on compilation success and error; see
+`build_many_empty_traces_before_build_spec` and
+`build_many_traces_before_build_spec`). Runtime `log::Log` sink state
+(enabled/disabled level and record fields) is an unmodeled global side effect
+audited externally by the translation patch equivalence gate. -/
 def TraceFinalRegexModel (f : Str → Result Unit) : Prop :=
   ∀ (s : Str) (pat : String),
     StrRepresentable s pat →
@@ -741,8 +777,8 @@ open grep_pcre2.Shared0T.Insts in
 def GrepPcre2SharedAsRefContract : Prop :=
   SharedAsRefModel (fun inst => CoreConvertAsRef.as_ref inst)
 
-/-- Model for `core::char::methods::Char::is_uppercase` constrained by
-`RustUnicodeUppercaseSpec`. -/
+/-- Model for `core::char::methods::Char::is_uppercase` constrained by complete
+Unicode 18.0.0 `RustUnicodeUppercaseSpec`. -/
 def CharIsUppercaseModel (isUpper : Char → Bool) (fUpper : Char → Result Bool) : Prop :=
   RustUnicodeUppercaseSpec isUpper ∧
   ∀ (c : Char), fUpper c ⦃ (b : Bool) => b = isUpper c ⦄
@@ -762,10 +798,10 @@ def charsRemainingBytes (it : StrChars) : List U8 :=
   let sl := it.iter.slice
   sl.val.drop it.iter.i
 
-/-- Model for Aeneas's opaque `core.str.iter.IteratorChars.next`:
-decodes valid RFC 3629 UTF-8 characters strictly left-to-right, decreasing the
-remaining byte slice on each `some c` step and terminating with `none` once
-exhausted (covering both normal iteration and the extra `next` after `'\\'`). -/
+/-- Model for imported `Aeneas.Std.StringIter` opaque primitive
+`core.str.iter.IteratorChars.next`: decodes valid RFC 3629 UTF-8 characters
+strictly left-to-right, decreasing the remaining byte slice on each `some c`
+step and terminating with `none` once exhausted. -/
 def StrCharsNextModel
     (fNext : StrChars → Result (Option Char × StrChars)) : Prop :=
   ∀ (it : StrChars) (cs : List Char),
@@ -778,34 +814,47 @@ def StrCharsNextModel
         decodeUtf8Chars (charsRemainingBytes it') = some rest ∧
         (charsRemainingBytes it').length < (charsRemainingBytes it).length ⦄
 
-/-- Combined parameterized model for `core` helpers used by `grep_pcre2`. -/
+/-- Standalone contract for the imported `Aeneas.Std.StringIter` opaque
+character iterator primitive `core.str.iter.IteratorChars.next` (distinct from
+the crate-local `core.*` axioms under `ext-grep_pcre2-core`). -/
+def AeneasStrCharsNextContract : Prop :=
+  StrCharsNextModel strCharsNext
+
+/-- Combined parameterized model for the reached crate-local `core.*` axioms
+in `GrepPcre2.lean` (`Char::is_uppercase`, `hint::must_use`, `Option::copied`). -/
 def GrepPcre2CoreModel (isUpper : Char → Bool)
     (fUpper : Char → Result Bool)
     (fMustUse : ∀ {T : Type}, T → Result T)
-    (fCopied : ∀ {T : Type}, core.marker.Copy T → Option T → Result (Option T))
-    (fCharsNext : StrChars → Result (Option Char × StrChars)) : Prop :=
+    (fCopied : ∀ {T : Type}, core.marker.Copy T → Option T → Result (Option T)) : Prop :=
   CharIsUppercaseModel isUpper fUpper ∧
   HintMustUseModel fMustUse ∧
-  OptionCopiedModel fCopied ∧
-  StrCharsNextModel fCharsNext
+  OptionCopiedModel fCopied
 
 open grep_pcre2.core.char.methods grep_pcre2.core.hint grep_pcre2.core.option in
-/-- Zero-parameter external contract (`ext-grep_pcre2-core`): bundles
-Unicode-faithful `Char::is_uppercase`, `hint::must_use`, `Option::copied`, and
-opaque `Chars::next`. -/
+/-- Zero-parameter external contract (`ext-grep_pcre2-core`): bundles ONLY the
+reached crate-local `core.*` axioms in `GrepPcre2.lean` (`Char::is_uppercase`,
+`hint::must_use`, `Option::copied`; imported `IteratorChars.next` is accounted
+for separately in `AeneasStrCharsNextContract`). -/
 def GrepPcre2CoreContract : Prop :=
   ∃ isUpper : Char → Bool,
-    GrepPcre2CoreModel isUpper Char.is_uppercase must_use OptionShared0T.copied strCharsNext
+    GrepPcre2CoreModel isUpper Char.is_uppercase must_use OptionShared0T.copied
 
 /-- Factored model for `<String as Deref<str>>::deref` on `StringRepresentable`. -/
 def StringDerefModel (fDeref : String → Result Str) : Prop :=
   ∀ (s : String), StringRepresentable s →
     fDeref s ⦃ (r : Str) => r.val = stringUtf8Bytes s ⦄
 
-/-- Factored model for `<String as Clone>::clone` on `StringRepresentable`. -/
-def StringCloneModel (fClone : String → Result String) : Prop :=
+/-- Shared guarded identity model on `StringRepresentable`, used by both
+`<String as Clone>::clone` and `<String as ToString>::to_string`. -/
+def StringIdModel (fId : String → Result String) : Prop :=
   ∀ (s : String), StringRepresentable s →
-    fClone s ⦃ (r : String) => r = s ⦄
+    fId s ⦃ (r : String) => r = s ⦄
+
+/-- Factored model for `<String as Clone>::clone` on `StringRepresentable`. -/
+abbrev StringCloneModel := StringIdModel
+
+/-- Factored model for `<String as ToString>::to_string` on `StringRepresentable`. -/
+abbrev ToStrFromStringModel := StringIdModel
 
 /-- Shared model for `[String]::join(&str)` with content-preserving UTF-8
 separator decoding and representable joined output. -/
@@ -825,19 +874,13 @@ def ToStrFromStrModel (fToStrStr : Str → Result String) : Prop :=
   ∀ (s : Str) (str : String), StrRepresentable s str →
     fToStrStr s ⦃ (r : String) => r = str ⦄
 
-/-- Factored model for `<String as ToString>::to_string`. -/
-def ToStrFromStringModel (fToStrS : String → Result String) : Prop :=
-  ∀ (s : String), StringRepresentable s →
-    fToStrS s ⦃ (r : String) => r = s ⦄
-
 /-- Factored model for `alloc::fmt::format` under Aeneas `Arguments → Unit`
 erasure: returns a fixed representable formatted `String` (`fmtOut`). -/
 def FormatOutputModel (fmtOut : String) (fFormat : core.fmt.Arguments → Result String) : Prop :=
   StringRepresentable fmtOut ∧
   ∀ (args : core.fmt.Arguments), fFormat args ⦃ (r : String) => r = fmtOut ⦄
 
-/-- Combined `alloc` string/slice model at the actual `String` specialization
-(no vacuous unbounded `String → Str` surjection). -/
+/-- Combined `alloc` string/slice model at the actual `String` specialization. -/
 def GrepPcre2AllocOpsModel (fmtOut : String)
     (fDeref : String → Result Str)
     (fClone : String → Result String)
@@ -900,12 +943,17 @@ def GrepPcre2HashMapContract : Prop :=
     HashMapModel mapView
       pcre2HashMapNew pcre2HashMapInsert pcre2HashMapGet pcre2HashMapClone
 
+/-- Minimal constructor model for `grep_matcher::Match::new`. -/
+def MatchNewModel {M : Type} (mkMatch : Usize → Usize → M)
+    (fNew : Usize → Usize → Result M) : Prop :=
+  ∀ (s e : Usize), s.val ≤ e.val → fNew s e ⦃ (m : M) => m = mkMatch s e ⦄
+
 /-- Model for consumer-local `grep_matcher::Match::new` (`ext-grep_pcre2-grep_matcher`). -/
 def GrepPcre2MatchModel {M : Type} (mkMatch : Usize → Usize → M)
     (matchRange : M → Usize × Usize)
     (fNew : Usize → Usize → Result M) : Prop :=
   (∀ (s e : Usize), s.val ≤ e.val → matchRange (mkMatch s e) = (s, e)) ∧
-  (∀ (s e : Usize), s.val ≤ e.val → fNew s e ⦃ (m : M) => m = mkMatch s e ⦄)
+  MatchNewModel mkMatch fNew
 
 /-- Zero-parameter external contract (`ext-grep_pcre2-grep_matcher`):
 consumer-local `Match::new` constructor (unstitched from provider crate). -/
@@ -913,17 +961,24 @@ def GrepPcre2MatcherMatchContract : Prop :=
   ∃ (mkMatch : Usize → Usize → ConsumerMatch) (matchRange : ConsumerMatch → Usize × Usize),
     GrepPcre2MatchModel mkMatch matchRange consumerMatchNew
 
-/-! ## Factored PCRE2 external crate views and operation-level models -/
+/-! ## Unified PCRE2 external crate views, option semantics, and operation models -/
 
-/-- Mathematical views for the external `pcre2` crate API used by `grep_pcre2`. -/
-structure Pcre2ApiViews (RB R PM CL Iter Err : Type) where
+/-- Mathematical views for the external `pcre2` crate API used by `grep_pcre2`,
+factoring compilation into `compileBase` (ordinary PCRE2 compile) + `jitCompile`
++ `finalizeRegex`, unifying all search/capture/iterator observations through
+`regexSearchAt` + `regexSearchGroupsAt`, and separating capture storage
+compatibility (`locsCompat`) from populated capture state (`locsPopulated`). -/
+structure Pcre2ApiViews (RB RBase R PM CL Iter Err : Type) where
   builderCfg : RB → Pcre2BuilderConfig
+  compileBase : Pcre2MatchOpts → String → core.result.Result RBase Err
+  jitCompile : RBase → core.result.Result Unit Err
+  finalizeRegex : RBase → Bool → Option Usize → R
   regexBuild : Pcre2BuilderConfig → String → core.result.Result R Err
   regexJitActive : R → Bool
   regexMaxJitStack : R → Option Usize
-  regexMatchesAt : R → List U8 → Nat → (Usize × Usize) → Prop
+  regexSearchAt : R → List U8 → Nat → core.result.Result (Option (Usize × Usize)) String
+  regexSearchGroupsAt : R → List U8 → Nat → Usize → Option (Usize × Usize)
   errStr : Err → String
-  escapeFn : String → String
   matchSpan : PM → Usize × Usize
   regexFindAt : R → Slice U8 → Usize → core.result.Result (Option PM) Err
   regexFindIter : R → Slice U8 → Pcre2IterStream
@@ -933,70 +988,217 @@ structure Pcre2ApiViews (RB R PM CL Iter Err : Type) where
   regexCapturesLen : R → Usize
   regexNewLocs : R → CL
   locsCompat : R → CL → Prop
+  locsPopulated : CL → Prop
   locsLen : CL → Usize
   locsGet : CL → Usize → Option (Usize × Usize)
   iterStream : Iter → Pcre2IterStream
 
-/-- Shared search-outcome invariant for `Regex::find_at` at a valid offset. -/
-def Pcre2FindAtPost {RB R PM CL Iter Err : Type}
-    (v : Pcre2ApiViews RB R PM CL Iter Err)
+/-- Exact factored PCRE2 build law connecting `regexBuild` to `compileBase`,
+`jitCompile`, and `finalizeRegex`:
+- Ordinary compilation failure surfaces identically under all `JitChoice` modes;
+- `.never` succeeds with `jitActive := false`;
+- `.always` runs `jitCompile` and surfaces JIT failure as `Err` or sets
+  `jitActive := true`;
+- `.attempt` runs `jitCompile` and sets `jitActive := true` on success or falls
+  back to `Ok` with `jitActive := false` on JIT failure. -/
+def pcre2BuildFromParts {RB RBase R PM CL Iter Err : Type}
+    (v : Pcre2ApiViews RB RBase R PM CL Iter Err)
+    (cfg : Pcre2BuilderConfig) (pat : String) : core.result.Result R Err :=
+  match v.compileBase cfg.matchOpts pat with
+  | .Err e => .Err e
+  | .Ok base =>
+    match cfg.jit with
+    | .never => .Ok (v.finalizeRegex base false cfg.max_jit_stack_size)
+    | .always =>
+      match v.jitCompile base with
+      | .Ok () => .Ok (v.finalizeRegex base true cfg.max_jit_stack_size)
+      | .Err je => .Err je
+    | .attempt =>
+      match v.jitCompile base with
+      | .Ok () => .Ok (v.finalizeRegex base true cfg.max_jit_stack_size)
+      | .Err _ => .Ok (v.finalizeRegex base false cfg.max_jit_stack_size)
+
+/-- Shared search-outcome agreement linking `Regex::find_at` to `regexSearchAt`. -/
+def Pcre2FindAtPost {RB RBase R PM CL Iter Err : Type}
+    (v : Pcre2ApiViews RB RBase R PM CL Iter Err)
     (r : R) (h : Slice U8) (pos : Usize) (res : core.result.Result (Option PM) Err) : Prop :=
   match res with
-  | .Ok none => ∀ sp, ¬ v.regexMatchesAt r h.val pos.val sp
+  | .Ok none => v.regexSearchAt r h.val pos.val = .Ok none
   | .Ok (some pm) =>
     let (s, e) := v.matchSpan pm
-    pos.val ≤ s.val ∧ s.val ≤ e.val ∧ e.val ≤ h.val.length ∧
-    v.regexMatchesAt r h.val pos.val (s, e)
-  | .Err _ => True
+    v.regexSearchAt r h.val pos.val = .Ok (some (s, e)) ∧
+    pos.val ≤ s.val ∧ s.val ≤ e.val ∧ e.val ≤ h.val.length
+  | .Err pe =>
+    v.regexSearchAt r h.val pos.val = .Err (v.errStr pe) ∧
+    StringRepresentable (v.errStr pe)
 
-/-- Shared capture-read invariant for `Regex::captures_read_at` at a valid offset
-and compatible capture storage. -/
-def Pcre2CapturesReadAtPost {RB R PM CL Iter Err : Type}
-    (v : Pcre2ApiViews RB R PM CL Iter Err)
+/-- Shared capture-read agreement linking `Regex::captures_read_at` to
+`regexSearchAt` and `regexSearchGroupsAt`, establishing `locsPopulated` on
+match success and preserving `locsCompat` across all outcomes. -/
+def Pcre2CapturesReadAtPost {RB RBase R PM CL Iter Err : Type}
+    (v : Pcre2ApiViews RB RBase R PM CL Iter Err)
     (r : R) (h : Slice U8) (pos : Usize)
     (res : core.result.Result (Option PM) Err) (cl' : CL) : Prop :=
   v.locsCompat r cl' ∧
   match res with
-  | .Ok none => ∀ sp, ¬ v.regexMatchesAt r h.val pos.val sp
+  | .Ok none => v.regexSearchAt r h.val pos.val = .Ok none
   | .Ok (some pm) =>
     let (s, e) := v.matchSpan pm
+    v.regexSearchAt r h.val pos.val = .Ok (some (s, e)) ∧
     pos.val ≤ s.val ∧ s.val ≤ e.val ∧ e.val ≤ h.val.length ∧
-    v.regexMatchesAt r h.val pos.val (s, e) ∧
+    v.locsPopulated cl' ∧
     v.locsGet cl' 0#usize = some (s, e) ∧
+    (∀ i, v.locsGet cl' i = v.regexSearchGroupsAt r h.val pos.val i) ∧
     (∀ i gs ge, v.locsGet cl' i = some (gs, ge) → gs.val ≤ ge.val ∧ ge.val ≤ h.val.length)
-  | .Err _ => True
+  | .Err pe =>
+    v.regexSearchAt r h.val pos.val = .Err (v.errStr pe) ∧
+    StringRepresentable (v.errStr pe)
 
-/-- Semantic consistency invariants of a `Pcre2ApiViews` engine interpretation:
-1. Effective JIT / custom stack propagation from `regexBuild` (mandatory `.always`
-   implies `jitActive = true`; `.never` implies `jitActive = false`);
-2. Empty-pattern sentinel `"[^\\S\\s]"` never matches any haystack;
-3. Positive capture counts (`≥ 1`), `capture_names` length and group-0 `none`,
-   all stored names representable, and compatible `locsLen = capturesLen`;
-4. Out-of-range `locsGet` returns `none`, and every present span is ordered;
-5. In-bounds `find_at`, `captures_read_at` (with group-0 overall match on
-   success and `locsCompat` preservation across all outcomes), and non-overlapping
-   `find_iter` streams. -/
-def Pcre2EngineInvariants {RB R PM CL Iter Err : Type}
-    (v : Pcre2ApiViews RB R PM CL Iter Err) : Prop :=
-  (∀ cfg pat r, v.regexBuild cfg pat = .Ok r →
-    (cfg.jit = .never → v.regexJitActive r = false) ∧
-    (cfg.jit = .always → v.regexJitActive r = true) ∧
-    v.regexMaxJitStack r = cfg.max_jit_stack_size ∧
-    (pat = "[^\\S\\s]" → ∀ h pos sp, ¬ v.regexMatchesAt r h pos sp)) ∧
+/-- Option-sensitive PCRE2 compilation laws connecting `caseless`, `dotall`,
+`extended`, `multi_line`, `crlf`, `ucp`, `utf` (`effectiveUtf`), and the
+never-match sentinel `"[^\\S\\s]"` to `regexSearchAt` and `regexCaptureNames`. -/
+def Pcre2OptionSemantics {RB RBase R PM CL Iter Err : Type}
+    (v : Pcre2ApiViews RB RBase R PM CL Iter Err) : Prop :=
+  -- 1. Empty-pattern sentinel always compiles, has 1 unnamed group, never matches
+  (∀ opts, ∃ base, v.compileBase opts "[^\\S\\s]" = .Ok base ∧
+    let r := v.finalizeRegex base false none
+    v.regexCaptureNames r = [none] ∧
+    ∀ hay pos, pos ≤ hay.length → v.regexSearchAt r hay pos = .Ok none) ∧
+  -- 2. Caseless sensitivity on "a" vs "A"
+  (∀ opts, ∃ base, v.compileBase opts "a" = .Ok base ∧
+    let r := v.finalizeRegex base false none
+    v.regexSearchAt r [65#u8] 0 =
+      if opts.caseless then .Ok (some (0#usize, 1#usize)) else .Ok none) ∧
+  -- 3. Dotall & effectiveUtf sensitivity on "."
+  (∀ opts, ∃ base, v.compileBase opts "." = .Ok base ∧
+    let r := v.finalizeRegex base false none
+    v.regexSearchAt r [10#u8] 0 =
+      (if opts.dotall then .Ok (some (0#usize, 1#usize)) else .Ok none) ∧
+    v.regexSearchAt r [0xCE#u8, 0xB2#u8] 0 =
+      if opts.effectiveUtf then .Ok (some (0#usize, 2#usize))
+      else .Ok (some (0#usize, 1#usize))) ∧
+  -- 4. Extended mode sensitivity on "a b"
+  (∀ opts, ∃ base, v.compileBase opts "a b" = .Ok base ∧
+    let r := v.finalizeRegex base false none
+    v.regexSearchAt r [97#u8, 98#u8] 0 =
+      if opts.extended then .Ok (some (0#usize, 2#usize)) else .Ok none) ∧
+  -- 5. Multi-line sensitivity on "^abc$"
+  (∀ opts, ∃ base, v.compileBase opts "^abc$" = .Ok base ∧
+    let r := v.finalizeRegex base false none
+    v.regexSearchAt r [120#u8, 10#u8, 97#u8, 98#u8, 99#u8, 10#u8, 121#u8] 0 =
+      if opts.multi_line then .Ok (some (2#usize, 5#usize)) else .Ok none) ∧
+  -- 6. CRLF sensitivity on "a$" with multi_line = true
+  (∀ opts, opts.multi_line = true → ∃ base, v.compileBase opts "a$" = .Ok base ∧
+    let r := v.finalizeRegex base false none
+    v.regexSearchAt r [97#u8, 13#u8, 10#u8] 0 =
+      if opts.crlf then .Ok (some (0#usize, 1#usize)) else .Ok none) ∧
+  -- 7. UCP sensitivity on "\w" over UTF-8 "β"
+  (∀ opts, ∃ base, v.compileBase opts "\\w" = .Ok base ∧
+    let r := v.finalizeRegex base false none
+    v.regexSearchAt r [0xCE#u8, 0xB2#u8] 0 =
+      if opts.ucp then .Ok (some (0#usize, 2#usize)) else .Ok none) ∧
+  -- 8. Escaped literal "\\." matches '.' only, not 'a'
+  (∀ opts, ∃ base, v.compileBase opts (pcre2Escape ".") = .Ok base ∧
+    let r := v.finalizeRegex base false none
+    v.regexSearchAt r [46#u8] 0 = .Ok (some (0#usize, 1#usize)) ∧
+    v.regexSearchAt r [97#u8] 0 = .Ok none)
+
+/-- Single authoritative semantic consistency invariants of a `Pcre2ApiViews`
+engine interpretation:
+1. Factored compilation (`regexBuild = pcre2BuildFromParts`), with `finalizeRegex`
+   setting `jitActive`/`maxJitStack` without altering search or capture views;
+2. Complete option-sensitive semantics (`Pcre2OptionSemantics`);
+3. Representable error messages (`StringRepresentable (v.errStr pe)`);
+4. In-bounds ordered `regexSearchAt` and consistent `regexSearchGroupsAt`
+   (group 0 = overall match, all participating groups in-bounds and ordered,
+   out-of-range groups `none`);
+5. Unified `find_at`, `captures_read_at`, and `find_iter = pcre2IterStreamFromSearch`;
+6. Positive capture counts (`≥ 1`), `capture_names` length and group-0 `none`,
+   all stored names representable, fresh unpopulated `regexNewLocs` with
+   `locsCompat`, and `locsPopulated` guaranteeing ordered in-bounds `locsGet`. -/
+def Pcre2EngineInvariants {RB RBase R PM CL Iter Err : Type}
+    (v : Pcre2ApiViews RB RBase R PM CL Iter Err) : Prop :=
+  (∀ cfg pat, v.regexBuild cfg pat = pcre2BuildFromParts v cfg pat) ∧
+  (∀ base jit maxStack,
+    let r := v.finalizeRegex base jit maxStack
+    v.regexJitActive r = jit ∧
+    v.regexMaxJitStack r = maxStack ∧
+    v.regexCaptureNames r = v.regexCaptureNames (v.finalizeRegex base false none) ∧
+    v.regexCapturesLen r = v.regexCapturesLen (v.finalizeRegex base false none) ∧
+    (∀ hay pos, v.regexSearchAt r hay pos =
+      v.regexSearchAt (v.finalizeRegex base false none) hay pos) ∧
+    (∀ hay pos i, v.regexSearchGroupsAt r hay pos i =
+      v.regexSearchGroupsAt (v.finalizeRegex base false none) hay pos i)) ∧
+  Pcre2OptionSemantics v ∧
+  (∀ pe, StringRepresentable (v.errStr pe)) ∧
   (∀ m, (v.matchSpan m).1.val ≤ (v.matchSpan m).2.val) ∧
+  (∀ r hay pos s e, pos ≤ hay.length → v.regexSearchAt r hay pos = .Ok (some (s, e)) →
+    pos ≤ s.val ∧ s.val ≤ e.val ∧ e.val ≤ hay.length ∧
+    v.regexSearchGroupsAt r hay pos 0#usize = some (s, e) ∧
+    (∀ i gs ge, v.regexSearchGroupsAt r hay pos i = some (gs, ge) →
+      i.val < (v.regexCapturesLen r).val ∧ gs.val ≤ ge.val ∧ ge.val ≤ hay.length)) ∧
   (∀ r, 1 ≤ (v.regexCapturesLen r).val ∧
     (v.regexCaptureNames r).length = (v.regexCapturesLen r).val ∧
     (v.regexCaptureNames r).head? = some none ∧
     (∀ nm, some nm ∈ v.regexCaptureNames r → StringRepresentable nm) ∧
-    v.locsCompat r (v.regexNewLocs r)) ∧
+    v.locsCompat r (v.regexNewLocs r) ∧
+    ¬ v.locsPopulated (v.regexNewLocs r)) ∧
   (∀ r cl, v.locsCompat r cl → v.locsLen cl = v.regexCapturesLen r) ∧
   (∀ cl i, i.val ≥ (v.locsLen cl).val → v.locsGet cl i = none) ∧
-  (∀ cl i s e, v.locsGet cl i = some (s, e) → s.val ≤ e.val) ∧
+  (∀ cl, v.locsPopulated cl → ∀ i s e, v.locsGet cl i = some (s, e) → s.val ≤ e.val) ∧
   (∀ r h pos, pos.val ≤ h.val.length → Pcre2FindAtPost v r h pos (v.regexFindAt r h pos)) ∧
-  (∀ r h, Pcre2IterStreamValid h.val.length (v.regexFindIter r h) none) ∧
+  (∀ r h, v.regexFindIter r h = pcre2IterStreamFromSearch (v.regexSearchAt r) h.val) ∧
   (∀ r cl h pos, pos.val ≤ h.val.length → v.locsCompat r cl →
     let (res, cl') := v.regexCapturesReadAt r cl h pos
     Pcre2CapturesReadAtPost v r h pos res cl')
+
+/-- Derived lemma: under `Pcre2EngineInvariants`, any regex compiled from the
+sentinel `"[^\\S\\s]"` never matches and yields the empty `.done` iterator stream. -/
+theorem pcre2EngineInvariants_sentinel_done {RB RBase R PM CL Iter Err : Type}
+    (v : Pcre2ApiViews RB RBase R PM CL Iter Err) (h_inv : Pcre2EngineInvariants v)
+    (cfg : Pcre2BuilderConfig) (r : R) (hbuild : v.regexBuild cfg "[^\\S\\s]" = .Ok r) :
+    (∀ hay pos, pos ≤ hay.length → v.regexSearchAt r hay pos = .Ok none) ∧
+    (∀ h : Slice U8, v.regexFindIter r h = .done) := by
+  rcases h_inv with ⟨hparts, hfin, hopt, _, _, _, _, _, _, _, _, hiter, _⟩
+  rcases hopt.1 cfg.matchOpts with ⟨base0, hcb0, _, hnone0⟩
+  rw [hparts] at hbuild
+  unfold pcre2BuildFromParts at hbuild
+  rw [hcb0] at hbuild
+  have hsearch : ∀ hay pos, pos ≤ hay.length → v.regexSearchAt r hay pos = .Ok none := by
+    intro hay pos hpos
+    cases h_jit : cfg.jit with
+    | never =>
+      simp only [h_jit] at hbuild
+      injection hbuild with hr; subst hr
+      rw [(hfin base0 false cfg.max_jit_stack_size).2.2.2.2.1 hay pos]
+      exact hnone0 hay pos hpos
+    | always =>
+      simp only [h_jit] at hbuild
+      cases hj : v.jitCompile base0 with
+      | Err _ => simp [hj] at hbuild
+      | Ok u =>
+        cases u
+        simp only [hj] at hbuild
+        injection hbuild with hr; subst hr
+        rw [(hfin base0 true cfg.max_jit_stack_size).2.2.2.2.1 hay pos]
+        exact hnone0 hay pos hpos
+    | attempt =>
+      simp only [h_jit] at hbuild
+      cases hj : v.jitCompile base0 with
+      | Err _ =>
+        simp only [hj] at hbuild
+        injection hbuild with hr; subst hr
+        rw [(hfin base0 false cfg.max_jit_stack_size).2.2.2.2.1 hay pos]
+        exact hnone0 hay pos hpos
+      | Ok u =>
+        cases u
+        simp only [hj] at hbuild
+        injection hbuild with hr; subst hr
+        rw [(hfin base0 true cfg.max_jit_stack_size).2.2.2.2.1 hay pos]
+        exact hnone0 hay pos hpos
+  refine ⟨hsearch, fun h => ?_⟩
+  rw [hiter r h]
+  exact pcre2IterStreamFromSearch_never_matches (v.regexSearchAt r) h.val (hsearch h.val)
 
 /-- Operation-level model for `RegexBuilder::new`. -/
 def Pcre2BuilderNewModel {RB : Type} (builderCfg : RB → Pcre2BuilderConfig)
@@ -1016,12 +1218,13 @@ def Pcre2BuilderSetterModel {RB A : Type} (builderCfg : RB → Pcre2BuilderConfi
     fSet rb arg ⦃ ((rb', back) : RB × (RB → RB)) =>
       builderCfg (back rb') = upd (builderCfg rb) arg ⦄
 
-/-- Operation-level model for `pcre2::ffi::escape`. -/
-def Pcre2EscapeModel (escapeFn : String → String) (fEscape : Str → Result String) : Prop :=
+/-- Exact operation-level model for `pcre2::ffi::escape` using `pcre2Escape`
+(no arbitrary identity-permitting function parameter). -/
+def Pcre2EscapeModel (fEscape : Str → Result String) : Prop :=
   ∀ (s : Str) (str : String),
     StrRepresentable s str →
-    StringRepresentable (escapeFn str) →
-    fEscape s ⦃ (r : String) => r = escapeFn str ⦄
+    StringRepresentable (pcre2Escape str) →
+    fEscape s ⦃ (r : String) => r = pcre2Escape str ⦄
 
 /-- Operation-level model for `RegexBuilder::build`. -/
 def Pcre2BuildModel {RB R Err : Type} (builderCfg : RB → Pcre2BuilderConfig)
@@ -1032,9 +1235,11 @@ def Pcre2BuildModel {RB R Err : Type} (builderCfg : RB → Pcre2BuilderConfig)
     fBuild rb pat ⦃ (res : core.result.Result R Err) =>
       res = regexBuild (builderCfg rb) patStr ⦄
 
-/-- Operation-level model for `ToString::to_string` on `pcre2::error::Error`. -/
+/-- Operation-level model for `ToString::to_string` on `pcre2::error::Error`
+(guaranteeing `StringRepresentable (errStr e)` for downstream `Error::clone`). -/
 def Pcre2ErrToStringModel {Err : Type} (errStr : Err → String)
     (fErrToStr : Err → Result String) : Prop :=
+  (∀ e, StringRepresentable (errStr e)) ∧
   ∀ (e : Err), fErrToStr e ⦃ (s : String) => s = errStr e ⦄
 
 /-- Operation-level model for `Regex::capture_names`. -/
@@ -1048,19 +1253,17 @@ def Pcre2CapturesLenModel {R : Type} (regexCapturesLen : R → Usize)
   (∀ r, 1 ≤ (regexCapturesLen r).val) ∧
   (∀ (r : R), fCapLen r ⦃ (n : Usize) => n = regexCapturesLen r ⦄)
 
-/-- Operation-level model for `Regex::capture_locations` (returns compatible
-locations when JIT stack allocation is valid; panics on active JIT with
-`max_jit_stack_size = Some(0)`). -/
-def Pcre2CaptureLocsModel {R CL : Type}
-    (regexJitActive : R → Bool) (regexMaxJitStack : R → Option Usize)
-    (regexNewLocs : R → CL) (locsCompat : R → CL → Prop)
-    (locsLen : CL → Usize) (regexCapturesLen : R → Usize)
+/-- Operation-level model for `Regex::capture_locations`:
+allocates fresh unpopulated compatible locations when `JitStackAllocValid` holds
+(assuming non-OOM host memory), and panics deterministically whenever
+`¬ JitStackAllocValid` (both `Some(0)` and `Some(m)` with `m > Usize.max - 8192`
+on active JIT). -/
+def Pcre2CaptureLocsModel {RB RBase R PM CL Iter Err : Type}
+    (v : Pcre2ApiViews RB RBase R PM CL Iter Err)
     (fCapLocs : R → Result CL) : Prop :=
-  (∀ r, locsCompat r (regexNewLocs r) ∧ locsLen (regexNewLocs r) = regexCapturesLen r ∧
-    1 ≤ (regexCapturesLen r).val) ∧
-  (∀ (r : R), JitStackAllocValid (regexJitActive r) (regexMaxJitStack r) →
-    fCapLocs r ⦃ (cl : CL) => cl = regexNewLocs r ⦄) ∧
-  (∀ (r : R), regexJitActive r = true → regexMaxJitStack r = some 0#usize →
+  (∀ (r : R), JitStackAllocValid (v.regexJitActive r) (v.regexMaxJitStack r) →
+    fCapLocs r ⦃ (cl : CL) => cl = v.regexNewLocs r ⦄) ∧
+  (∀ (r : R), ¬ JitStackAllocValid (v.regexJitActive r) (v.regexMaxJitStack r) →
     fCapLocs r = fail .panic)
 
 /-- Operation-level model for `pcre2::bytes::Match::{start, end}`. -/
@@ -1070,30 +1273,38 @@ def Pcre2MatchSpanModel {PM : Type} (matchSpan : PM → Usize × Usize)
   (∀ (m : PM), fStart m ⦃ (s : Usize) => s = (matchSpan m).1 ⦄) ∧
   (∀ (m : PM), fEnd m ⦃ (e : Usize) => e = (matchSpan m).2 ⦄)
 
-/-- Operation-level model for `Regex::find_at` (valid `pos ≤ haystack.length`
-and valid JIT stack returns `regexFindAt`; out-of-bounds `pos > haystack.length`
-panics matching `pcre2 0.2.11`). -/
-def Pcre2FindAtModel {RB R PM CL Iter Err : Type}
-    (v : Pcre2ApiViews RB R PM CL Iter Err)
+/-- Operation-level model for `Regex::find_at`:
+returns `regexFindAt` on valid offset `pos ≤ haystack.length` and valid JIT
+stack allocation `JitStackAllocValid`; panics deterministically on out-of-bounds
+`pos > haystack.length` OR invalid active-JIT stack (`¬ JitStackAllocValid`,
+since `find_at` acquires `MatchData` from the pool). -/
+def Pcre2FindAtModel {RB RBase R PM CL Iter Err : Type}
+    (v : Pcre2ApiViews RB RBase R PM CL Iter Err)
     (fFindAt : R → Slice U8 → Usize → Result (core.result.Result (Option PM) Err)) : Prop :=
   (∀ (r : R) (h : Slice U8) (pos : Usize),
     pos.val ≤ h.val.length →
     JitStackAllocValid (v.regexJitActive r) (v.regexMaxJitStack r) →
     fFindAt r h pos ⦃ (res : core.result.Result (Option PM) Err) =>
-      res = v.regexFindAt r h pos ∧ Pcre2FindAtPost v r h pos res ⦄) ∧
+      res = v.regexFindAt r h pos ⦄) ∧
   (∀ (r : R) (h : Slice U8) (pos : Usize),
-    pos.val > h.val.length → fFindAt r h pos = fail .panic)
+    pos.val > h.val.length → fFindAt r h pos = fail .panic) ∧
+  (∀ (r : R) (h : Slice U8) (pos : Usize),
+    ¬ JitStackAllocValid (v.regexJitActive r) (v.regexMaxJitStack r) →
+    fFindAt r h pos = fail .panic)
 
 /-- Operation-level model for `Regex::find_iter` + `Matches::next`:
-no post-error progress requirement (`Pcre2IterStream.err`). -/
-def Pcre2FindIterModel {RB R PM CL Iter Err : Type}
-    (v : Pcre2ApiViews RB R PM CL Iter Err)
+panics deterministically on `¬ JitStackAllocValid` (since `find_iter` acquires
+`MatchData` from the pool); no post-error progress required on `Pcre2IterStream.err`. -/
+def Pcre2FindIterModel {RB RBase R PM CL Iter Err : Type}
+    (v : Pcre2ApiViews RB RBase R PM CL Iter Err)
     (fFindIter : R → Slice U8 → Result Iter)
     (fIterNext : Iter → Result (Option (core.result.Result PM Err) × Iter)) : Prop :=
-  (∀ r h, Pcre2IterStreamValid h.val.length (v.regexFindIter r h) none) ∧
   (∀ (r : R) (h : Slice U8),
     JitStackAllocValid (v.regexJitActive r) (v.regexMaxJitStack r) →
     fFindIter r h ⦃ (it : Iter) => v.iterStream it = v.regexFindIter r h ⦄) ∧
+  (∀ (r : R) (h : Slice U8),
+    ¬ JitStackAllocValid (v.regexJitActive r) (v.regexMaxJitStack r) →
+    fFindIter r h = fail .panic) ∧
   (∀ (it : Iter),
     fIterNext it ⦃ ((o, it') : Option (core.result.Result PM Err) × Iter) =>
       match v.iterStream it with
@@ -1103,33 +1314,34 @@ def Pcre2FindIterModel {RB R PM CL Iter Err : Type}
         ∃ pm, o = some (.Ok pm) ∧ v.matchSpan pm = sp ∧ v.iterStream it' = rest ⦄)
 
 /-- Operation-level model for `Regex::captures_read_at`:
-requires `pos ≤ haystack.length`, `locsCompat r cl`, and valid JIT stack on
-returning paths; preserves `locsCompat` across all outcomes; populates group 0
-on `.Ok (some pm)`; panics on out-of-bounds `pos > haystack.length`. -/
-def Pcre2CapturesReadAtModel {RB R PM CL Iter Err : Type}
-    (v : Pcre2ApiViews RB R PM CL Iter Err)
+reuses existing caller-owned compatible `CaptureLocations` (`locsCompat r cl`)
+without allocating new `MatchData` (hence requires NO fresh JIT stack
+allocation); panics on out-of-bounds `pos > haystack.length`. -/
+def Pcre2CapturesReadAtModel {RB RBase R PM CL Iter Err : Type}
+    (v : Pcre2ApiViews RB RBase R PM CL Iter Err)
     (fCapReadAt : R → CL → Slice U8 → Usize →
       Result (core.result.Result (Option PM) Err × CL)) : Prop :=
   (∀ (r : R) (cl : CL) (h : Slice U8) (pos : Usize),
     pos.val ≤ h.val.length →
     v.locsCompat r cl →
-    JitStackAllocValid (v.regexJitActive r) (v.regexMaxJitStack r) →
     fCapReadAt r cl h pos ⦃ ((res, cl') : core.result.Result (Option PM) Err × CL) =>
-      (res, cl') = v.regexCapturesReadAt r cl h pos ∧
-      Pcre2CapturesReadAtPost v r h pos res cl' ⦄) ∧
+      (res, cl') = v.regexCapturesReadAt r cl h pos ⦄) ∧
   (∀ (r : R) (cl : CL) (h : Slice U8) (pos : Usize),
     pos.val > h.val.length → fCapReadAt r cl h pos = fail .panic)
 
-/-- Operation-level model for `Regex::clone`. -/
-def Pcre2RegexCloneModel {RB R PM CL Iter Err : Type}
-    (v : Pcre2ApiViews RB R PM CL Iter Err)
+/-- Operation-level model for `Regex::clone`:
+preserves JIT/stack settings, capture metadata, unified search & group views
+(hence `find_at`, `captures_read_at`, and `find_iter`), and `locsCompat`. -/
+def Pcre2RegexCloneModel {RB RBase R PM CL Iter Err : Type}
+    (v : Pcre2ApiViews RB RBase R PM CL Iter Err)
     (fCloneR : R → Result R) : Prop :=
   ∀ (r : R), fCloneR r ⦃ (r' : R) =>
     v.regexJitActive r' = v.regexJitActive r ∧
     v.regexMaxJitStack r' = v.regexMaxJitStack r ∧
     v.regexCapturesLen r' = v.regexCapturesLen r ∧
     v.regexCaptureNames r' = v.regexCaptureNames r ∧
-    (∀ h pos sp, v.regexMatchesAt r' h pos sp ↔ v.regexMatchesAt r h pos sp) ∧
+    (∀ hay pos, v.regexSearchAt r' hay pos = v.regexSearchAt r hay pos) ∧
+    (∀ hay pos i, v.regexSearchGroupsAt r' hay pos i = v.regexSearchGroupsAt r hay pos i) ∧
     (∀ cl, v.locsCompat r' cl ↔ v.locsCompat r cl) ⦄
 
 /-- Operation-level model for `CaptureLocations::len`. -/
@@ -1137,13 +1349,19 @@ def Pcre2LocsLenModel {CL : Type} (locsLen : CL → Usize)
     (fLocsLen : CL → Result Usize) : Prop :=
   ∀ (cl : CL), fLocsLen cl ⦃ (n : Usize) => n = locsLen cl ⦄
 
-/-- Operation-level model for `CaptureLocations::get`. -/
+/-- Operation-level model for `CaptureLocations::get`:
+- Out-of-bounds (`i ≥ locsLen cl`) ALWAYS returns `none` (even on unpopulated
+  storage, matching `pcre2 0.2.11`'s checked indexing);
+- On populated storage (`locsPopulated cl`), returns `locsGet cl i` where every
+  present pair `(s, e)` satisfies `s ≤ e`. -/
 def Pcre2LocsGetModel {CL : Type} (locsLen : CL → Usize)
+    (locsPopulated : CL → Prop)
     (locsGet : CL → Usize → Option (Usize × Usize))
     (fLocsGet : CL → Usize → Result (Option (Usize × Usize))) : Prop :=
   (∀ cl i, i.val ≥ (locsLen cl).val → locsGet cl i = none) ∧
-  (∀ cl i s e, locsGet cl i = some (s, e) → s.val ≤ e.val) ∧
+  (∀ cl, locsPopulated cl → ∀ i s e, locsGet cl i = some (s, e) → s.val ≤ e.val) ∧
   (∀ (cl : CL) (i : Usize),
+    i.val ≥ (locsLen cl).val ∨ locsPopulated cl →
     fLocsGet cl i ⦃ (res : Option (Usize × Usize)) =>
       res = locsGet cl i ∧
       (i.val ≥ (locsLen cl).val → res = none) ∧
@@ -1151,20 +1369,23 @@ def Pcre2LocsGetModel {CL : Type} (locsLen : CL → Usize)
       | none => True
       | some (s, e) => s.val ≤ e.val ⦄)
 
-/-- Operation-level model for `CaptureLocations::clone`. -/
+/-- Operation-level model for `CaptureLocations::clone` matching `pcre2 0.2.11`:
+clones the compiled `Code` handle and allocates FRESH unpopulated `MatchData`
+(preserving `locsLen` and `locsCompat`, establishing `¬ locsPopulated cl'`, and
+NEVER promising preservation of prior ovector offsets). -/
 def Pcre2LocsCloneModel {R CL : Type}
-    (locsCompat : R → CL → Prop) (locsLen : CL → Usize)
-    (locsGet : CL → Usize → Option (Usize × Usize))
+    (locsCompat : R → CL → Prop) (locsPopulated : CL → Prop) (locsLen : CL → Usize)
     (fCloneCL : CL → Result CL) : Prop :=
   ∀ (cl : CL), fCloneCL cl ⦃ (cl' : CL) =>
     locsLen cl' = locsLen cl ∧
-    (∀ i, locsGet cl' i = locsGet cl i) ∧
+    ¬ locsPopulated cl' ∧
     (∀ r, locsCompat r cl' ↔ locsCompat r cl) ⦄
 
 /-- Shared compilation postcondition across `build_many`, `build`, and
-`RegexMatcher::new`. -/
-def CompilationResultSpec {RB PM CL Iter Err : Type}
-    (v : Pcre2ApiViews RB Pcre2Regex PM CL Iter Err)
+`RegexMatcher::new`, exposing factored compilation, JIT outcome, representable
+error messages, and capture-name lookup. -/
+def CompilationResultSpec {RB RBase PM CL Iter Err : Type}
+    (v : Pcre2ApiViews RB RBase Pcre2Regex PM CL Iter Err)
     (mapView : CaptureNameMap → String → Option Usize)
     (effCfg : Pcre2BuilderConfig) (finalPat : String)
     (res : core.result.Result matcher.RegexMatcher error.Error) : Prop :=
@@ -1177,12 +1398,13 @@ def CompilationResultSpec {RB PM CL Iter Err : Type}
     ∀ k, mapView rm.names k = buildCaptureNamesSpec (v.regexCaptureNames rm.regex) k
   | .Err err =>
     ∃ pe, v.regexBuild effCfg finalPat = .Err pe ∧
-      err = { kind := .Regex (v.errStr pe) }
+      err = { kind := .Regex (v.errStr pe) } ∧
+      StringRepresentable (v.errStr pe)
 
 /-- Full bundled `pcre2` external model assembling all factored operation-level
 models and `Pcre2EngineInvariants`. -/
-def Pcre2ExternalModel {RB R PM CL Iter Err : Type}
-    (v : Pcre2ApiViews RB R PM CL Iter Err)
+def Pcre2ExternalModel {RB RBase R PM CL Iter Err : Type}
+    (v : Pcre2ApiViews RB RBase R PM CL Iter Err)
     (fNew : Result RB)
     (fCloneRB : RB → Result RB)
     (fCaseless fDotall fExtended fMultiLine fCrlf fUcp fUtf fJit fJitAvail :
@@ -1222,7 +1444,7 @@ def Pcre2ExternalModel {RB R PM CL Iter Err : Type}
     (fun c b => { c with max_jit_stack_size := b }) fMaxJit ∧
   Pcre2BuildModel v.builderCfg v.regexBuild fBuild ∧
   Pcre2ErrToStringModel v.errStr fErrToStr ∧
-  Pcre2EscapeModel v.escapeFn fEscape ∧
+  Pcre2EscapeModel fEscape ∧
   Pcre2RegexCloneModel v fCloneR ∧
   Pcre2MatchSpanModel v.matchSpan fMatchStart fMatchEnd ∧
   Pcre2FindAtModel v fFindAt ∧
@@ -1230,18 +1452,18 @@ def Pcre2ExternalModel {RB R PM CL Iter Err : Type}
   Pcre2CapturesReadAtModel v fCapReadAt ∧
   Pcre2CaptureNamesModel v.regexCaptureNames fCapNames ∧
   Pcre2CapturesLenModel v.regexCapturesLen fCapLen ∧
-  Pcre2CaptureLocsModel v.regexJitActive v.regexMaxJitStack v.regexNewLocs
-    v.locsCompat v.locsLen v.regexCapturesLen fCapLocs ∧
+  Pcre2CaptureLocsModel v fCapLocs ∧
   Pcre2LocsLenModel v.locsLen fLocsLen ∧
-  Pcre2LocsGetModel v.locsLen v.locsGet fLocsGet ∧
-  Pcre2LocsCloneModel v.locsCompat v.locsLen v.locsGet fCloneCL
+  Pcre2LocsGetModel v.locsLen v.locsPopulated v.locsGet fLocsGet ∧
+  Pcre2LocsCloneModel v.locsCompat v.locsPopulated v.locsLen fCloneCL
 
 open grep_pcre2.pcre2.bytes grep_pcre2.pcre2.ffi in
 /-- Zero-parameter external contract (`ext-grep_pcre2-pcre2`): bundles all
-`pcre2` builder, compilation, error-rendering, search, iterator, capture, and
-clone contracts under shared UTF-8 semantics (`stringUtf8Bytes` / `strToString`). -/
+`pcre2` builder, compilation, error-rendering, escaping, search, iterator,
+capture, and clone contracts under shared `Specs.Utf8` semantics. -/
 def GrepPcre2ExternalContract : Prop :=
-  ∃ v : Pcre2ApiViews Pcre2RB Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err,
+  ∃ (RBase : Type)
+    (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err),
     Pcre2ExternalModel v
       RegexBuilder.new pcre2RBClone
       RegexBuilder.caseless RegexBuilder.dotall RegexBuilder.extended
@@ -1253,355 +1475,370 @@ def GrepPcre2ExternalContract : Prop :=
       Regex.captures_read_at Regex.capture_names Regex.captures_len
       Regex.capture_locations CaptureLocations.len CaptureLocations.get pcre2LocsClone
 
-/-! ## Boundary Projection Lemmas (caller obtains theorem premises from contracts) -/
+/-! ## Complete Boundary Projection Lemma (retaining ALL caller premises) -/
 
-open grep_pcre2.pcre2.bytes grep_pcre2.core.char.methods grep_pcre2.core.hint in
-open grep_pcre2.core.option in
-/-- Unpacking `GrepPcre2ExternalContract`, `GrepPcre2HashMapContract`,
-`GrepPcre2AllocContract`, `GrepPcre2CoreContract`, and the remaining zero-parameter
-boundary contracts yields compatible shared premises (sharing the canonical
-UTF-8 codec without existential view mismatch) for every `grep_pcre2` theorem. -/
-theorem grepPcre2Contracts_project_build_and_search
+open grep_pcre2.pcre2.bytes grep_pcre2.pcre2.ffi grep_pcre2.core.char.methods in
+open grep_pcre2.core.hint grep_pcre2.core.option in
+/-- Unpacking all zero-parameter boundary contracts yields the COMPLETE shared
+premise bundle for every `grep_pcre2` theorem without discarding any operation
+model or view. -/
+theorem grepPcre2Contracts_project_all
     (h_pcre2 : GrepPcre2ExternalContract)
     (h_hm : GrepPcre2HashMapContract)
     (h_alloc : GrepPcre2AllocContract)
     (h_core : GrepPcre2CoreContract)
+    (h_chars : AeneasStrCharsNextContract)
     (h_match : GrepPcre2MatcherMatchContract) :
-    ∃ (v : Pcre2ApiViews Pcre2RB Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+    ∃ (RBase : Type)
+      (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
       (mapView : CaptureNameMap → String → Option Usize)
       (fmtOut : String)
       (isUpper : Char → Bool)
       (mkMatch : Usize → Usize → ConsumerMatch)
       (matchRange : ConsumerMatch → Usize × Usize),
-      Pcre2EngineInvariants v ∧
-      Pcre2BuildModel v.builderCfg v.regexBuild RegexBuilder.build ∧
-      Pcre2ErrToStringModel v.errStr pcre2ErrToString ∧
-      Pcre2FindAtModel v Regex.find_at ∧
-      Pcre2CapturesReadAtModel v Regex.captures_read_at ∧
-      Pcre2FindIterModel v Regex.find_iter pcre2MatchesNext ∧
+      Pcre2ExternalModel v
+        RegexBuilder.new pcre2RBClone
+        RegexBuilder.caseless RegexBuilder.dotall RegexBuilder.extended
+        RegexBuilder.multi_line RegexBuilder.crlf RegexBuilder.ucp
+        RegexBuilder.utf RegexBuilder.jit RegexBuilder.jit_if_available
+        RegexBuilder.max_jit_stack_size RegexBuilder.build
+        pcre2ErrToString escape pcre2RegexClone Match.start Match.end
+        Regex.find_at Regex.find_iter pcre2MatchesNext
+        Regex.captures_read_at Regex.capture_names Regex.captures_len
+        Regex.capture_locations CaptureLocations.len CaptureLocations.get pcre2LocsClone ∧
       HashMapModel mapView pcre2HashMapNew pcre2HashMapInsert pcre2HashMapGet pcre2HashMapClone ∧
       GrepPcre2AllocOpsModel fmtOut pcre2StrDeref pcre2StrClone pcre2SliceJoin
         pcre2ToStrFromStr pcre2ToStrFromString alloc.fmt.format ∧
-      GrepPcre2CoreModel isUpper Char.is_uppercase must_use OptionShared0T.copied strCharsNext ∧
+      GrepPcre2CoreModel isUpper Char.is_uppercase must_use OptionShared0T.copied ∧
+      StrCharsNextModel strCharsNext ∧
       GrepPcre2MatchModel mkMatch matchRange consumerMatchNew := by
-  rcases h_pcre2 with ⟨v, hp⟩
+  rcases h_pcre2 with ⟨RBase, v, hp⟩
   rcases h_hm with ⟨mapView, hhm⟩
   rcases h_alloc with ⟨fmtOut, halloc⟩
   rcases h_core with ⟨isUpper, hcore⟩
   rcases h_match with ⟨mkMatch, matchRange, hmat⟩
-  exact ⟨v, mapView, fmtOut, isUpper, mkMatch, matchRange,
-    hp.1, hp.2.2.2.2.2.2.2.2.2.2.2.2.2.1, hp.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
-    hp.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
-    hp.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
-    hp.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
-    hhm, halloc, hcore, hmat⟩
+  exact ⟨RBase, v, mapView, fmtOut, isUpper, mkMatch, matchRange,
+    hp, hhm, halloc, hcore, h_chars, hmat⟩
 
-/-! ## Concrete Non-Trivial Joint Returning Witnesses & Behavioral Checkpoints -/
+/-! ## Concrete Option-Sensitive Joint Returning Witnesses & Checkpoints -/
 
-/-- Concrete single-byte PCRE2 toy engine for joint witnesses:
-- Supports two patterns: `"[^\\S\\s]"` (matches nothing) and `"a"` (matches
-  byte `97#u8` with 2 capture groups: group 0 overall + named group 1 `"g"`).
-- Models a no-JIT host: `.always` fails compilation with `"JIT unavailable"`,
-  while `.attempt` falls back (`jitActive := false`) and succeeds, and a
-  separate `jitActive := true` regex value witnesses the `Some 0` stack panic. -/
+/-- Compiled base regex in the concrete option-sensitive toy engine:
+stores the pattern string and its effective `Pcre2MatchOpts`. -/
+structure ToyBase where
+  pat : String
+  opts : Pcre2MatchOpts
+  deriving DecidableEq
+
+/-- Concrete compiled regex in the option-sensitive toy engine. -/
 structure ToyRegex where
-  matchesA : Bool
+  base : ToyBase
   jitActive : Bool
   maxJitStack : Option Usize
   deriving DecidableEq
 
-/-- Concrete `CaptureLocations` storing `numGroups` slots (1 or 2) and an
-optional last matched span `(s, e)`. -/
+/-- Concrete `CaptureLocations` storing `numGroups` slots, explicit `populated`
+flag (false on `new_captures` and `clone`, true only after a successful
+`captures_read_at`), and optional matched span. -/
 structure ToyLocs where
   numGroups : Usize
+  populated : Bool
   span : Option (Usize × Usize)
   deriving DecidableEq
 
-/-- Find earliest byte `'a'` (`97#u8`) at or after `pos` in `hay`. -/
-def toyFindByteA (hay : List U8) (pos : Nat) : Option (Usize × Usize) :=
-  match findByteIdx 97#u8 (hay.drop pos) with
-  | none => none
-  | some rel =>
-    let s := pos + rel
-    if hs : s + 1 ≤ Usize.max then
-      have hs1 : s < 2 ^ UScalarTy.Usize.numBits := by scalar_tac
-      have hs2 : s + 1 < 2 ^ UScalarTy.Usize.numBits := by scalar_tac
-      some (UScalar.ofNatCore s hs1, UScalar.ofNatCore (s + 1) hs2)
-    else none
+/-- Helper: safely construct an ordered `(Usize, Usize)` pair `(s, e)` when
+`s ≤ e ≤ hay.length ≤ Usize.max`. -/
+private def mkUsizeSpan (s e : Nat) (h : e ≤ Usize.max) (hle : s ≤ e) : Usize × Usize :=
+  have hs : s < 2 ^ UScalarTy.Usize.numBits := by scalar_tac
+  have he : e < 2 ^ UScalarTy.Usize.numBits := by scalar_tac
+  (UScalar.ofNatCore s hs, UScalar.ofNatCore e he)
 
-/-- Semantic match relation for `ToyRegex`. -/
-def toyMatchesAt (r : ToyRegex) (hay : List U8) (pos : Nat) (sp : Usize × Usize) : Prop :=
-  r.matchesA = true ∧ pos ≤ sp.1.val ∧ sp.2.val = sp.1.val + 1 ∧
-  ∃ (hlt : sp.1.val < hay.length), hay[sp.1.val] = 97#u8
+/-- Helper: find earliest single byte satisfying predicate `p` starting at `idx`. -/
+def findPredByteGo (p : U8 → Bool) (idx : Nat) : List U8 → Option Nat
+  | [] => none
+  | b :: rest => if p b then some idx else findPredByteGo p (idx + 1) rest
 
-/-- Soundness lemma for `toyFindByteA` returning `some (s, e)`. -/
-theorem toyFindByteA_some (hay : Slice U8) (pos : Nat) (s e : Usize)
-    (hpos : pos ≤ hay.val.length) (hf : toyFindByteA hay.val pos = some (s, e)) :
-    pos ≤ s.val ∧ s.val ≤ e.val ∧ e.val ≤ hay.val.length ∧
-    e.val = s.val + 1 ∧ ∃ (hlt : s.val < hay.val.length), hay.val[s.val] = 97#u8 := by
-  unfold toyFindByteA at hf
-  cases hidx : findByteIdx 97#u8 (hay.val.drop pos) with
-  | none => simp [hidx] at hf
-  | some rel =>
-    simp only [hidx] at hf
-    have ⟨hrel_lt, hrel_eq, _⟩ := (findByteIdx_some_iff 97#u8 (hay.val.drop pos) rel).mp hidx
-    rw [List.length_drop] at hrel_lt
-    have hsum_le : pos + rel + 1 ≤ hay.val.length := by scalar_tac
-    have hsum_max : pos + rel + 1 ≤ Usize.max := Nat.le_trans hsum_le hay.property
-    simp only [hsum_max, ↓reduceDIte, Option.some.injEq, Prod.mk.injEq] at hf
-    rcases hf with ⟨rfl, rfl⟩
-    simp only [UScalar.ofNatCore_val_eq]
-    have hlt : pos + rel < hay.val.length := by scalar_tac
-    have hget : hay.val[pos + rel] = 97#u8 := by
-      have h1 : (hay.val.drop pos)[rel]! = (hay.val.drop pos)[rel]'(by
-          rw [List.length_drop]; scalar_tac) := by
-        rw [List.getElem!_eq_getElem?_getD, List.getElem?_eq_getElem]; rfl
-      rw [h1, List.getElem_drop] at hrel_eq
-      exact hrel_eq
-    exact ⟨by scalar_tac, by scalar_tac, hsum_le, trivial, hlt, hget⟩
+/-- Helper: find earliest single byte satisfying predicate `p` at or after `pos`. -/
+def findPredByte (p : U8 → Bool) (hay : List U8) (pos : Nat) : Option Nat :=
+  findPredByteGo p pos (hay.drop pos)
 
-/-- Soundness lemma for `toyFindByteA` returning `none`. -/
-theorem toyFindByteA_none (hay : Slice U8) (pos : Nat)
-    (hf : toyFindByteA hay.val pos = none) :
-    ∀ (sp : Usize × Usize), ¬ (pos ≤ sp.1.val ∧ sp.2.val = sp.1.val + 1 ∧
-      ∃ (hlt : sp.1.val < hay.val.length), hay.val[sp.1.val] = 97#u8) := by
-  unfold toyFindByteA at hf
-  intro sp ⟨hge, _, hlt, hget⟩
-  cases hidx : findByteIdx 97#u8 (hay.val.drop pos) with
-  | none =>
-    have hnone := (findByteIdx_none_iff 97#u8 (hay.val.drop pos)).mp hidx
-    have hrel_lt : sp.1.val - pos < (hay.val.drop pos).length := by
-      rw [List.length_drop]; scalar_tac
-    have hne := hnone (sp.1.val - pos) hrel_lt
-    have h1 : (hay.val.drop pos)[sp.1.val - pos]! =
-        (hay.val.drop pos)[sp.1.val - pos]'hrel_lt := by
-      rw [List.getElem!_eq_getElem?_getD, List.getElem?_eq_getElem]; rfl
-    rw [h1, List.getElem_drop] at hne
-    have hadd : pos + (sp.1.val - pos) = sp.1.val := Nat.add_sub_of_le hge
-    simp [hadd, hget] at hne
-  | some rel =>
-    have ⟨hrel_lt, _, _⟩ := (findByteIdx_some_iff 97#u8 (hay.val.drop pos) rel).mp hidx
-    rw [List.length_drop] at hrel_lt
-    have hsum_max : pos + rel + 1 ≤ Usize.max := Nat.le_trans (by scalar_tac) hay.property
-    simp [hidx, hsum_max] at hf
+private theorem findPredByteGo_bounds (p : U8 → Bool) :
+    ∀ idx xs k, findPredByteGo p idx xs = some k → idx ≤ k ∧ k < idx + xs.length := by
+  intro idx xs
+  induction xs generalizing idx with
+  | nil => intro k h; simp [findPredByteGo] at h
+  | cons b rest ih =>
+    intro k h
+    simp only [findPredByteGo] at h
+    split at h
+    · injection h with hk; subst hk; simp
+    · have ⟨h1, h2⟩ := ih (idx + 1) k h
+      simp only [List.length_cons]
+      exact ⟨by scalar_tac, by scalar_tac⟩
 
-/-- Build the finite non-overlapping `Pcre2IterStream` of all `'a'` matches in `hay`. -/
-def toyFindIterStream (r : ToyRegex) (hay : Slice U8) : Pcre2IterStream :=
-  if !r.matchesA then .done
-  else go hay.val.length 0
-where
-  go : Nat → Nat → Pcre2IterStream
-    | 0, _ => .done
-    | fuel + 1, pos =>
-      if pos > hay.val.length then .done
+private theorem findPredByte_bounds (p : U8 → Bool) (hay : List U8) (pos k : Nat)
+    (hpos : pos ≤ hay.length) (h : findPredByte p hay pos = some k) :
+    pos ≤ k ∧ k < hay.length := by
+  have ⟨h1, h2⟩ := findPredByteGo_bounds p pos (hay.drop pos) k h
+  rw [List.length_drop] at h2
+  exact ⟨h1, by scalar_tac⟩
+
+/-- Concrete option-sensitive match-finder for `ToyBase`:
+accurately models `"[^\\S\\s]"` (never matches), `"a"` / `"(?P<g>a)"` (caseless
+aware), `"."` (dotall & effectiveUtf aware), `"a b"` (extended aware),
+`"^abc$"` (multi_line aware), `"a$"` (crlf aware), `"\\w"` (ucp aware), and
+`"\\."` (literal dot only). -/
+def toyBaseFindOpt (base : ToyBase) (hay : List U8) (pos : Nat) : Option (Usize × Usize) :=
+  if pos > hay.length then none
+  else if hay.length ≤ Usize.max then
+    if base.pat = "[^\\S\\s]" then none
+    else if base.pat = "a" || base.pat = "(?P<g>a)" then
+      let pred := fun b : U8 => b == 97#u8 || (base.opts.caseless && b == 65#u8)
+      match findPredByte pred hay pos with
+      | none => none
+      | some k =>
+        if hk : k + 1 ≤ Usize.max then some (mkUsizeSpan k (k + 1) hk (by scalar_tac))
+        else none
+    else if base.pat = "." then
+      if base.opts.effectiveUtf && pos = 0 && hay = [0xCE#u8, 0xB2#u8] then
+        some (mkUsizeSpan 0 2 (by scalar_tac) (by scalar_tac))
       else
-        match toyFindByteA hay.val pos with
-        | none => .done
-        | some (s, e) => .matchCons (s, e) (go fuel e.val)
+        let pred := fun b : U8 => base.opts.dotall || b != 10#u8
+        match findPredByte pred hay pos with
+        | none => none
+        | some k =>
+          if hk : k + 1 ≤ Usize.max then some (mkUsizeSpan k (k + 1) hk (by scalar_tac))
+          else none
+    else if base.pat = "a b" then
+      if base.opts.extended && pos = 0 && hay = [97#u8, 98#u8] then
+        some (mkUsizeSpan 0 2 (by scalar_tac) (by scalar_tac))
+      else none
+    else if base.pat = "^abc$" then
+      if base.opts.multi_line && pos ≤ 2 &&
+          hay = [120#u8, 10#u8, 97#u8, 98#u8, 99#u8, 10#u8, 121#u8] then
+        some (mkUsizeSpan 2 5 (by scalar_tac) (by scalar_tac))
+      else none
+    else if base.pat = "a$" then
+      if base.opts.multi_line && base.opts.crlf && pos = 0 && hay = [97#u8, 13#u8, 10#u8] then
+        some (mkUsizeSpan 0 1 (by scalar_tac) (by scalar_tac))
+      else none
+    else if base.pat = "\\w" then
+      if base.opts.ucp && pos = 0 && hay = [0xCE#u8, 0xB2#u8] then
+        some (mkUsizeSpan 0 2 (by scalar_tac) (by scalar_tac))
+      else none
+    else if base.pat = "\\." then
+      match findPredByte (fun b => b == 46#u8) hay pos with
+      | none => none
+      | some k =>
+        if hk : k + 1 ≤ Usize.max then some (mkUsizeSpan k (k + 1) hk (by scalar_tac))
+        else none
+    else none
+  else none
 
-theorem toyFindIterStream_go_valid (hay : Slice U8) :
-    ∀ fuel pos prev,
-      (match prev with
-       | none => True
-       | some (ps, pe) => (if ps.val = pe.val then pe.val < pos else pe.val ≤ pos)) →
-      Pcre2IterStreamValid hay.val.length (toyFindIterStream.go hay fuel pos) prev := by
+/-- Concrete option-sensitive search function for `ToyBase` (always `.Ok`). -/
+def toyBaseSearchAt (base : ToyBase) (hay : List U8) (pos : Nat) :
+    core.result.Result (Option (Usize × Usize)) String :=
+  .Ok (toyBaseFindOpt base hay pos)
+
+private theorem toyBaseFindOpt_bounds (base : ToyBase) (hay : List U8) (pos : Nat) (s e : Usize)
+    (hpos : pos ≤ hay.length) (h : toyBaseFindOpt base hay pos = some (s, e)) :
+    pos ≤ s.val ∧ s.val ≤ e.val ∧ e.val ≤ hay.length := by
+  unfold toyBaseFindOpt at h
+  have hng : ¬ (pos > hay.length) := by scalar_tac
+  simp only [hng, ↓reduceIte] at h
+  split at h
+  · by_cases hp1 : base.pat = "[^\\S\\s]"
+    · simp [hp1] at h
+    · simp only [hp1, ↓reduceIte] at h
+      by_cases hp2 : (base.pat = "a" || base.pat = "(?P<g>a)") = true
+      · simp only [hp2, ↓reduceIte] at h
+        cases hk : findPredByte
+            (fun b : U8 => b == 97#u8 || (base.opts.caseless && b == 65#u8)) hay pos with
+        | none => simp [hk] at h
+        | some k =>
+          simp only [hk] at h
+          split at h
+          · have ⟨h1, h2⟩ := findPredByte_bounds _ hay pos k hpos hk
+            injection h with hp; injection hp with hs he
+            subst hs; subst he
+            simp only [UScalar.ofNatCore_val_eq]
+            exact ⟨h1, by scalar_tac, by scalar_tac⟩
+          · simp at h
+      · simp only [hp2, Bool.false_eq_true, ↓reduceIte] at h
+        by_cases hp3 : base.pat = "."
+        · simp only [hp3, ↓reduceIte] at h
+          by_cases hutf : (base.opts.effectiveUtf && decide (pos = 0) &&
+              decide (hay = [0xCE#u8, 0xB2#u8])) = true
+          · simp only [hutf, ↓reduceIte, Option.some.injEq] at h
+            rcases h with ⟨rfl, rfl⟩
+            simp only [UScalar.ofNatCore_val_eq]
+            simp only [Bool.and_eq_true, decide_eq_true_eq] at hutf
+            rcases hutf with ⟨⟨_, hpos0⟩, hhay⟩
+            subst hpos0; subst hhay
+            exact ⟨by scalar_tac, by scalar_tac, by simp⟩
+          · simp only [hutf, Bool.false_eq_true, ↓reduceIte] at h
+            cases hk : findPredByte (fun b : U8 => base.opts.dotall || b != 10#u8) hay pos with
+            | none => simp [hk] at h
+            | some k =>
+              simp only [hk] at h
+              split at h
+              · have ⟨h1, h2⟩ := findPredByte_bounds _ hay pos k hpos hk
+                injection h with hp; injection hp with hs he
+                subst hs; subst he
+                simp only [UScalar.ofNatCore_val_eq]
+                exact ⟨h1, by scalar_tac, by scalar_tac⟩
+              · simp at h
+        · simp only [hp3, ↓reduceIte] at h
+          by_cases hp4 : base.pat = "a b"
+          · simp only [hp4, ↓reduceIte] at h
+            by_cases hext : (base.opts.extended && decide (pos = 0) &&
+                decide (hay = [97#u8, 98#u8])) = true
+            · simp only [hext, ↓reduceIte, Option.some.injEq] at h
+              rcases h with ⟨rfl, rfl⟩
+              simp only [UScalar.ofNatCore_val_eq]
+              simp only [Bool.and_eq_true, decide_eq_true_eq] at hext
+              rcases hext with ⟨⟨_, hpos0⟩, hhay⟩
+              subst hpos0; subst hhay
+              exact ⟨by scalar_tac, by scalar_tac, by simp⟩
+            · simp [hext] at h
+          · simp only [hp4, ↓reduceIte] at h
+            by_cases hp5 : base.pat = "^abc$"
+            · simp only [hp5, ↓reduceIte] at h
+              by_cases hml : (base.opts.multi_line && decide (pos ≤ 2) &&
+                  decide (hay = [120#u8, 10#u8, 97#u8, 98#u8, 99#u8, 10#u8, 121#u8])) = true
+              · simp only [hml, ↓reduceIte, Option.some.injEq] at h
+                rcases h with ⟨rfl, rfl⟩
+                simp only [UScalar.ofNatCore_val_eq]
+                simp only [Bool.and_eq_true, decide_eq_true_eq] at hml
+                rcases hml with ⟨⟨_, hpos2⟩, hhay⟩
+                subst hhay
+                exact ⟨hpos2, by scalar_tac, by simp⟩
+              · simp [hml] at h
+            · simp only [hp5, ↓reduceIte] at h
+              by_cases hp6 : base.pat = "a$"
+              · simp only [hp6, ↓reduceIte] at h
+                by_cases hcrlf : (base.opts.multi_line && base.opts.crlf && decide (pos = 0) &&
+                    decide (hay = [97#u8, 13#u8, 10#u8])) = true
+                · simp only [hcrlf, ↓reduceIte, Option.some.injEq] at h
+                  rcases h with ⟨rfl, rfl⟩
+                  simp only [UScalar.ofNatCore_val_eq]
+                  simp only [Bool.and_eq_true, decide_eq_true_eq] at hcrlf
+                  rcases hcrlf with ⟨⟨⟨_, _⟩, hpos0⟩, hhay⟩
+                  subst hpos0; subst hhay
+                  exact ⟨by scalar_tac, by scalar_tac, by simp⟩
+                · simp [hcrlf] at h
+              · simp only [hp6, ↓reduceIte] at h
+                by_cases hp7 : base.pat = "\\w"
+                · simp only [hp7, ↓reduceIte] at h
+                  by_cases hucp : (base.opts.ucp && decide (pos = 0) &&
+                      decide (hay = [0xCE#u8, 0xB2#u8])) = true
+                  · simp only [hucp, ↓reduceIte, Option.some.injEq] at h
+                    rcases h with ⟨rfl, rfl⟩
+                    simp only [UScalar.ofNatCore_val_eq]
+                    simp only [Bool.and_eq_true, decide_eq_true_eq] at hucp
+                    rcases hucp with ⟨⟨_, hpos0⟩, hhay⟩
+                    subst hpos0; subst hhay
+                    exact ⟨by scalar_tac, by scalar_tac, by simp⟩
+                  · simp [hucp] at h
+                · simp only [hp7, ↓reduceIte] at h
+                  by_cases hp8 : base.pat = "\\."
+                  · simp only [hp8, ↓reduceIte] at h
+                    cases hk : findPredByte (fun b => b == 46#u8) hay pos with
+                    | none => simp [hk] at h
+                    | some k =>
+                      simp only [hk] at h
+                      split at h
+                      · have ⟨h1, h2⟩ := findPredByte_bounds _ hay pos k hpos hk
+                        injection h with hp; injection hp with hs he
+                        subst hs; subst he
+                        simp only [UScalar.ofNatCore_val_eq]
+                        exact ⟨h1, by scalar_tac, by scalar_tac⟩
+                      · simp at h
+                  · simp [hp8] at h
+  · simp at h
+
+private theorem toyBaseSearchAt_bounds (base : ToyBase) (hay : List U8) (pos : Nat) (s e : Usize)
+    (hpos : pos ≤ hay.length) (h : toyBaseSearchAt base hay pos = .Ok (some (s, e))) :
+    pos ≤ s.val ∧ s.val ≤ e.val ∧ e.val ≤ hay.length := by
+  unfold toyBaseSearchAt at h
+  injection h with hopt
+  exact toyBaseFindOpt_bounds base hay pos s e hpos hopt
+
+/-- Capture group count in `ToyBase`: `2` for `"(?P<g>a)"`, `1` otherwise. -/
+def toyCapturesLen (base : ToyBase) : Usize :=
+  if base.pat = "(?P<g>a)" then 2#usize else 1#usize
+
+/-- Capture names list in `ToyBase`: `[none, some "g"]` for `"(?P<g>a)"`, `[none]` otherwise. -/
+def toyCaptureNames (base : ToyBase) : List (Option String) :=
+  if base.pat = "(?P<g>a)" then [none, some "g"] else [none]
+
+/-- Unified capture-group map for `ToyBase`: populates group 0 (and group 1 for
+`"(?P<g>a)"`) whenever `toyBaseSearchAt` returns `.Ok (some sp)`. -/
+def toySearchGroupsAt (base : ToyBase) (hay : List U8) (pos : Nat) (i : Usize) :
+    Option (Usize × Usize) :=
+  if i.val < (toyCapturesLen base).val then
+    match toyBaseSearchAt base hay pos with
+    | .Ok (some sp) => some sp
+    | _ => none
+  else none
+
+/-- Ordered span type for the concrete `ToyRegex` PCRE2 match witness. -/
+abbrev ToyMatch := { sp : Usize × Usize // sp.1.val ≤ sp.2.val }
+
+/-- Ordered iterator stream predicate for the concrete `ToyRegex` witness,
+requiring every match span to be ordered and every `.err` payload to be
+`StringRepresentable`. -/
+def Pcre2IterStreamToyValid : Pcre2IterStream → Prop
+  | .done => True
+  | .err msg => StringRepresentable msg
+  | .matchCons (s, e) rest => s.val ≤ e.val ∧ Pcre2IterStreamToyValid rest
+
+theorem pcre2IterStreamFromSearch_toyValid
+    (search : List U8 → Nat → core.result.Result (Option (Usize × Usize)) String)
+    (hay : List U8)
+    (hbounds : ∀ pos s e, pos ≤ hay.length → search hay pos = .Ok (some (s, e)) →
+      pos ≤ s.val ∧ s.val ≤ e.val ∧ e.val ≤ hay.length)
+    (herr : ∀ pos msg, pos ≤ hay.length → search hay pos = .Err msg →
+      StringRepresentable msg) :
+    Pcre2IterStreamToyValid (pcre2IterStreamFromSearch search hay) := by
+  suffices ∀ fuel lastEnd lastMatch,
+      Pcre2IterStreamToyValid (pcre2IterStreamFromSearch.go search hay fuel lastEnd lastMatch) by
+    exact this (hay.length + 1) 0 none
   intro fuel
   induction fuel with
-  | zero =>
-    intro pos prev _
-    simp [toyFindIterStream.go, Pcre2IterStreamValid]
+  | zero => intro _ _; trivial
   | succ k ih =>
-    intro pos prev hprev
-    unfold toyFindIterStream.go
+    intro lastEnd lastMatch
+    unfold pcre2IterStreamFromSearch.go
     split
-    · simp [Pcre2IterStreamValid]
-    · rename_i hnotgt
-      have hpos : pos ≤ hay.val.length := by scalar_tac
-      cases hf : toyFindByteA hay.val pos with
-      | none => simp [Pcre2IterStreamValid]
-      | some sp =>
-        rcases sp with ⟨s, e⟩
-        have ⟨hge, hle, hlen, hend, _⟩ := toyFindByteA_some hay pos s e hpos hf
-        refine ⟨hle, hlen, ?_, ?_⟩
-        · cases prev with
-          | none => trivial
-          | some p =>
-            rcases p with ⟨ps, pe⟩
-            dsimp only at hprev ⊢
-            split at hprev
-            · rename_i heq
-              simp only [heq, ↓reduceIte]
-              scalar_tac
-            · rename_i hne
-              simp only [hne, ↓reduceIte]
-              scalar_tac
-        · apply ih e.val (some (s, e))
-          have hne : s.val ≠ e.val := by scalar_tac
-          simp only [hne, ↓reduceIte]
-          exact Nat.le_refl _
+    · trivial
+    · rename_i hng
+      have hpos : lastEnd ≤ hay.length := by scalar_tac
+      cases hs : search hay lastEnd with
+      | Err msg => exact herr lastEnd msg hpos hs
+      | Ok opt =>
+        cases opt with
+        | none => trivial
+        | some sp =>
+          rcases sp with ⟨s, e⟩
+          have hb := hbounds lastEnd s e hpos hs
+          dsimp only
+          by_cases hemp : s.val = e.val
+          · simp only [hemp, ↓reduceIte]
+            by_cases hskip : lastMatch = some e.val
+            · simp only [hskip, ↓reduceIte]; rw [← hskip]; exact ih (e.val + 1) lastMatch
+            · simp only [hskip, ↓reduceIte]; exact ⟨hb.2.1, ih (e.val + 1) (some e.val)⟩
+          · simp only [hemp, ↓reduceIte]; exact ⟨hb.2.1, ih e.val (some e.val)⟩
 
-/-- Helper: concrete returning `StrCharsNextModel` witness using `decodeUtf8Head`. -/
+/-- Ordered iterator stream type for the concrete `ToyRegex` witness. -/
+abbrev ToyIter := { st : Pcre2IterStream // Pcre2IterStreamToyValid st }
+
+/-- Helper: concrete returning `StrCharsNextModel` witness using shared
+`Specs.Utf8.decodeUtf8HeadChar`. -/
 def toyCharsNext (it : StrChars) : Result (Option Char × StrChars) :=
   let sl := it.iter.slice
-  match decodeUtf8Head (charsRemainingBytes it) with
+  match decodeUtf8HeadChar (charsRemainingBytes it) with
   | none => ok (none, { iter := { slice := sl, i := sl.val.length } })
   | some (c, k) => ok (some c, { iter := { slice := sl, i := it.iter.i + k } })
-
-theorem decodeUtf8Head_pos (bs : List U8) (c : Char) (k : Nat)
-    (h : decodeUtf8Head bs = some (c, k)) : 1 ≤ k ∧ k ≤ bs.length := by
-  cases bs with
-  | nil => simp [decodeUtf8Head] at h
-  | cons b0 rest =>
-    simp only [decodeUtf8Head] at h
-    split at h
-    · injection h with h; injection h with _ hk; subst hk; simp
-    · split at h
-      · cases rest with
-        | nil => simp at h
-        | cons b1 r1 =>
-          dsimp only at h
-          split at h
-          · injection h with h; injection h with _ hk; subst hk; simp
-          · simp at h
-      · split at h
-        · cases rest with
-          | nil => simp at h
-          | cons b1 r1 =>
-            cases r1 with
-            | nil => simp at h
-            | cons b2 r2 =>
-              dsimp only at h
-              split at h
-              · injection h with h; injection h with _ hk; subst hk; simp
-              · simp at h
-        · split at h
-          · cases rest with
-            | nil => simp at h
-            | cons b1 r1 =>
-              cases r1 with
-              | nil => simp at h
-              | cons b2 r2 =>
-                dsimp only at h
-                split at h
-                · injection h with h; injection h with _ hk; subst hk; simp
-                · simp at h
-          · split at h
-            · cases rest with
-              | nil => simp at h
-              | cons b1 r1 =>
-                cases r1 with
-                | nil => simp at h
-                | cons b2 r2 =>
-                  dsimp only at h
-                  split at h
-                  · injection h with h; injection h with _ hk; subst hk; simp
-                  · simp at h
-            · split at h
-              · cases rest with
-                | nil => simp at h
-                | cons b1 r1 =>
-                  cases r1 with
-                  | nil => simp at h
-                  | cons b2 r2 =>
-                    cases r2 with
-                    | nil => simp at h
-                    | cons b3 r3 =>
-                      dsimp only at h
-                      split at h
-                      · injection h with h; injection h with _ hk; subst hk; simp
-                      · simp at h
-              · split at h
-                · cases rest with
-                  | nil => simp at h
-                  | cons b1 r1 =>
-                    cases r1 with
-                    | nil => simp at h
-                    | cons b2 r2 =>
-                      cases r2 with
-                      | nil => simp at h
-                      | cons b3 r3 =>
-                        dsimp only at h
-                        split at h
-                        · injection h with h; injection h with _ hk; subst hk; simp
-                        · simp at h
-                · split at h
-                  · cases rest with
-                    | nil => simp at h
-                    | cons b1 r1 =>
-                      cases r1 with
-                      | nil => simp at h
-                      | cons b2 r2 =>
-                        cases r2 with
-                        | nil => simp at h
-                        | cons b3 r3 =>
-                          dsimp only at h
-                          split at h
-                          · injection h with h; injection h with _ hk; subst hk; simp
-                          · simp at h
-                  · simp at h
-
-theorem decodeUtf8Chars_go_fuel_mono :
-    ∀ f1 f2 (bs : List U8) cs, f1 ≤ f2 → decodeUtf8Chars.go f1 bs = some cs →
-      decodeUtf8Chars.go f2 bs = some cs := by
-  intro f1
-  induction f1 with
-  | zero =>
-    intro f2 bs cs _ h
-    cases bs with
-    | nil =>
-      simp only [decodeUtf8Chars.go, Option.some.injEq] at h
-      subst h
-      cases f2 <;> simp [decodeUtf8Chars.go]
-    | cons _ _ => simp [decodeUtf8Chars.go] at h
-  | succ k ih =>
-    intro f2 bs cs hle h
-    cases f2 with
-    | zero => scalar_tac
-    | succ k2 =>
-      cases bs with
-      | nil => simpa [decodeUtf8Chars.go] using h
-      | cons b rest =>
-        simp only [decodeUtf8Chars.go] at h ⊢
-        cases hd : decodeUtf8Head (b :: rest) with
-        | none => simp [hd] at h
-        | some p =>
-          rcases p with ⟨c, step⟩
-          simp only [hd, Option.map_eq_some_iff] at h ⊢
-          rcases h with ⟨tail, htail, rfl⟩
-          exact ⟨tail, ih k2 ((b :: rest).drop step) tail (by scalar_tac) htail, rfl⟩
-
-theorem decodeUtf8Chars_go_fuel_down :
-    ∀ f2 f1 (bs : List U8) cs, f2 ≤ f1 → bs.length ≤ f2 →
-      decodeUtf8Chars.go f1 bs = some cs → decodeUtf8Chars.go f2 bs = some cs := by
-  intro f2
-  induction f2 with
-  | zero =>
-    intro f1 bs cs _ hlen h
-    have hnil : bs = [] := List.eq_nil_of_length_eq_zero (Nat.le_zero.mp hlen)
-    subst hnil
-    cases f1 <;> simpa [decodeUtf8Chars.go] using h
-  | succ m ih =>
-    intro f1 bs cs hle hlen h
-    cases f1 with
-    | zero => scalar_tac
-    | succ m1 =>
-      cases bs with
-      | nil =>
-        simp only [decodeUtf8Chars.go, Option.some.injEq] at h ⊢
-        exact h
-      | cons x xs =>
-        simp only [decodeUtf8Chars.go] at h ⊢
-        cases hd : decodeUtf8Head (x :: xs) with
-        | none => simp [hd] at h
-        | some p =>
-          rcases p with ⟨c, step⟩
-          have ⟨hpos, _⟩ := decodeUtf8Head_pos (x :: xs) c step hd
-          simp only [hd, Option.map_eq_some_iff] at h ⊢
-          rcases h with ⟨tail, htail, rfl⟩
-          have hdl : ((x :: xs).drop step).length ≤ m := by
-            simp only [List.length_drop, List.length_cons] at hlen ⊢
-            scalar_tac
-          exact ⟨tail, ih m1 ((x :: xs).drop step) tail (by scalar_tac) hdl htail, rfl⟩
 
 theorem toyCharsNext_spec : StrCharsNextModel toyCharsNext := by
   intro it cs hdec
@@ -1612,18 +1849,18 @@ theorem toyCharsNext_spec : StrCharsNextModel toyCharsNext := by
     unfold decodeUtf8Chars at hdec
     simp only [List.length_nil, decodeUtf8Chars.go, Option.some.injEq] at hdec
     subst hdec
-    simp [decodeUtf8Head, charsRemainingBytes]
+    simp [decodeUtf8HeadChar, charsRemainingBytes]
   | cons b rest =>
     rw [hcur] at hdec
     unfold decodeUtf8Chars at hdec
     simp only [List.length_cons, decodeUtf8Chars.go] at hdec
-    cases hd : decodeUtf8Head (b :: rest) with
+    cases hd : decodeUtf8HeadChar (b :: rest) with
     | none => simp [hd] at hdec
     | some p =>
       rcases p with ⟨c, k⟩
       simp only [hd, Option.map_eq_some_iff] at hdec
       rcases hdec with ⟨tail, htail, rfl⟩
-      have ⟨hk_pos, _⟩ := decodeUtf8Head_pos (b :: rest) c k hd
+      have hspec := decodeUtf8HeadChar_spec (b :: rest) c k hd
       simp only [WP.spec_ok, true_and]
       have hdrop : charsRemainingBytes { iter := { slice := it.iter.slice, i := it.iter.i + k } } =
           (b :: rest).drop k := by
@@ -1634,69 +1871,81 @@ theorem toyCharsNext_spec : StrCharsNextModel toyCharsNext := by
       · unfold decodeUtf8Chars
         have hlen_le : ((b :: rest).drop k).length ≤ rest.length := by
           simp only [List.length_drop, List.length_cons]
+          have := hspec.1
           scalar_tac
         exact decodeUtf8Chars_go_fuel_down ((b :: rest).drop k).length rest.length
           ((b :: rest).drop k) tail hlen_le (Nat.le_refl _) htail
       · rw [List.length_drop, List.length_cons]
+        have := hspec.1
         scalar_tac
 
-/-- Predicate asserting every match span in a `Pcre2IterStream` is ordered
-(`s ≤ e`). -/
-def Pcre2IterStreamOrdered : Pcre2IterStream → Prop
-  | .done => True
-  | .err _ => True
-  | .matchCons (s, e) rest => s.val ≤ e.val ∧ Pcre2IterStreamOrdered rest
+/-- Concrete `ToyRegex` `find_at` returning `ToyMatch` directly from `toyBaseFindOpt`. -/
+def toyFindAtOpt (r : ToyRegex) (h : Slice U8) (pos : Usize) : Option ToyMatch :=
+  if pos.val ≤ h.val.length then
+    match toyBaseFindOpt r.base h.val pos.val with
+    | none => none
+    | some (s, e) =>
+      if hle : s.val ≤ e.val then some ⟨(s, e), hle⟩ else none
+  else none
 
-theorem pcre2IterStreamValid_ordered (hayLen : Nat) :
-    ∀ (st : Pcre2IterStream) (prev : Option (Usize × Usize)),
-      Pcre2IterStreamValid hayLen st prev → Pcre2IterStreamOrdered st
-  | .done, _, _ => trivial
-  | .err _, _, _ => trivial
-  | .matchCons (_, _) rest, _, ⟨hle, _, _, hrest⟩ =>
-    ⟨hle, pcre2IterStreamValid_ordered hayLen rest _ hrest⟩
+/-- Concrete `ToyRegex` `find_at` result (always `.Ok`). -/
+def toyFindAtRes (r : ToyRegex) (h : Slice U8) (pos : Usize) :
+    core.result.Result (Option ToyMatch) String :=
+  .Ok (toyFindAtOpt r h pos)
 
-/-- Ordered iterator stream type for the concrete `ToyRegex` witness. -/
-abbrev ToyIter := { st : Pcre2IterStream // Pcre2IterStreamOrdered st }
-
-/-- Ordered span type for the concrete `ToyRegex` PCRE2 match witness. -/
-abbrev ToyMatch := { sp : Usize × Usize // sp.1.val ≤ sp.2.val }
-
-/-- Find earliest byte `'a'` (`97#u8`) at or after `pos` in `hay`, returning an
-ordered `ToyMatch`. -/
-def toyFindByteAMatch (hay : List U8) (pos : Nat) : Option ToyMatch :=
-  match toyFindByteA hay pos with
-  | none => none
-  | some (s, e) =>
-    if hle : s.val ≤ e.val then some ⟨(s, e), hle⟩ else none
-
-theorem toyFindByteAMatch_eq (hay : Slice U8) (pos : Nat) (hpos : pos ≤ hay.val.length) :
-    (toyFindByteAMatch hay.val pos).map Subtype.val = toyFindByteA hay.val pos := by
-  unfold toyFindByteAMatch
-  cases hf : toyFindByteA hay.val pos with
+private theorem toyFindAtOpt_map_val (r : ToyRegex) (h : Slice U8) (pos : Usize)
+    (hpos : pos.val ≤ h.val.length) :
+    (toyFindAtOpt r h pos).map Subtype.val = toyBaseFindOpt r.base h.val pos.val := by
+  unfold toyFindAtOpt
+  simp only [hpos, ↓reduceIte]
+  cases hs : toyBaseFindOpt r.base h.val pos.val with
   | none => rfl
   | some sp =>
     rcases sp with ⟨s, e⟩
-    have ⟨_, hle, _, _, _⟩ := toyFindByteA_some hay pos s e hpos hf
+    have hle := (toyBaseFindOpt_bounds r.base h.val pos.val s e hpos hs).2.1
     simp [hle]
 
+/-- Helper: decidable version of `JitStackAllocValid` for the concrete witness. -/
+def jitStackAllocOkBool (jitActive : Bool) (maxStack : Option Usize) : Bool :=
+  if jitActive then
+    match maxStack with
+    | none => true
+    | some m => decide (1 ≤ m.val ∧ m.val ≤ Usize.max - pcre2JitStackGrowthRate)
+  else true
+
+theorem jitStackAllocOkBool_eq_true (jitActive : Bool) (maxStack : Option Usize) :
+    jitStackAllocOkBool jitActive maxStack = true ↔ JitStackAllocValid jitActive maxStack := by
+  unfold jitStackAllocOkBool JitStackAllocValid
+  cases jitActive
+  · simp
+  · cases maxStack <;> simp
+
 /-- Concrete master joint returning witness at the EXACT specializations used
-across ALL `grep_pcre2` public theorems (`S := String`, real `AsRef`,
-`StrCharsNextModel`, `RustUnicodeUppercaseSpec`, `HashMap`, `Match`, and
-non-trivial `Pcre2ExternalModel`), simultaneously witnessing:
-1. All `core`, `alloc` (at `String`), `Slice.join`, `Char`, `Str`, `Shared0T`,
-   `TraceFinalRegex`, `HashMap`, `Match`, and `Pcre2ExternalModel` contracts;
-2. Concrete `AsRef Str Str` qualifying call on `"a"` + `SharedAsRef` call;
-3. Concrete `HashMap` lookup on `toStr "g"` returning `some 1#usize`;
-4. Concrete `JitChoice` policy contrast (`.always` compile error vs `.attempt`
-   fallback success) and `jitActive = true, maxJitStack = some 0` panic;
-5. Concrete `try_find_iter` callback on 2-match haystack `"aa"` that returns
-   `Ok false` on the first match and `fail .panic` on any second invocation,
-   proving immediate callback stopping is inhabited and enforced;
-6. Concrete `captures_read_at` populating group 0 = `some (0, 1)` and group 1 =
-   `some (0, 1)` with OOB group 2 = `none`, plus OOB `find_at`/`captures_read_at`
-   panic on `pos = 3 > 2`. -/
+across ALL `grep_pcre2` public theorems, simultaneously proving:
+1. All `core`, `AeneasStrCharsNextContract`, `alloc`, `Slice.join`, `Char`,
+   `Str`, `Shared0T`, `TraceFinalRegex`, `HashMap`, `Match`, and
+   `Pcre2ExternalModel` contracts (with complete Unicode 18.0.0 uppercase,
+   exact `pcre2Escape`, factored `compileBase`/`jitCompile`, option-sensitive
+   matching, unified `find_iter = pcre2IterStreamFromSearch`, and complete
+   `JitStackAllocValid` bounds);
+2. Concrete qualifying fixed-string escape on `"."` returning `ok "\\."`
+   (`≠ "."`) and concrete `BuildManySourceExpansionValid` witness;
+3. Concrete `HashMap` insert + encoded-key `fHmGet` lookup on `toStr "g"`
+   returning `ok (some 1#usize)`;
+4. Concrete `JitChoice` contrast (`.always` compile error vs `.attempt`
+   fallback success with `jitActive = false`);
+5. Concrete active-JIT stack allocation panics for BOTH `Some(0)` AND
+   `Some(Usize.max)` across `fCapLocs`, valid-offset `fFindAt`, and `fFindIter`,
+   while `fCapReadAt` on existing compatible `ToyLocs` succeeds without allocating;
+6. Concrete successful `fCapReadAt` on `"aa"` setting `locsPopulated clPop`,
+   group 0 = `some (0, 1)`, group 1 = `some (0, 1)`, OOB group 2 = `none`,
+   followed by **`fCloneCL clPop`** producing a fresh unpopulated clone
+   `clClone` with `locsLen clClone = 2#usize`, `locsCompat r clClone`,
+   `¬ locsPopulated clClone`, and `locsGet clClone 0#usize = none ≠ locsGet clPop 0#usize`;
+7. Concrete `try_find_iter` stopping callback on `"aa"` panicking on any second
+   call, and sentinel `"[^\\S\\s]"` producing `regexFindIter = .done`. -/
 theorem grepPcre2JointModels_witness :
-    ∃ (v : Pcre2ApiViews Pcre2BuilderConfig ToyRegex ToyMatch ToyLocs ToyIter String)
+    ∃ (v : Pcre2ApiViews Pcre2BuilderConfig ToyBase ToyRegex ToyMatch ToyLocs ToyIter String)
       (mapView : (String → Option Usize) → String → Option Usize)
       (fTrace : Str → Result Unit)
       (fChar : U8 → Result Char)
@@ -1747,7 +1996,8 @@ theorem grepPcre2JointModels_witness :
       CharFromU8Model fChar ∧
       StrAsRefModel fStrRef ∧
       SharedAsRefModel fSharedRef ∧
-      GrepPcre2CoreModel sampleUnicodeUpper fUpper fMustUse fCopied fCharsNext ∧
+      GrepPcre2CoreModel rustUnicodeUppercase fUpper fMustUse fCopied ∧
+      StrCharsNextModel fCharsNext ∧
       GrepPcre2AllocOpsModel "" fDeref fCloneS fJoin fToStrStr fToStrS fFormat ∧
       SliceJoinStringModel fJoin ∧
       HashMapModel mapView fHmNew fHmIns fHmGet fHmClone ∧
@@ -1755,67 +2005,116 @@ theorem grepPcre2JointModels_witness :
       Pcre2ExternalModel v fNew fCloneRB fCaseless fDotall fExtended fMultiLine fCrlf fUcp fUtf
         fJit fJitAvail fMaxJit fBuild fErrToStr fEscape fCloneR fMatchStart fMatchEnd fFindAt
         fFindIter fIterNext fCapReadAt fCapNames fCapLen fCapLocs fLocsLen fLocsGet fCloneCL ∧
-      (∃ (asRefInst : core.convert.AsRef Str Str) (sA hayAA : Slice U8)
-         (cbStop : FnMut Bool (Usize × Usize) (core.result.Result Bool Unit)),
-        StrRepresentable sA "a" ∧
-        BuildManyCapacityValid 1 ∧
-        fSharedRef asRefInst sA = ok sA ∧
-        v.regexBuild { jit := .always } "a" = .Err "JIT unavailable" ∧
-        v.regexBuild { jit := .attempt } "a" =
-          .Ok { matchesA := true, jitActive := false, maxJitStack := none } ∧
-        fCapLocs { matchesA := true, jitActive := true, maxJitStack := some 0#usize } =
-          fail .panic ∧
-        fFindAt { matchesA := true, jitActive := false, maxJitStack := none } hayAA 3#usize =
-          fail .panic ∧
-        fCapReadAt { matchesA := true, jitActive := false, maxJitStack := none }
-          { numGroups := 2#usize, span := none } hayAA 3#usize = fail .panic ∧
+      (∃ (asRefInst : core.convert.AsRef Str Str) (sDot sG hayAA : Slice U8)
+         (cbStop : FnMut Bool (Usize × Usize) (core.result.Result Bool Unit))
+         (rG rZero rMax : ToyRegex) (clFresh clPop clClone : ToyLocs)
+         (hm0 hm1 : String → Option Usize),
+        StrRepresentable sDot "." ∧
+        StrRepresentable sG "g" ∧
+        BuildManySourceExpansionValid true false false ["."] ∧
+        fSharedRef asRefInst sDot = ok sDot ∧
+        fEscape sDot = ok "\\." ∧
+        fHmNew = ok hm0 ∧
+        fHmIns hm0 "g" 1#usize = ok (none, hm1) ∧
+        fHmGet hm1 sG = ok (some 1#usize) ∧
+        v.regexBuild { jit := .always } "(?P<g>a)" = .Err "JIT unavailable" ∧
+        v.regexBuild { jit := .attempt } "(?P<g>a)" = .Ok rG ∧
+        v.regexJitActive rG = false ∧
+        v.regexFindIter
+          { base := { pat := "[^\\S\\s]", opts := {} }, jitActive := false, maxJitStack := none }
+          hayAA = .done ∧
+        -- Active JIT stack panics on BOTH Some(0) and Some(Usize.max) across all allocating ops
+        fCapLocs rZero = fail .panic ∧
+        fFindAt rZero hayAA 0#usize = fail .panic ∧
+        fFindIter rZero hayAA = fail .panic ∧
+        fCapLocs rMax = fail .panic ∧
+        fFindAt rMax hayAA 0#usize = fail .panic ∧
+        fFindIter rMax hayAA = fail .panic ∧
+        -- Existing compatible storage succeeds in captures_read_at without allocating
+        v.locsCompat rZero clFresh ∧
+        (∃ pm, fCapReadAt rZero clFresh hayAA 0#usize = ok (.Ok (some pm), clPop)) ∧
+        -- Successful capture read + discriminating fresh unpopulated clone
+        v.locsPopulated clPop ∧
+        v.locsGet clPop 0#usize = some (0#usize, 1#usize) ∧
+        v.locsGet clPop 1#usize = some (0#usize, 1#usize) ∧
+        v.locsGet clPop 2#usize = none ∧
+        fCloneCL clPop = ok clClone ∧
+        v.locsLen clClone = v.locsLen clPop ∧
+        v.locsCompat rZero clClone ∧
+        ¬ v.locsPopulated clClone ∧
+        v.locsGet clClone 0#usize = none ∧
+        -- OOB panics and immediate callback stopping
+        fFindAt rG hayAA 3#usize = fail .panic ∧
+        fCapReadAt rG clFresh hayAA 3#usize = fail .panic ∧
         Pcre2CallbackModel cbStop (fun s e => (s, e))
-          (fun _ _ => (.Ok false, true))
-          (v.regexFindIter { matchesA := true, jitActive := false, maxJitStack := none } hayAA)
-          false ∧
+          (fun _ _ => (.Ok false, true)) (v.regexFindIter rG hayAA) false ∧
         cbStop.call_mut true (1#usize, 2#usize) = fail .panic ∧
         (pcre2TryFindIterTrace (E := Unit) (fun s e => (s, e)) (fun _ _ => (.Ok false, true))
-          (v.regexFindIter { matchesA := true, jitActive := false, maxJitStack := none } hayAA)
-          false).delivered = [(0#usize, 1#usize)] ∧
-        buildCaptureNamesSpec (v.regexCaptureNames
-          { matchesA := true, jitActive := false, maxJitStack := none }) "g" = some 1#usize) := by
-  let v : Pcre2ApiViews Pcre2BuilderConfig ToyRegex ToyMatch ToyLocs ToyIter String := {
+          (v.regexFindIter rG hayAA) false).delivered = [(0#usize, 1#usize)]) := by
+  let v : Pcre2ApiViews Pcre2BuilderConfig ToyBase ToyRegex ToyMatch ToyLocs ToyIter String := {
     builderCfg := id
+    compileBase := fun opts pat => .Ok { pat := pat, opts := opts }
+    jitCompile := fun _ => .Err "JIT unavailable"
+    finalizeRegex := fun base jit maxStack =>
+      { base := base, jitActive := jit, maxJitStack := maxStack }
     regexBuild := fun cfg pat =>
-      if cfg.jit = .always then .Err "JIT unavailable"
-      else if pat = "[^\\S\\s]" then
-        .Ok { matchesA := false, jitActive := false, maxJitStack := cfg.max_jit_stack_size }
-      else
-        .Ok { matchesA := true, jitActive := false, maxJitStack := cfg.max_jit_stack_size }
+      match cfg.jit with
+      | .never => .Ok { base := { pat := pat, opts := cfg.matchOpts },
+                        jitActive := false, maxJitStack := cfg.max_jit_stack_size }
+      | .always => .Err "JIT unavailable"
+      | .attempt => .Ok { base := { pat := pat, opts := cfg.matchOpts },
+                          jitActive := false, maxJitStack := cfg.max_jit_stack_size }
     regexJitActive := fun r => r.jitActive
     regexMaxJitStack := fun r => r.maxJitStack
-    regexMatchesAt := toyMatchesAt
-    errStr := id
-    escapeFn := id
+    regexSearchAt := fun r hay pos => toyBaseSearchAt r.base hay pos
+    regexSearchGroupsAt := fun r hay pos i => toySearchGroupsAt r.base hay pos i
+    errStr := fun s => if (stringUtf8Bytes s).length ≤ Isize.max.toNat then s else ""
     matchSpan := Subtype.val
-    regexFindAt := fun r h pos =>
-      if r.matchesA then .Ok (toyFindByteAMatch h.val pos.val) else .Ok none
-    regexFindIter := toyFindIterStream
+    regexFindAt := toyFindAtRes
+    regexFindIter := fun r h => pcre2IterStreamFromSearch (toyBaseSearchAt r.base) h.val
     regexCapturesReadAt := fun r cl h pos =>
-      if r.matchesA then
-        match toyFindByteAMatch h.val pos.val with
-        | none => (.Ok none, cl)
-        | some pm => (.Ok (some pm), { cl with span := some pm.val })
-      else (.Ok none, cl)
-    regexCaptureNames := fun r => if r.matchesA then [none, some "g"] else [none]
-    regexCapturesLen := fun r => if r.matchesA then 2#usize else 1#usize
+      match toyFindAtRes r h pos with
+      | .Ok (some pm) =>
+        (.Ok (some pm), { cl with populated := true, span := some pm.val })
+      | .Ok none => (.Ok none, { cl with populated := false, span := none })
+      | .Err msg => (.Err msg, { cl with populated := false, span := none })
+    regexCaptureNames := fun r => toyCaptureNames r.base
+    regexCapturesLen := fun r => toyCapturesLen r.base
     regexNewLocs := fun r =>
-      { numGroups := if r.matchesA then 2#usize else 1#usize, span := none }
-    locsCompat := fun r cl => cl.numGroups = (if r.matchesA then 2#usize else 1#usize)
+      { numGroups := toyCapturesLen r.base, populated := false, span := none }
+    locsCompat := fun r cl => cl.numGroups = toyCapturesLen r.base
+    locsPopulated := fun cl =>
+      cl.populated = true ∧
+      match cl.span with
+      | some (s, e) => s.val ≤ e.val
+      | none => True
     locsLen := fun cl => cl.numGroups
     locsGet := fun cl i =>
       if i.val < cl.numGroups.val then
-        match cl.span with
-        | some (s, e) => if s.val ≤ e.val then some (s, e) else none
-        | none => none
+        if cl.populated then cl.span else none
       else none
     iterStream := Subtype.val
   }
+  have h1leIsize : (1 : Nat) ≤ Isize.max.toNat := by
+    have h1 : (1 : Int) ≤ Isize.max := by scalar_tac
+    simpa using Int.toNat_le_toNat h1
+  have h2leIsize : (2 : Nat) ≤ Isize.max.toNat := by
+    have h2 : (2 : Int) ≤ Isize.max := by scalar_tac
+    simpa using Int.toNat_le_toNat h2
+  have h24leIsize : (24 : Nat) ≤ Isize.max.toNat := by
+    have h24 : (24 : Int) ≤ Isize.max := by scalar_tac
+    simpa using Int.toNat_le_toNat h24
+  have hgRepr : StringRepresentable "g" := by
+    simp only [StringRepresentable, stringUtf8Bytes]
+    have hlen : ("g".toList.flatMap charUtf8Bytes).length = 1 := by decide
+    rw [hlen]; exact h1leIsize
+  have hErrStrRepr : ∀ e : String, StringRepresentable (v.errStr e) := by
+    intro e
+    dsimp only [v, StringRepresentable]
+    split
+    · assumption
+    · have h0 : (stringUtf8Bytes "").length = 0 := by decide
+      rw [h0]; exact Nat.zero_le _
   let fDeref : String → Result Str := fun s =>
     if h : (stringUtf8Bytes s).length ≤ Isize.max.toNat then
       ok (Slice.from (stringUtf8Bytes s) (Nat.le_trans h isize_max_toNat_le_usize_max))
@@ -1839,123 +2138,101 @@ theorem grepPcre2JointModels_witness :
       | none => fail .panic
   let fEscape : Str → Result String := fun s =>
     match strToString s with
-    | some str => ok str
+    | some str => ok (pcre2Escape str)
     | none => fail .panic
   let fFindAt : ToyRegex → Slice U8 → Usize →
       Result (core.result.Result (Option ToyMatch) String) := fun r h pos =>
     if pos.val > h.val.length then fail .panic
-    else if r.jitActive && r.maxJitStack = some 0#usize then fail .panic
+    else if !jitStackAllocOkBool r.jitActive r.maxJitStack then fail .panic
     else ok (v.regexFindAt r h pos)
   let fFindIter : ToyRegex → Slice U8 → Result ToyIter := fun r h =>
-    if r.jitActive && r.maxJitStack = some 0#usize then fail .panic
+    if !jitStackAllocOkBool r.jitActive r.maxJitStack then fail .panic
     else
-      have hvalid : Pcre2IterStreamValid h.val.length (toyFindIterStream r h) none := by
-        dsimp only [toyFindIterStream]
-        cases r.matchesA
-        · simp [Pcre2IterStreamValid]
-        · exact toyFindIterStream_go_valid h h.val.length 0 none trivial
-      ok ⟨toyFindIterStream r h, pcre2IterStreamValid_ordered h.val.length _ none hvalid⟩
+      have htoy := pcre2IterStreamFromSearch_toyValid (toyBaseSearchAt r.base) h.val
+        (toyBaseSearchAt_bounds r.base h.val) (fun _ _ _ hs => by cases hs)
+      ok ⟨pcre2IterStreamFromSearch (toyBaseSearchAt r.base) h.val, htoy⟩
   let fIterNext : ToyIter →
       Result (Option (core.result.Result ToyMatch String) × ToyIter) := fun ⟨st, hord⟩ =>
     match st, hord with
     | .done, _ => ok (none, ⟨.done, trivial⟩)
-    | .err msg, _ => ok (some (.Err msg), ⟨.err msg, trivial⟩)
+    | .err msg, hrepr => ok (some (.Err msg), ⟨.err msg, hrepr⟩)
     | .matchCons sp rest, ⟨hle, hrest⟩ => ok (some (.Ok ⟨sp, hle⟩), ⟨rest, hrest⟩)
   let fCapReadAt : ToyRegex → ToyLocs → Slice U8 → Usize →
       Result (core.result.Result (Option ToyMatch) String × ToyLocs) := fun r cl h pos =>
     if pos.val > h.val.length then fail .panic
-    else if r.jitActive && r.maxJitStack = some 0#usize then fail .panic
     else ok (v.regexCapturesReadAt r cl h pos)
   let fCapNames : ToyRegex → Result (Slice (Option String)) := fun r =>
-    if r.matchesA then
+    if r.base.pat = "(?P<g>a)" then
       ok (Slice.from [none, some "g"]
         (by simp only [List.length_cons, List.length_nil]; scalar_tac))
     else
       ok (Slice.from [none] (by simp only [List.length_singleton]; scalar_tac))
   let fCapLocs : ToyRegex → Result ToyLocs := fun r =>
-    if r.jitActive && r.maxJitStack = some 0#usize then fail .panic
+    if !jitStackAllocOkBool r.jitActive r.maxJitStack then fail .panic
     else ok (v.regexNewLocs r)
   let fLocsGet : ToyLocs → Usize → Result (Option (Usize × Usize)) := fun cl i =>
     ok (v.locsGet cl i)
-  have h1leIsize : (1 : Nat) ≤ Isize.max.toNat := by
-    have h1 : (1 : Int) ≤ Isize.max := by scalar_tac
-    have h2 := Int.toNat_le_toNat h1
-    simpa using h2
-  have hgRepr : StringRepresentable "g" := by
-    simp only [StringRepresentable, stringUtf8Bytes]
-    have hlen : ("g".toList.flatMap charUtf8Bytes).length = 1 := by decide
-    rw [hlen]; exact h1leIsize
+  let fCloneCL : ToyLocs → Result ToyLocs := fun cl =>
+    ok { numGroups := cl.numGroups, populated := false, span := none }
   have hFindInv : ∀ (r : ToyRegex) (h : Slice U8) (pos : Usize), pos.val ≤ h.val.length →
       Pcre2FindAtPost v r h pos (v.regexFindAt r h pos) := by
     intro r h pos hpos
     unfold Pcre2FindAtPost
-    dsimp only [v]
-    cases hma : r.matchesA with
-    | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte]
-      intro sp hm
-      dsimp only [toyMatchesAt] at hm
-      rw [hma] at hm
-      exact Bool.noConfusion hm.1
-    | true =>
-      simp only [↓reduceIte]
-      have hmap := toyFindByteAMatch_eq h pos.val hpos
-      cases hfm : toyFindByteAMatch h.val pos.val with
-      | none =>
-        rw [hfm] at hmap
-        intro sp ⟨_, hge, hend, hlt, hget⟩
-        exact toyFindByteA_none h pos.val hmap.symm sp ⟨hge, hend, hlt, hget⟩
-      | some pm =>
-        rw [hfm] at hmap
-        rcases pm with ⟨⟨s, e⟩, hle⟩
-        simp only [Option.map_some] at hmap
-        have ⟨hge, hle', hlen, hend, hlt, hget⟩ := toyFindByteA_some h pos.val s e hpos hmap.symm
-        exact ⟨hge, hle', hlen, hma, hge, hend, hlt, hget⟩
+    dsimp only [v, toyFindAtRes]
+    have hmap := toyFindAtOpt_map_val r h pos hpos
+    cases hfo : toyFindAtOpt r h pos with
+    | none =>
+      rw [hfo] at hmap
+      unfold toyBaseSearchAt
+      rw [← hmap]; rfl
+    | some pm =>
+      rw [hfo] at hmap
+      rcases pm with ⟨⟨s, e⟩, hle⟩
+      simp only [Option.map_some] at hmap
+      have hb := toyBaseFindOpt_bounds r.base h.val pos.val s e hpos hmap.symm
+      exact ⟨by unfold toyBaseSearchAt; rw [← hmap], hb.1, hb.2.1, hb.2.2⟩
   have hCapInv : ∀ (r : ToyRegex) (cl : ToyLocs) (h : Slice U8) (pos : Usize),
       pos.val ≤ h.val.length → v.locsCompat r cl →
       let (res, cl') := v.regexCapturesReadAt r cl h pos
       Pcre2CapturesReadAtPost v r h pos res cl' := by
     intro r cl h pos hpos hcompat
     unfold Pcre2CapturesReadAtPost
-    dsimp only [v] at hcompat ⊢
-    cases hma : r.matchesA with
-    | false =>
-      simp only [hma, Bool.false_eq_true, ↓reduceIte] at hcompat ⊢
+    dsimp only [v, toyFindAtRes] at hcompat ⊢
+    have hmap := toyFindAtOpt_map_val r h pos hpos
+    cases hfo : toyFindAtOpt r h pos with
+    | none =>
+      rw [hfo] at hmap
       refine ⟨hcompat, ?_⟩
-      intro sp hm
-      dsimp only [toyMatchesAt] at hm
-      rw [hma] at hm
-      exact Bool.noConfusion hm.1
-    | true =>
-      simp only [hma, ↓reduceIte] at hcompat ⊢
-      have hmap := toyFindByteAMatch_eq h pos.val hpos
-      cases hfm : toyFindByteAMatch h.val pos.val with
-      | none =>
-        rw [hfm] at hmap
-        refine ⟨hcompat, ?_⟩
-        intro sp ⟨_, hge, hend, hlt, hget⟩
-        exact toyFindByteA_none h pos.val hmap.symm sp ⟨hge, hend, hlt, hget⟩
-      | some pm =>
-        rw [hfm] at hmap
-        rcases pm with ⟨⟨s, e⟩, hle⟩
-        simp only [Option.map_some] at hmap
-        have ⟨hge, hle', hlen, hend, hlt, hget⟩ := toyFindByteA_some h pos.val s e hpos hmap.symm
-        refine ⟨hcompat, hge, hle', hlen, ⟨hma, hge, hend, hlt, hget⟩, ?_, ?_⟩
-        · have h0lt : (0#usize).val < cl.numGroups.val := by rw [hcompat]; decide
-          simp only [h0lt, ↓reduceIte, hle']
-        · intro i gs ge hget'
-          by_cases hlt' : i.val < cl.numGroups.val
-          · simp only [hlt', hle', ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hget'
-            rcases hget' with ⟨rfl, rfl⟩
-            exact ⟨hle', hlen⟩
-          · simp only [hlt', ↓reduceIte] at hget'
-            cases hget'
+      unfold toyBaseSearchAt
+      rw [← hmap]; rfl
+    | some pm =>
+      rw [hfo] at hmap
+      rcases pm with ⟨⟨s, e⟩, hle⟩
+      simp only [Option.map_some] at hmap
+      have hs : toyBaseSearchAt r.base h.val pos.val = .Ok (some (s, e)) := by
+        unfold toyBaseSearchAt; rw [← hmap]
+      have hb := toyBaseFindOpt_bounds r.base h.val pos.val s e hpos hmap.symm
+      have h0lt : 0 < cl.numGroups.val := by
+        rw [hcompat]; unfold toyCapturesLen; split <;> decide
+      refine ⟨hcompat, hs, hb.1, hb.2.1, hb.2.2, ⟨rfl, hb.2.1⟩, ?_, ?_, ?_⟩
+      · simp [h0lt]
+      · intro i
+        rw [hcompat]
+        unfold toySearchGroupsAt
+        rw [hs]
+        simp
+      · intro i gs ge hget
+        by_cases hlt : i.val < cl.numGroups.val
+        · simp only [hlt, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hget
+          rcases hget with ⟨rfl, rfl⟩
+          exact ⟨hb.2.1, hb.2.2⟩
+        · simp [hlt] at hget
   refine ⟨v, id,
     fun _ => ok (),
     fun b => ok (Char.ofNat b.val),
     fun s => ok s,
     fun inst x => inst.as_ref x,
-    fun c => ok (sampleUnicodeUpper c),
+    fun c => ok (rustUnicodeUppercase c),
     fun x => ok x,
     fun _ o => ok o,
     toyCharsNext,
@@ -1983,7 +2260,7 @@ theorem grepPcre2JointModels_witness :
     fun rb y => ok ({ rb with jit := if y then .attempt else .never }, id),
     fun rb b => ok ({ rb with max_jit_stack_size := b }, id),
     fBuild,
-    fun e => ok e,
+    fun e => ok (v.errStr e),
     fEscape,
     fun r => ok r,
     fun m => ok m.val.1,
@@ -1997,20 +2274,19 @@ theorem grepPcre2JointModels_witness :
     fCapLocs,
     fun cl => ok cl.numGroups,
     fLocsGet,
-    fun cl => ok cl,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    fCloneCL,
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro _ _ _; simp
   · intro _; simp
   · intro _; simp
   · intro _ _ _ _ _ h; exact h
-  · exact ⟨⟨sampleUnicodeUpper_valid, fun _ => by simp⟩, fun _ => by simp,
-      fun _ _ => by simp, toyCharsNext_spec⟩
+  · exact ⟨⟨fun _ => rfl, fun _ => by simp⟩, fun _ => by simp, fun _ _ => by simp⟩
+  · exact toyCharsNext_spec
   · refine ⟨?_, fun _ _ => by simp, ?_, ?_, fun _ _ => by simp, ?_⟩
     · intro s hs
       dsimp only [fDeref]
       split
-      · unfold Str
-        simp only [WP.spec_ok, Slice.from_val]
+      · unfold Str; simp only [WP.spec_ok, Slice.from_val]
       · exact absurd hs ‹_›
     · intro xs sep sepStr hsep _
       simp [fJoin, strToString_of_utf8Bytes sep sepStr hsep.1]
@@ -2019,168 +2295,213 @@ theorem grepPcre2JointModels_witness :
     · refine ⟨?_, fun _ => by simp⟩
       simp only [StringRepresentable, stringUtf8Bytes]
       have h0 : ("".toList.flatMap charUtf8Bytes).length = 0 := by decide
-      rw [h0]
-      exact Nat.zero_le _
+      rw [h0]; exact Nat.zero_le _
   · intro xs sep sepStr hsep _
     simp [fJoin, strToString_of_utf8Bytes sep sepStr hsep.1]
   · refine ⟨by simp [HashMapNewModel], fun _ _ _ _ => by simp, ?_, fun _ => by simp⟩
     intro hm q key hq
     simp [fHmGet, strToString_of_utf8Bytes q key hq.1]
   · exact ⟨fun _ _ _ => rfl, fun s e h => by simp [h]⟩
-  · refine ⟨?_, by simp [Pcre2BuilderNewModel, v], fun _ => by simp [v], fun _ _ => by simp [v],
+  · -- Pcre2ExternalModel
+    refine ⟨?_, by simp [Pcre2BuilderNewModel, v], fun _ => by simp [v], fun _ _ => by simp [v],
       fun _ _ => by simp [v], fun _ _ => by simp [v], fun _ _ => by simp [v],
       fun _ _ => by simp [v], fun _ _ => by simp [v], fun _ _ => by simp [v],
       fun _ _ => by simp [v], fun _ _ => by simp [v], fun _ _ => by simp [v],
-      ?_, fun _ => by simp [v], ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+      ?_, ⟨hErrStrRepr, fun _ => by simp [v]⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
       fun _ => by simp [v], ?_, ?_⟩
     · -- Pcre2EngineInvariants
-      refine ⟨?_, fun m => m.property, ?_, fun r cl hc => hc, ?_, ?_, hFindInv, ?_, hCapInv⟩
-      · intro cfg pat r hbuild
-        dsimp only [v] at hbuild
-        by_cases hj : cfg.jit = .always
-        · simp [hj] at hbuild
-        · simp only [hj, ↓reduceIte] at hbuild
-          split at hbuild
-          · injection hbuild with hr; subst hr
-            refine ⟨fun _ => rfl, fun h => absurd h hj, rfl, ?_⟩
-            intro _ _ _ _ hm; exact Bool.noConfusion hm.1
-          · injection hbuild with hr; subst hr
-            rename_i hne
-            refine ⟨fun _ => rfl, fun h => absurd h hj, rfl, fun hp => absurd hp hne⟩
-      · intro r
-        cases hma : r.matchesA <;> simp only [v, hma, Bool.false_eq_true, ↓reduceIte]
-        · refine ⟨by decide, by decide, rfl, ?_, trivial⟩
-          intro nm hmem; simp at hmem
-        · refine ⟨by decide, by decide, rfl, ?_, trivial⟩
-          intro nm hmem
-          simp at hmem
-          subst hmem
-          exact hgRepr
+      refine ⟨?_, ?_, ?_, hErrStrRepr, fun m => m.property, ?_, ?_,
+        fun r cl hc => hc, ?_, ?_, hFindInv, fun _ _ => rfl, hCapInv⟩
+      · intro cfg pat
+        cases cfg.jit <;> rfl
+      · intro base jit maxStack
+        exact ⟨rfl, rfl, rfl, rfl, fun _ _ => rfl, fun _ _ _ => rfl⟩
+      · -- Pcre2OptionSemantics
+        have h1u : 1 ≤ Usize.max := by scalar_tac
+        have h2u : 2 ≤ Usize.max := by scalar_tac
+        have h3u : 3 ≤ Usize.max := by scalar_tac
+        have h7u : 7 ≤ Usize.max := by scalar_tac
+        have hmk01 : mkUsizeSpan 0 1 (by scalar_tac) (by scalar_tac) = (0#usize, 1#usize) := by
+          apply Prod.ext <;> apply UScalar.eq_of_val_eq <;> simp [mkUsizeSpan]
+        have hmk02 : mkUsizeSpan 0 2 (by scalar_tac) (by scalar_tac) = (0#usize, 2#usize) := by
+          apply Prod.ext <;> apply UScalar.eq_of_val_eq <;> simp [mkUsizeSpan]
+        have hmk25 : mkUsizeSpan 2 5 (by scalar_tac) (by scalar_tac) = (2#usize, 5#usize) := by
+          apply Prod.ext <;> apply UScalar.eq_of_val_eq <;> simp [mkUsizeSpan]
+        refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+        · intro opts
+          refine ⟨{ pat := "[^\\S\\s]", opts := opts }, rfl, by simp [v, toyCaptureNames], ?_⟩
+          intro hay pos hpos
+          dsimp only [v]
+          unfold toyBaseSearchAt toyBaseFindOpt
+          have hng : ¬ (pos > hay.length) := by scalar_tac
+          simp only [hng, ↓reduceIte]
+          split <;> simp
+        · intro opts
+          refine ⟨{ pat := "a", opts := opts }, rfl, ?_⟩
+          dsimp only [v]
+          cases hcl : opts.caseless <;>
+            simp [toyBaseSearchAt, toyBaseFindOpt, findPredByte, findPredByteGo, h1u, hcl, hmk01]
+        · intro opts
+          refine ⟨{ pat := ".", opts := opts }, rfl, ?_, ?_⟩
+          · dsimp only [v]
+            cases hd : opts.dotall <;>
+              simp [toyBaseSearchAt, toyBaseFindOpt, findPredByte, findPredByteGo, h1u, hd, hmk01]
+          · dsimp only [v]
+            cases hu : opts.effectiveUtf <;>
+              simp [toyBaseSearchAt, toyBaseFindOpt, findPredByte, findPredByteGo, h1u, h2u, hu,
+                hmk01, hmk02]
+        · intro opts
+          refine ⟨{ pat := "a b", opts := opts }, rfl, ?_⟩
+          dsimp only [v]
+          cases he : opts.extended <;> simp [toyBaseSearchAt, toyBaseFindOpt, h2u, he, hmk02]
+        · intro opts
+          refine ⟨{ pat := "^abc$", opts := opts }, rfl, ?_⟩
+          dsimp only [v]
+          cases hm : opts.multi_line <;> simp [toyBaseSearchAt, toyBaseFindOpt, h7u, hm, hmk25]
+        · intro opts hml
+          refine ⟨{ pat := "a$", opts := opts }, rfl, ?_⟩
+          dsimp only [v]
+          cases hc : opts.crlf <;> simp [toyBaseSearchAt, toyBaseFindOpt, h3u, hml, hc, hmk01]
+        · intro opts
+          refine ⟨{ pat := "\\w", opts := opts }, rfl, ?_⟩
+          dsimp only [v]
+          cases hu : opts.ucp <;> simp [toyBaseSearchAt, toyBaseFindOpt, h2u, hu, hmk02]
+        · intro opts
+          refine ⟨{ pat := "\\.", opts := opts }, rfl, ?_, ?_⟩
+          · dsimp only [v]
+            simp [toyBaseSearchAt, toyBaseFindOpt, findPredByte, findPredByteGo, h1u, hmk01]
+          · dsimp only [v]
+            simp [toyBaseSearchAt, toyBaseFindOpt, findPredByte, findPredByteGo, h1u]
+      · -- regexSearchAt & regexSearchGroupsAt consistency
+        intro r hay pos s e hpos hs
+        dsimp only [v] at hs
+        have hb := toyBaseSearchAt_bounds r.base hay pos s e hpos hs
+        have h0lt : 0 < (toyCapturesLen r.base).val := by
+          unfold toyCapturesLen; split <;> decide
+        refine ⟨hb.1, hb.2.1, hb.2.2, ?_, ?_⟩
+        · dsimp only [v]; unfold toySearchGroupsAt; rw [hs]; simp [h0lt]
+        · intro i gs ge hget
+          dsimp only [v] at hget
+          unfold toySearchGroupsAt at hget
+          rw [hs] at hget
+          by_cases hlt : i.val < (toyCapturesLen r.base).val
+          · simp only [hlt, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hget
+            rcases hget with ⟨rfl, rfl⟩
+            exact ⟨hlt, hb.2.1, hb.2.2⟩
+          · simp [hlt] at hget
+      · -- capture metadata & fresh unpopulated regexNewLocs
+        intro r
+        dsimp only [v]
+        unfold toyCapturesLen toyCaptureNames
+        split
+        · refine ⟨by decide, by decide, rfl, ?_, rfl, ?_⟩
+          · intro nm hmem; simp at hmem; subst hmem; exact hgRepr
+          · intro hpop; exact Bool.noConfusion hpop.1
+        · refine ⟨by decide, by decide, rfl, ?_, rfl, ?_⟩
+          · intro nm hmem; simp at hmem
+          · intro hpop; exact Bool.noConfusion hpop.1
       · intro cl i hge
         have hnotlt : ¬ (i.val < cl.numGroups.val) := by scalar_tac
         simp [v, hnotlt]
-      · intro cl i s e hget
-        dsimp only [v] at hget
-        split at hget
-        · cases hs : cl.span with
-          | none => simp [hs] at hget
-          | some sp =>
-            simp only [hs] at hget
-            split at hget
-            · rename_i hle
-              injection hget with hp; injection hp with h1 h2; subst h1; subst h2; exact hle
-            · simp at hget
-        · simp at hget
-      · intro r h
-        dsimp only [v, toyFindIterStream]
-        cases r.matchesA
-        · simp [Pcre2IterStreamValid]
-        · exact toyFindIterStream_go_valid h h.val.length 0 none trivial
+      · intro cl hpop i s e hget
+        dsimp only [v] at hpop hget
+        by_cases hlt : i.val < cl.numGroups.val
+        · simp only [hlt, hpop.1, ↓reduceIte] at hget
+          rw [hget] at hpop
+          exact hpop.2
+        · simp [hlt] at hget
     · -- Pcre2BuildModel
       intro rb pat patStr hpat
       simp [fBuild, v, strToString_of_utf8Bytes pat patStr hpat.1]
     · -- Pcre2EscapeModel
       intro s str hstr _
-      simp [fEscape, v, strToString_of_utf8Bytes s str hstr.1]
+      simp [fEscape, strToString_of_utf8Bytes s str hstr.1]
     · -- Pcre2RegexCloneModel
       intro r
       simp [v]
     · -- Pcre2MatchSpanModel
       exact ⟨fun m => m.property, fun _ => by simp [v], fun _ => by simp [v]⟩
     · -- Pcre2FindAtModel
-      refine ⟨?_, ?_⟩
+      refine ⟨?_, ?_, ?_⟩
       · intro r h pos hpos hjit
         have hnotgt : ¬ (pos.val > h.val.length) := by scalar_tac
-        have hbool : (r.jitActive && decide (r.maxJitStack = some 0#usize)) = false := by
-          cases ha : r.jitActive
-          · rfl
-          · by_cases hz : r.maxJitStack = some 0#usize
-            · exact absurd hz (hjit ha)
-            · simp [hz]
-        simp only [fFindAt, hnotgt, ↓reduceIte, hbool, Bool.false_eq_true, WP.spec_ok]
-        exact ⟨trivial, hFindInv r h pos hpos⟩
+        have hok : jitStackAllocOkBool r.jitActive r.maxJitStack = true :=
+          (jitStackAllocOkBool_eq_true _ _).mpr hjit
+        simp [fFindAt, hnotgt, hok]
       · intro r h pos hgt
         simp [fFindAt, hgt]
+      · intro r h pos hnotjit
+        have hfalse : jitStackAllocOkBool r.jitActive r.maxJitStack = false := by
+          cases hb : jitStackAllocOkBool r.jitActive r.maxJitStack
+          · rfl
+          · exact absurd ((jitStackAllocOkBool_eq_true _ _).mp hb) hnotjit
+        dsimp only [fFindAt]
+        split
+        · rfl
+        · simp [hfalse]
     · -- Pcre2FindIterModel
       refine ⟨?_, ?_, ?_⟩
-      · intro r h
-        dsimp only [v, toyFindIterStream]
-        cases r.matchesA
-        · simp [Pcre2IterStreamValid]
-        · exact toyFindIterStream_go_valid h h.val.length 0 none trivial
       · intro r h hjit
-        have hbool : (r.jitActive && decide (r.maxJitStack = some 0#usize)) = false := by
-          cases ha : r.jitActive
+        have hok : jitStackAllocOkBool r.jitActive r.maxJitStack = true :=
+          (jitStackAllocOkBool_eq_true _ _).mpr hjit
+        simp [fFindIter, hok, v]
+      · intro r h hnotjit
+        have hfalse : jitStackAllocOkBool r.jitActive r.maxJitStack = false := by
+          cases hb : jitStackAllocOkBool r.jitActive r.maxJitStack
           · rfl
-          · by_cases hz : r.maxJitStack = some 0#usize
-            · exact absurd hz (hjit ha)
-            · simp [hz]
-        simp only [fFindIter, hbool, Bool.false_eq_true, ↓reduceIte, WP.spec_ok, v]
+          · exact absurd ((jitStackAllocOkBool_eq_true _ _).mp hb) hnotjit
+        simp [fFindIter, hfalse]
       · intro it
         rcases it with ⟨st, hord⟩
         cases st with
         | done => simp [fIterNext, v]
         | err msg =>
-          simp only [fIterNext, v, WP.spec_ok]
-          exact ⟨msg, rfl, rfl⟩
+          dsimp only [fIterNext, v]
+          simp only [WP.spec_ok]
+          have hlen : (stringUtf8Bytes msg).length ≤ Isize.max.toNat := hord
+          exact ⟨msg, rfl, by simp [hlen]⟩
         | matchCons sp rest =>
           rcases hord with ⟨hle, hrest⟩
           simp only [fIterNext, v, WP.spec_ok]
           exact ⟨⟨sp, hle⟩, rfl, rfl, trivial⟩
     · -- Pcre2CapturesReadAtModel
       refine ⟨?_, ?_⟩
-      · intro r cl h pos hpos hcompat hjit
+      · intro r cl h pos hpos _
         have hnotgt : ¬ (pos.val > h.val.length) := by scalar_tac
-        have hbool : (r.jitActive && decide (r.maxJitStack = some 0#usize)) = false := by
-          cases ha : r.jitActive
-          · rfl
-          · by_cases hz : r.maxJitStack = some 0#usize
-            · exact absurd hz (hjit ha)
-            · simp [hz]
-        simp only [fCapReadAt, hnotgt, ↓reduceIte, hbool, Bool.false_eq_true, WP.spec_ok]
-        exact ⟨trivial, hCapInv r cl h pos hpos hcompat⟩
+        simp [fCapReadAt, hnotgt]
       · intro r cl h pos hgt
         simp [fCapReadAt, hgt]
     · -- Pcre2CaptureNamesModel
       intro r
-      cases hma : r.matchesA <;> simp [fCapNames, v, hma]
+      dsimp only [fCapNames, v, toyCaptureNames]
+      split <;> simp
     · -- Pcre2CapturesLenModel
       refine ⟨?_, fun _ => by simp [v]⟩
-      intro r
-      cases hma : r.matchesA <;> simp [v, hma]
+      intro r; dsimp only [v, toyCapturesLen]; split <;> decide
     · -- Pcre2CaptureLocsModel
-      refine ⟨?_, ?_, ?_⟩
-      · intro r
-        cases hma : r.matchesA <;> simp [v, hma]
+      refine ⟨?_, ?_⟩
       · intro r hjit
-        have hbool : (r.jitActive && decide (r.maxJitStack = some 0#usize)) = false := by
-          cases ha : r.jitActive
+        have hok : jitStackAllocOkBool r.jitActive r.maxJitStack = true :=
+          (jitStackAllocOkBool_eq_true _ _).mpr hjit
+        simp [fCapLocs, hok]
+      · intro r hnotjit
+        have hfalse : jitStackAllocOkBool r.jitActive r.maxJitStack = false := by
+          cases hb : jitStackAllocOkBool r.jitActive r.maxJitStack
           · rfl
-          · by_cases hz : r.maxJitStack = some 0#usize
-            · exact absurd hz (hjit ha)
-            · simp [hz]
-        simp only [fCapLocs, hbool, Bool.false_eq_true, ↓reduceIte, WP.spec_ok]
-      · intro r ha hz
-        dsimp only [v] at ha hz
-        simp [fCapLocs, ha, hz]
+          · exact absurd ((jitStackAllocOkBool_eq_true _ _).mp hb) hnotjit
+        simp [fCapLocs, hfalse]
     · -- Pcre2LocsGetModel
       refine ⟨?_, ?_, ?_⟩
       · intro cl i hge
         have hnotlt : ¬ (i.val < cl.numGroups.val) := by scalar_tac
         simp [v, hnotlt]
-      · intro cl i s e hget
-        dsimp only [v] at hget
-        split at hget
-        · cases hs : cl.span with
-          | none => simp [hs] at hget
-          | some sp =>
-            simp only [hs] at hget
-            split at hget
-            · rename_i hle
-              injection hget with hp; injection hp with h1 h2; subst h1; subst h2; exact hle
-            · simp at hget
-        · simp at hget
-      · intro cl i
+      · intro cl hpop i s e hget
+        dsimp only [v] at hpop hget
+        by_cases hlt : i.val < cl.numGroups.val
+        · simp only [hlt, hpop.1, ↓reduceIte] at hget
+          rw [hget] at hpop; exact hpop.2
+        · simp [hlt] at hget
+      · intro cl i hvalid
         simp only [fLocsGet, WP.spec_ok, true_and]
         refine ⟨?_, ?_⟩
         · intro hge
@@ -2189,70 +2510,126 @@ theorem grepPcre2JointModels_witness :
         · dsimp only [v]
           by_cases hlt : i.val < cl.numGroups.val
           · simp only [hlt, ↓reduceIte]
-            cases cl.span with
-            | none => trivial
-            | some sp =>
-              by_cases hle : sp.1.val ≤ sp.2.val
-              · simp [hle]
-              · simp [hle]
+            rcases hvalid with hge | hpop
+            · scalar_tac
+            · dsimp only [v] at hpop
+              simp only [hpop.1, ↓reduceIte]
+              cases hs : cl.span with
+              | none => trivial
+              | some sp => rw [hs] at hpop; exact hpop.2
           · simp only [hlt, ↓reduceIte]
     · -- Pcre2LocsCloneModel
       intro cl
-      simp [v]
-  · -- Inhabited behavioral witness obligations
+      dsimp only [fCloneCL, v]
+      simp only [WP.spec_ok]
+      exact ⟨trivial, fun hpop => Bool.noConfusion hpop.1, fun _ => trivial⟩
+  · -- Inhabited concrete behavioral obligations
     let asRefInst : core.convert.AsRef Str Str := { as_ref := fun s => ok s }
-    let sA : Slice U8 := Slice.from [97#u8] (by scalar_tac)
+    let sDot : Slice U8 := Slice.from [46#u8] (by scalar_tac)
+    let sG : Slice U8 := Slice.from [103#u8] (by scalar_tac)
     let hayAA : Slice U8 := Slice.from [97#u8, 97#u8] (by scalar_tac)
     let cbStop : FnMut Bool (Usize × Usize) (core.result.Result Bool Unit) := {
       FnOnceInst := { call_once := fun called _ => if called then fail .panic else ok (.Ok false) }
       call_mut := fun called _ => if called then fail .panic else ok (.Ok false, true)
     }
+    let rG : ToyRegex := { base := { pat := "(?P<g>a)", opts := {} },
+                           jitActive := false, maxJitStack := none }
+    let rZero : ToyRegex := { base := { pat := "(?P<g>a)", opts := {} },
+                              jitActive := true, maxJitStack := some 0#usize }
+    let maxU : Usize := UScalar.ofNatCore Usize.max (by scalar_tac)
+    let rMax : ToyRegex := { base := { pat := "(?P<g>a)", opts := {} },
+                             jitActive := true, maxJitStack := some maxU }
+    let clFresh : ToyLocs := { numGroups := 2#usize, populated := false, span := none }
+    let clPop : ToyLocs := { numGroups := 2#usize, populated := true,
+                             span := some (0#usize, 1#usize) }
+    let clClone : ToyLocs := { numGroups := 2#usize, populated := false, span := none }
+    let hm0 : String → Option Usize := fun _ => none
+    let hm1 : String → Option Usize := fun k => if k = "g" then some 1#usize else none
     have h1u : 1 ≤ Usize.max := by scalar_tac
     have h2u : 2 ≤ Usize.max := by scalar_tac
-    have hStreamAA : v.regexFindIter { matchesA := true, jitActive := false, maxJitStack := none }
-        hayAA = .matchCons (0#usize, 1#usize) (.matchCons (1#usize, 2#usize) .done) := by
-      simp [v, toyFindIterStream, toyFindIterStream.go, toyFindByteA, findByteIdx, hayAA, h1u, h2u]
-    refine ⟨asRefInst, sA, hayAA, cbStop, ?_, ?_, rfl, rfl, rfl, ?_, ?_, ?_, ?_, rfl, ?_, ?_⟩
+    have hmk01 : mkUsizeSpan 0 1 (by scalar_tac) (by scalar_tac) = (0#usize, 1#usize) := by
+      apply Prod.ext <;> apply UScalar.eq_of_val_eq <;> simp [mkUsizeSpan]
+    have hmk12 : mkUsizeSpan 1 2 (by scalar_tac) (by scalar_tac) = (1#usize, 2#usize) := by
+      apply Prod.ext <;> apply UScalar.eq_of_val_eq <;> simp [mkUsizeSpan]
+    have hNotMax : ¬ (maxU.val ≤ Usize.max - pcre2JitStackGrowthRate) := by
+      simp only [maxU, UScalar.ofNatCore_val_eq, pcre2JitStackGrowthRate]
+      have hbig : 8192 ≤ Usize.max := by scalar_tac
+      scalar_tac
+    have hStreamAA : v.regexFindIter rG hayAA =
+        .matchCons (0#usize, 1#usize) (.matchCons (1#usize, 2#usize) .done) := by
+      simp [v, rG, hayAA, pcre2IterStreamFromSearch, pcre2IterStreamFromSearch.go,
+        toyBaseSearchAt, toyBaseFindOpt, findPredByte, findPredByteGo, h1u, h2u, hmk01, hmk12]
+    refine ⟨asRefInst, sDot, sG, hayAA, cbStop, rG, rZero, rMax, clFresh, clPop, clClone,
+      hm0, hm1, ?_, ?_, ?_, rfl, ?_, rfl, rfl, ?_, rfl, rfl, rfl, ?_,
+      ?_, ?_, ?_, ?_, ?_, ?_, rfl, ?_, ?_, by decide, by decide, by decide,
+      rfl, rfl, rfl, ?_, by decide, ?_, ?_, ?_, rfl, ?_⟩
     · refine ⟨by decide, ?_⟩
       simp only [StringRepresentable, stringUtf8Bytes]
-      have hlen : ("a".toList.flatMap charUtf8Bytes).length = 1 := by decide
+      have hlen : (".".toList.flatMap charUtf8Bytes).length = 1 := by decide
       rw [hlen]; exact h1leIsize
-    · unfold BuildManyCapacityValid
-      have hbits : 3 * (System.Platform.numBits / 8) ≤ 24 := by
-        cases System.Platform.numBits_eq <;> simp_all
-      have h24 : (24 : Int) ≤ Isize.max := by scalar_tac
-      have h24n := Int.toNat_le_toNat h24
-      change 24 ≤ Isize.max.toNat at h24n
-      scalar_tac
-    · simp [fCapLocs]
-    · simp [fFindAt, hayAA]
-    · simp [fCapReadAt, hayAA]
+    · exact ⟨by decide, hgRepr⟩
+    · refine ⟨?_, ?_, ?_, ?_, ?_⟩
+      · unfold BuildManyCapacityValid
+        have hbits : 3 * (System.Platform.numBits / 8) ≤ 24 := by
+          cases System.Platform.numBits_eq <;> simp_all
+        scalar_tac
+      · intro _ p hp
+        simp only [List.mem_singleton] at hp; subst hp
+        simp only [StringRepresentable, stringUtf8Bytes]
+        have hlen : ((pcre2Escape ".").toList.flatMap charUtf8Bytes).length = 2 := by decide
+        rw [hlen]; exact h2leIsize
+      · intro p hp
+        simp only [List.mem_singleton] at hp; subst hp
+        simp only [StringRepresentable, stringUtf8Bytes]
+        have hlen : ((rustGroupedPattern true ".").toList.flatMap charUtf8Bytes).length = 6 := by
+          decide
+        rw [hlen]; exact Nat.le_trans (by decide) h24leIsize
+      · simp only [StringRepresentable, stringUtf8Bytes]
+        have hlen : ((rustBasePattern true ["."]).toList.flatMap charUtf8Bytes).length = 6 := by
+          decide
+        rw [hlen]; exact Nat.le_trans (by decide) h24leIsize
+      · simp only [StringRepresentable, stringUtf8Bytes]
+        have hlen :
+            ((rustFinalPattern true false false ["."]).toList.flatMap charUtf8Bytes).length = 6 :=
+          by decide
+        rw [hlen]; exact Nat.le_trans (by decide) h24leIsize
+    · have hsDot : strToString sDot = some "." :=
+        strToString_of_utf8Bytes sDot "." (by decide)
+      simp [fEscape, hsDot]; decide
+    · have hsG : strToString sG = some "g" :=
+        strToString_of_utf8Bytes sG "g" (by decide)
+      simp [fHmGet, hsG, hm1]
+    · simp [v, hayAA, pcre2IterStreamFromSearch, pcre2IterStreamFromSearch.go,
+        toyBaseSearchAt, toyBaseFindOpt, h2u]
+    · simp [fCapLocs, rZero, jitStackAllocOkBool]
+    · simp [fFindAt, rZero, hayAA, jitStackAllocOkBool]
+    · simp [fFindIter, rZero, hayAA, jitStackAllocOkBool]
+    · simp [fCapLocs, rMax, jitStackAllocOkBool, hNotMax]
+    · simp [fFindAt, rMax, hayAA, jitStackAllocOkBool, hNotMax]
+    · simp [fFindIter, rMax, hayAA, jitStackAllocOkBool, hNotMax]
+    · refine ⟨⟨(0#usize, 1#usize), by decide⟩, ?_⟩
+      have h0ltU : 0 < Usize.max := by scalar_tac
+      simp [fCapReadAt, v, rZero, clFresh, clPop, hayAA, toyFindAtRes, toyFindAtOpt,
+        toyBaseFindOpt, findPredByte, findPredByteGo, h0ltU, hmk01]
+    · exact ⟨rfl, by decide⟩
+    · intro hpop; exact Bool.noConfusion hpop.1
+    · simp [fFindAt, rG, hayAA]
+    · simp [fCapReadAt, rG, clFresh, hayAA]
     · intro st m hmem
       rw [hStreamAA] at hmem
-      simp only [pcre2ReachableCalls, List.mem_singleton, Prod.mk.injEq] at hmem
+      simp only [pcre2ReachableCalls, pcre2TryFindIterTrace, List.map_cons, List.map_nil,
+        List.mem_singleton, Prod.mk.injEq] at hmem
       rcases hmem with ⟨rfl, rfl⟩
       simp [cbStop]
     · rw [hStreamAA]
       rfl
-    · have htry1 : UScalar.tryMkOpt .Usize 1 = some 1#usize := by
-        have h := UScalar.tryMkOpt_eq .Usize 1
-        cases ht : UScalar.tryMkOpt .Usize 1 with
-        | none =>
-          rw [ht] at h
-          scalar_tac
-        | some u =>
-          rw [ht] at h
-          have hu : u = 1#usize := by
-            apply UScalar.eq_of_val_eq
-            exact h.1
-          rw [hu]
-      simp [v, buildCaptureNamesSpec, buildCaptureNamesSpec.go, htry1]
 
-/-! ## Kernel-checked behavioral checkpoints (`has_uppercase_literal`, `JitChoice`) -/
+/-! ## Kernel-checked behavioral checkpoints (`has_uppercase_literal`, `pcre2Escape`) -/
 
-/-- ASCII and Unicode `has_uppercase_literal` checkpoints (including unescaped,
-singly escaped, and doubled-backslash cases) hold for EVERY `isUpper`
-satisfying `RustUnicodeUppercaseSpec`. -/
+/-- Complete ASCII and Unicode 18.0.0 `has_uppercase_literal` checkpoints
+(explicitly including Latin-1 `'É'`/`'é'`, `'Ä'`/`'ä'`, Greek `'Δ'`/`'δ'`,
+Cyrillic `'Ж'`/`'ж'`, Kelvin `'K'`, unescaped, singly escaped, and doubled
+backslash) hold for EVERY `isUpper` satisfying `RustUnicodeUppercaseSpec`. -/
 theorem hasUppercaseLiteral_unicode_checkpoints (isUpper : Char → Bool)
     (hU : RustUnicodeUppercaseSpec isUpper) :
     hasUppercaseLiteralChars isUpper "abc".toList = false ∧
@@ -2260,21 +2637,29 @@ theorem hasUppercaseLiteral_unicode_checkpoints (isUpper : Char → Bool)
     hasUppercaseLiteralChars isUpper "\\A".toList = false ∧
     hasUppercaseLiteralChars isUpper "\\\\A".toList = true ∧
     hasUppercaseLiteralChars isUpper "[^\\S\\s]".toList = false ∧
+    hasUppercaseLiteralChars isUpper "É".toList = true ∧
+    hasUppercaseLiteralChars isUpper "é".toList = false ∧
+    hasUppercaseLiteralChars isUpper "\\É".toList = false ∧
+    hasUppercaseLiteralChars isUpper "\\\\É".toList = true ∧
     hasUppercaseLiteralChars isUpper "δ".toList = false ∧
     hasUppercaseLiteralChars isUpper "Δ".toList = true ∧
     hasUppercaseLiteralChars isUpper "\\Δ".toList = false ∧
-    hasUppercaseLiteralChars isUpper "\\\\Δ".toList = true := by
-  have ha := hU.1 'a' (by decide)
-  have hb := hU.1 'b' (by decide)
-  have hc := hU.1 'c' (by decide)
-  have hB := hU.1 'B' (by decide)
-  have hA := hU.1 'A' (by decide)
-  have hlb := hU.1 '[' (by decide)
-  have hct := hU.1 '^' (by decide)
-  have hrb := hU.1 ']' (by decide)
-  have hDelta := hU.2.1
-  have hdelta := hU.2.2.1
-  simp [hasUppercaseLiteralChars, ha, hb, hc, hB, hA, hlb, hct, hrb, hDelta, hdelta]
+    hasUppercaseLiteralChars isUpper "\\\\Δ".toList = true ∧
+    hasUppercaseLiteralChars isUpper "Ä".toList = true ∧
+    hasUppercaseLiteralChars isUpper "ä".toList = false ∧
+    hasUppercaseLiteralChars isUpper "Ж".toList = true ∧
+    hasUppercaseLiteralChars isUpper "ж".toList = false ∧
+    hasUppercaseLiteralChars isUpper "K".toList = true := by
+  have heq : isUpper = rustUnicodeUppercase := funext hU
+  subst heq
+  decide
+
+/-- Exact `pcre2Escape` checkpoints (non-identity on all metacharacters). -/
+theorem pcre2Escape_checkpoints :
+    pcre2Escape "." = "\\." ∧
+    pcre2Escape "a+b*?" = "a\\+b\\*\\?" ∧
+    pcre2Escape "plain123" = "plain123" := by
+  decide
 
 /-- `JitChoice` last-call-wins setter order contrast and `ucp`→`effectiveUtf` check. -/
 theorem jitChoice_and_effectiveUtf_checkpoints :

@@ -11,17 +11,21 @@ Disclosures:
 - Unstitched provider boundary: `grep_pcre2` is extracted independently of
   `grep_matcher`, so `RegexMatcher` specifies the standalone 6-method consumer
   `Matcher` dictionary.
-- Formatting erasure: Aeneas erases `core.fmt.Arguments` to `Unit`, so
+- Formatting erasure: Aeneas erases `core.fmt.Arguments` to `Unit` and stubs
+  `core.fmt.Formatter` finish helpers to `ok (.Ok (), f)`, so
   `format!`-assembled templates in `build_many` / `build` / `RegexMatcher::new`
-  are narrowed via `FormatOutputModel fmtOut` (while `build_many_empty_spec`
-  retains the exact un-erased `"[^\\S\\s]"` sentinel).
-- External re-exports `is_jit_available` and `version` have no local bodies in
-  `GrepPcre2.lean`.
+  and `Debug` formatting are narrowed honestly (while `BuildManySourceExpansionValid`
+  bounds real Rust expansion and `build_many_empty_spec` compiles the exact
+  un-erased `"[^\\S\\s]"` sentinel).
+- External re-exports `is_jit_available` and `version` (`pcre2 0.2.11`) have no
+  local bodies in `GrepPcre2.lean`.
+- Imported Aeneas primitive `core.str.iter.IteratorChars.next` is accounted for
+  separately via `AeneasStrCharsNextContract`.
 -/
 
 open Aeneas Aeneas.Std Result
 open Aeneas.Std.core.ops.function
-open Specs.GrepPcre2
+open Specs.Utf8 Specs.GrepPcre2
 
 namespace grep_pcre2
 
@@ -95,10 +99,7 @@ recall matcher.RegexMatcherBuilder.debug_fmt_spec
   (self : matcher.RegexMatcherBuilder) (f : core.fmt.Formatter) :
   CoreFmtDebug.fmt self f ⦃
     ((res, f') : core.result.Result Unit core.fmt.Error × core.fmt.Formatter) =>
-    f' = f ∧
-    match res with
-    | .Ok u => u = ()
-    | .Err _ => False ⦄
+    AeneasFmtStubPost f res f' ⦄
 
 recall matcher.RegexMatcherBuilder.caseless_spec
   (builderCfg : Pcre2RB → Pcre2BuilderConfig)
@@ -218,16 +219,16 @@ recall matcher.has_uppercase_literal_spec
   (pattern : Str) (patStr : String)
   (h_pat : StrRepresentable pattern patStr)
   (h_char : GrepPcre2CharFromU8Contract)
-  (h_next : StrCharsNextModel strCharsNext)
+  (h_next : AeneasStrCharsNextContract)
   (h_upper : CharIsUppercaseModel isUpper Char.is_uppercase) :
   matcher.has_uppercase_literal pattern ⦃ (b : Bool) =>
     b = hasUppercaseLiteralChars isUpper patStr.toList ⦄
 
 /-! ## Compilation (`build_many`, `build`, and `RegexMatcher::new`) -/
 
-recall matcher.RegexMatcherBuilder.build_many_empty_spec {P : Type}
+recall matcher.RegexMatcherBuilder.build_many_empty_spec {P RBase : Type}
   (asRefInst : core.convert.AsRef P Str)
-  (v : Pcre2ApiViews Pcre2RB Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+  (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
   (mapView : CaptureNameMap → String → Option Usize)
   (isUpper : Char → Bool)
   (self : matcher.RegexMatcherBuilder) (patterns : Slice P)
@@ -247,7 +248,7 @@ recall matcher.RegexMatcherBuilder.build_many_empty_spec {P : Type}
   (h_hm_new : HashMapNewModel mapView pcre2HashMapNew)
   (h_hm_ins : HashMapInsertModel mapView pcre2HashMapInsert)
   (h_char : GrepPcre2CharFromU8Contract)
-  (h_next : StrCharsNextModel strCharsNext)
+  (h_next : AeneasStrCharsNextContract)
   (h_upper : CharIsUppercaseModel isUpper Char.is_uppercase)
   (h_trace : TraceFinalRegexContract) :
   build_many asRefInst self patterns ⦃
@@ -256,37 +257,62 @@ recall matcher.RegexMatcherBuilder.build_many_empty_spec {P : Type}
       self.case_smart "[^\\S\\s]"
     CompilationResultSpec v mapView effCfg "[^\\S\\s]" res ∧
     match res with
-    | .Ok rm => ∀ h pos sp, ¬ v.regexMatchesAt rm.regex h pos sp
+    | .Ok rm =>
+      (∀ hay pos, pos ≤ hay.length → v.regexSearchAt rm.regex hay pos = .Ok none) ∧
+      (∀ h : Slice U8, v.regexFindIter rm.regex h = .done)
     | .Err _ => True ⦄
 
-recall matcher.RegexMatcherBuilder.build_many_spec {P : Type}
+recall matcher.RegexMatcherBuilder.build_many_empty_traces_before_build_spec {P : Type}
   (asRefInst : core.convert.AsRef P Str)
-  (v : Pcre2ApiViews Pcre2RB Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+  (builderCfg : Pcre2RB → Pcre2BuilderConfig)
+  (isUpper : Char → Bool)
+  (self : matcher.RegexMatcherBuilder) (patterns : Slice P)
+  (h_empty : patterns.val = [])
+  (h_no_line : self.whole_line = false)
+  (h_no_word : self.word = false)
+  (h_rb_clone : Pcre2BuilderCloneModel builderCfg pcre2RBClone)
+  (h_caseless : Pcre2BuilderSetterModel builderCfg
+    (fun c y => { c with caseless := y }) RegexBuilder.caseless)
+  (h_to_str : ToStrFromStrModel pcre2ToStrFromStr)
+  (h_deref : StringDerefModel pcre2StrDeref)
+  (h_char : GrepPcre2CharFromU8Contract)
+  (h_next : AeneasStrCharsNextContract)
+  (h_upper : CharIsUppercaseModel isUpper Char.is_uppercase)
+  (h_trace_fail : ∀ s : Str, StrRepresentable s "[^\\S\\s]" →
+    matcher.trace_final_regex s = fail .panic) :
+  build_many asRefInst self patterns = fail .panic
+
+recall matcher.RegexMatcherBuilder.build_many_spec {P RBase : Type}
+  (asRefInst : core.convert.AsRef P Str)
+  (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
   (mapView : CaptureNameMap → String → Option Usize)
   (isUpper : Char → Bool) (fmtOut : String) (pView : P → String)
   (self : matcher.RegexMatcherBuilder) (patterns : Slice P)
-  (h_cap : BuildManyCapacityValid patterns.val.length)
+  (h_src_exp : BuildManySourceExpansionValid self.fixed_strings self.whole_line self.word
+    (patterns.val.map pView))
   (h_join_cap : patterns.val ≠ [] →
     StringRepresentable (String.intercalate "|" (List.replicate patterns.val.length fmtOut)))
   (h_as_ref : ∀ p ∈ patterns.val,
     asRefInst.as_ref p ⦃ (s : Str) => StrRepresentable s (pView p) ⦄)
-  (h_esc_repr : self.fixed_strings = true →
-    ∀ p ∈ patterns.val, StringRepresentable (v.escapeFn (pView p)))
   (h_inv : Pcre2EngineInvariants v)
   (h_rb_clone : Pcre2BuilderCloneModel v.builderCfg pcre2RBClone)
   (h_caseless : Pcre2BuilderSetterModel v.builderCfg
     (fun c y => { c with caseless := y }) RegexBuilder.caseless)
-  (h_escape : Pcre2EscapeModel v.escapeFn escape)
+  (h_escape : Pcre2EscapeModel escape)
   (h_build : Pcre2BuildModel v.builderCfg v.regexBuild RegexBuilder.build)
   (h_err_tostr : Pcre2ErrToStringModel v.errStr pcre2ErrToString)
   (h_cap_names : Pcre2CaptureNamesModel v.regexCaptureNames Regex.capture_names)
-  (h_alloc : GrepPcre2AllocOpsModel fmtOut pcre2StrDeref pcre2StrClone pcre2SliceJoin
-    pcre2ToStrFromStr pcre2ToStrFromString alloc.fmt.format)
+  (h_deref : StringDerefModel pcre2StrDeref)
+  (h_join : SliceJoinStringModel pcre2SliceJoin)
+  (h_to_str : ToStrFromStrModel pcre2ToStrFromStr)
+  (h_str_tostr : ToStrFromStringModel pcre2ToStrFromString)
+  (h_fmt : FormatOutputModel fmtOut alloc.fmt.format)
   (h_hm_new : HashMapNewModel mapView pcre2HashMapNew)
   (h_hm_ins : HashMapInsertModel mapView pcre2HashMapInsert)
-  (h_core : GrepPcre2CoreModel isUpper Char.is_uppercase must_use
-    OptionShared0T.copied strCharsNext)
+  (h_upper : CharIsUppercaseModel isUpper Char.is_uppercase)
+  (h_must_use : HintMustUseModel must_use)
   (h_char : GrepPcre2CharFromU8Contract)
+  (h_next : AeneasStrCharsNextContract)
   (h_trace : TraceFinalRegexContract) :
   build_many asRefInst self patterns ⦃
     (res : core.result.Result matcher.RegexMatcher error.Error) =>
@@ -298,31 +324,64 @@ recall matcher.RegexMatcherBuilder.build_many_spec {P : Type}
     let finalPat := if self.whole_line || self.word then fmtOut else basePat
     CompilationResultSpec v mapView effCfg finalPat res ⦄
 
-recall matcher.RegexMatcherBuilder.build_spec
-  (v : Pcre2ApiViews Pcre2RB Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+recall matcher.RegexMatcherBuilder.build_many_traces_before_build_spec {P : Type}
+  (asRefInst : core.convert.AsRef P Str)
+  (builderCfg : Pcre2RB → Pcre2BuilderConfig)
+  (isUpper : Char → Bool) (fmtOut : String) (pView : P → String)
+  (self : matcher.RegexMatcherBuilder) (patterns : Slice P)
+  (h_src_exp : BuildManySourceExpansionValid self.fixed_strings self.whole_line self.word
+    (patterns.val.map pView))
+  (h_join_cap : patterns.val ≠ [] →
+    StringRepresentable (String.intercalate "|" (List.replicate patterns.val.length fmtOut)))
+  (h_as_ref : ∀ p ∈ patterns.val,
+    asRefInst.as_ref p ⦃ (s : Str) => StrRepresentable s (pView p) ⦄)
+  (h_rb_clone : Pcre2BuilderCloneModel builderCfg pcre2RBClone)
+  (h_caseless : Pcre2BuilderSetterModel builderCfg
+    (fun c y => { c with caseless := y }) RegexBuilder.caseless)
+  (h_escape : Pcre2EscapeModel escape)
+  (h_deref : StringDerefModel pcre2StrDeref)
+  (h_join : SliceJoinStringModel pcre2SliceJoin)
+  (h_to_str : ToStrFromStrModel pcre2ToStrFromStr)
+  (h_fmt : FormatOutputModel fmtOut alloc.fmt.format)
+  (h_upper : CharIsUppercaseModel isUpper Char.is_uppercase)
+  (h_must_use : HintMustUseModel must_use)
+  (h_char : GrepPcre2CharFromU8Contract)
+  (h_next : AeneasStrCharsNextContract)
+  (h_trace_fail :
+    let basePat :=
+      if patterns.val.isEmpty then "[^\\S\\s]"
+      else String.intercalate "|" (List.replicate patterns.val.length fmtOut)
+    let finalPat := if self.whole_line || self.word then fmtOut else basePat
+    ∀ s : Str, StrRepresentable s finalPat → matcher.trace_final_regex s = fail .panic) :
+  build_many asRefInst self patterns = fail .panic
+
+recall matcher.RegexMatcherBuilder.build_spec {RBase : Type}
+  (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
   (mapView : CaptureNameMap → String → Option Usize)
   (isUpper : Char → Bool) (fmtOut : String)
   (self : matcher.RegexMatcherBuilder) (pattern : Str) (patStr : String)
   (h_pat : StrRepresentable pattern patStr)
-  (h_cap : BuildManyCapacityValid 1)
-  (h_esc_repr : self.fixed_strings = true → StringRepresentable (v.escapeFn patStr))
+  (h_src_exp : BuildSourceExpansionValid self.fixed_strings self.whole_line self.word patStr)
   (h_str_ref : GrepPcre2StrAsRefContract)
   (h_shared_ref : GrepPcre2SharedAsRefContract)
   (h_inv : Pcre2EngineInvariants v)
   (h_rb_clone : Pcre2BuilderCloneModel v.builderCfg pcre2RBClone)
   (h_caseless : Pcre2BuilderSetterModel v.builderCfg
     (fun c y => { c with caseless := y }) RegexBuilder.caseless)
-  (h_escape : Pcre2EscapeModel v.escapeFn escape)
+  (h_escape : Pcre2EscapeModel escape)
   (h_build : Pcre2BuildModel v.builderCfg v.regexBuild RegexBuilder.build)
   (h_err_tostr : Pcre2ErrToStringModel v.errStr pcre2ErrToString)
   (h_cap_names : Pcre2CaptureNamesModel v.regexCaptureNames Regex.capture_names)
-  (h_alloc : GrepPcre2AllocOpsModel fmtOut pcre2StrDeref pcre2StrClone pcre2SliceJoin
-    pcre2ToStrFromStr pcre2ToStrFromString alloc.fmt.format)
+  (h_deref : StringDerefModel pcre2StrDeref)
+  (h_join : SliceJoinStringModel pcre2SliceJoin)
+  (h_str_tostr : ToStrFromStringModel pcre2ToStrFromString)
+  (h_fmt : FormatOutputModel fmtOut alloc.fmt.format)
   (h_hm_new : HashMapNewModel mapView pcre2HashMapNew)
   (h_hm_ins : HashMapInsertModel mapView pcre2HashMapInsert)
-  (h_core : GrepPcre2CoreModel isUpper Char.is_uppercase must_use
-    OptionShared0T.copied strCharsNext)
+  (h_upper : CharIsUppercaseModel isUpper Char.is_uppercase)
+  (h_must_use : HintMustUseModel must_use)
   (h_char : GrepPcre2CharFromU8Contract)
+  (h_next : AeneasStrCharsNextContract)
   (h_trace : TraceFinalRegexContract) :
   build self pattern ⦃
     (res : core.result.Result matcher.RegexMatcher error.Error) =>
@@ -330,31 +389,28 @@ recall matcher.RegexMatcherBuilder.build_spec
       self.case_smart fmtOut
     CompilationResultSpec v mapView effCfg fmtOut res ⦄
 
-recall matcher.RegexMatcher.new_spec
-  (v : Pcre2ApiViews Pcre2RB Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+recall matcher.RegexMatcher.new_spec {RBase : Type}
+  (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
   (mapView : CaptureNameMap → String → Option Usize)
-  (isUpper : Char → Bool) (fmtOut : String)
+  (fmtOut : String)
   (pattern : Str) (patStr : String)
   (h_pat : StrRepresentable pattern patStr)
-  (h_cap : BuildManyCapacityValid 1)
+  (h_src_exp : BuildSourceExpansionValid false false false patStr)
   (h_new : Pcre2BuilderNewModel v.builderCfg RegexBuilder.new)
   (h_str_ref : GrepPcre2StrAsRefContract)
   (h_shared_ref : GrepPcre2SharedAsRefContract)
   (h_inv : Pcre2EngineInvariants v)
   (h_rb_clone : Pcre2BuilderCloneModel v.builderCfg pcre2RBClone)
-  (h_caseless : Pcre2BuilderSetterModel v.builderCfg
-    (fun c y => { c with caseless := y }) RegexBuilder.caseless)
-  (h_escape : Pcre2EscapeModel v.escapeFn escape)
   (h_build : Pcre2BuildModel v.builderCfg v.regexBuild RegexBuilder.build)
   (h_err_tostr : Pcre2ErrToStringModel v.errStr pcre2ErrToString)
   (h_cap_names : Pcre2CaptureNamesModel v.regexCaptureNames Regex.capture_names)
-  (h_alloc : GrepPcre2AllocOpsModel fmtOut pcre2StrDeref pcre2StrClone pcre2SliceJoin
-    pcre2ToStrFromStr pcre2ToStrFromString alloc.fmt.format)
+  (h_deref : StringDerefModel pcre2StrDeref)
+  (h_join : SliceJoinStringModel pcre2SliceJoin)
+  (h_str_tostr : ToStrFromStringModel pcre2ToStrFromString)
+  (h_fmt : FormatOutputModel fmtOut alloc.fmt.format)
   (h_hm_new : HashMapNewModel mapView pcre2HashMapNew)
   (h_hm_ins : HashMapInsertModel mapView pcre2HashMapInsert)
-  (h_core : GrepPcre2CoreModel isUpper Char.is_uppercase must_use
-    OptionShared0T.copied strCharsNext)
-  (h_char : GrepPcre2CharFromU8Contract)
+  (h_must_use : HintMustUseModel must_use)
   (h_trace : TraceFinalRegexContract) :
   matcher.RegexMatcher.new pattern ⦃
     (res : core.result.Result matcher.RegexMatcher error.Error) =>
@@ -362,10 +418,11 @@ recall matcher.RegexMatcher.new_spec
 
 /-! ## `RegexMatcher` `Clone`, `Debug`, and consumer `<RegexMatcher as Matcher>` methods -/
 
-recall matcher.RegexMatcher.clone_spec
-  (v : Pcre2ApiViews Pcre2RB Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+recall matcher.RegexMatcher.clone_spec {RBase : Type}
+  (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
   (mapView : CaptureNameMap → String → Option Usize)
   (self : matcher.RegexMatcher)
+  (h_inv : Pcre2EngineInvariants v)
   (h_rclone : Pcre2RegexCloneModel v pcre2RegexClone)
   (h_hm_clone : HashMapCloneModel mapView pcre2HashMapClone) :
   CoreCloneClone.clone self ⦃ (rm : matcher.RegexMatcher) =>
@@ -373,7 +430,10 @@ recall matcher.RegexMatcher.clone_spec
     v.regexMaxJitStack rm.regex = v.regexMaxJitStack self.regex ∧
     v.regexCapturesLen rm.regex = v.regexCapturesLen self.regex ∧
     v.regexCaptureNames rm.regex = v.regexCaptureNames self.regex ∧
-    (∀ h pos sp, v.regexMatchesAt rm.regex h pos sp ↔ v.regexMatchesAt self.regex h pos sp) ∧
+    (∀ hay pos, v.regexSearchAt rm.regex hay pos = v.regexSearchAt self.regex hay pos) ∧
+    (∀ hay pos i, v.regexSearchGroupsAt rm.regex hay pos i =
+      v.regexSearchGroupsAt self.regex hay pos i) ∧
+    (∀ h : Slice U8, v.regexFindIter rm.regex h = v.regexFindIter self.regex h) ∧
     (∀ cl, v.locsCompat rm.regex cl ↔ v.locsCompat self.regex cl) ∧
     (∀ k, mapView rm.names k = mapView self.names k) ⦄
 
@@ -381,18 +441,16 @@ recall matcher.RegexMatcher.debug_fmt_spec
   (self : matcher.RegexMatcher) (f : core.fmt.Formatter) :
   CoreFmtDebug.fmt self f ⦃
     ((res, f') : core.result.Result Unit core.fmt.Error × core.fmt.Formatter) =>
-    f' = f ∧
-    match res with
-    | .Ok u => u = ()
-    | .Err _ => False ⦄
+    AeneasFmtStubPost f res f' ⦄
 
-recall matcher.RegexMatcher.find_at_spec
-  (v : Pcre2ApiViews Pcre2RB Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+recall matcher.RegexMatcher.find_at_spec {RBase : Type}
+  (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
   (mkMatch : Usize → Usize → ConsumerMatch)
   (matchRange : ConsumerMatch → Usize × Usize)
   (self : matcher.RegexMatcher) (haystack : Slice U8) (pos : Usize)
   (h_pos : pos.val ≤ haystack.val.length)
   (h_jit : JitStackAllocValid (v.regexJitActive self.regex) (v.regexMaxJitStack self.regex))
+  (h_inv : Pcre2EngineInvariants v)
   (h_find : Pcre2FindAtModel v Regex.find_at)
   (h_span : Pcre2MatchSpanModel v.matchSpan Match.start Match.end)
   (h_err_tostr : Pcre2ErrToStringModel v.errStr pcre2ErrToString)
@@ -402,47 +460,55 @@ recall matcher.RegexMatcher.find_at_spec
     match res with
     | .Ok none =>
       v.regexFindAt self.regex haystack pos = .Ok none ∧
-      ∀ sp, ¬ v.regexMatchesAt self.regex haystack.val pos.val sp
+      v.regexSearchAt self.regex haystack.val pos.val = .Ok none
     | .Ok (some gm) =>
       ∃ pm, v.regexFindAt self.regex haystack pos = .Ok (some pm) ∧
         let (s, e) := v.matchSpan pm
+        gm = mkMatch s e ∧
         matchRange gm = (s, e) ∧
         pos.val ≤ s.val ∧ s.val ≤ e.val ∧ e.val ≤ haystack.val.length ∧
-        v.regexMatchesAt self.regex haystack.val pos.val (s, e)
+        v.regexSearchAt self.regex haystack.val pos.val = .Ok (some (s, e))
     | .Err err =>
       ∃ pe, v.regexFindAt self.regex haystack pos = .Err pe ∧
-        err = { kind := .Regex (v.errStr pe) } ⦄
+        err = { kind := .Regex (v.errStr pe) } ∧
+        StringRepresentable (v.errStr pe) ⦄
 
-recall matcher.RegexMatcher.find_at_oob_panic_spec
-  (v : Pcre2ApiViews Pcre2RB Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+recall matcher.RegexMatcher.find_at_oob_panic_spec {RBase : Type}
+  (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
   (self : matcher.RegexMatcher) (haystack : Slice U8) (pos : Usize)
   (h_oob : pos.val > haystack.val.length)
   (h_find : Pcre2FindAtModel v Regex.find_at) :
   Grep_matcherMatcherRegexCapturesError.find_at self haystack pos = fail .panic
 
-recall matcher.RegexMatcher.new_captures_spec
-  (v : Pcre2ApiViews Pcre2RB Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+recall matcher.RegexMatcher.find_at_jit_stack_panic_spec {RBase : Type}
+  (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+  (self : matcher.RegexMatcher) (haystack : Slice U8) (pos : Usize)
+  (h_bad_jit : ¬ JitStackAllocValid (v.regexJitActive self.regex) (v.regexMaxJitStack self.regex))
+  (h_find : Pcre2FindAtModel v Regex.find_at) :
+  Grep_matcherMatcherRegexCapturesError.find_at self haystack pos = fail .panic
+
+recall matcher.RegexMatcher.new_captures_spec {RBase : Type}
+  (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
   (self : matcher.RegexMatcher)
   (h_jit : JitStackAllocValid (v.regexJitActive self.regex) (v.regexMaxJitStack self.regex))
-  (h_locs : Pcre2CaptureLocsModel v.regexJitActive v.regexMaxJitStack v.regexNewLocs
-    v.locsCompat v.locsLen v.regexCapturesLen Regex.capture_locations) :
+  (h_inv : Pcre2EngineInvariants v)
+  (h_locs : Pcre2CaptureLocsModel v Regex.capture_locations) :
   Grep_matcherMatcherRegexCapturesError.new_captures self ⦃
     (res : core.result.Result matcher.RegexCaptures error.Error) =>
     match res with
     | .Ok rc =>
       rc = { locs := v.regexNewLocs self.regex } ∧
       v.locsCompat self.regex rc.locs ∧
+      ¬ v.locsPopulated rc.locs ∧
       v.locsLen rc.locs = v.regexCapturesLen self.regex ∧
       1 ≤ (v.locsLen rc.locs).val
     | .Err _ => False ⦄
 
-recall matcher.RegexMatcher.new_captures_zero_jit_stack_panic_spec
-  (v : Pcre2ApiViews Pcre2RB Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+recall matcher.RegexMatcher.new_captures_jit_stack_panic_spec {RBase : Type}
+  (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
   (self : matcher.RegexMatcher)
-  (h_active : v.regexJitActive self.regex = true)
-  (h_zero : v.regexMaxJitStack self.regex = some 0#usize)
-  (h_locs : Pcre2CaptureLocsModel v.regexJitActive v.regexMaxJitStack v.regexNewLocs
-    v.locsCompat v.locsLen v.regexCapturesLen Regex.capture_locations) :
+  (h_bad_jit : ¬ JitStackAllocValid (v.regexJitActive self.regex) (v.regexMaxJitStack self.regex))
+  (h_locs : Pcre2CaptureLocsModel v Regex.capture_locations) :
   Grep_matcherMatcherRegexCapturesError.new_captures self = fail .panic
 
 recall matcher.RegexMatcher.capture_count_spec
@@ -461,18 +527,45 @@ recall matcher.RegexMatcher.capture_index_spec
   Grep_matcherMatcherRegexCapturesError.capture_index self capName ⦃
     (res : Option Usize) => res = mapView self.names key ⦄
 
-recall matcher.RegexMatcher.try_find_iter_spec {F E : Type}
+recall matcher.RegexMatcher.try_find_iter_loop_body_spec {F E RBase : Type}
   (fnInst : FnMut F ConsumerMatch (core.result.Result Bool E))
-  (v : Pcre2ApiViews Pcre2RB Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+  (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
   (mkMatch : Usize → Usize → ConsumerMatch)
-  (matchRange : ConsumerMatch → Usize × Usize)
   (cbFn : F → ConsumerMatch → core.result.Result Bool E × F)
-  (self : matcher.RegexMatcher) (haystack : Slice U8) (matched : F)
-  (h_jit : JitStackAllocValid (v.regexJitActive self.regex) (v.regexMaxJitStack self.regex))
+  (iter : Pcre2Matches) (matched : F)
   (h_iter : Pcre2FindIterModel v Regex.find_iter pcre2MatchesNext)
   (h_span : Pcre2MatchSpanModel v.matchSpan Match.start Match.end)
   (h_err_tostr : Pcre2ErrToStringModel v.errStr pcre2ErrToString)
-  (h_match : GrepPcre2MatchModel mkMatch matchRange consumerMatchNew)
+  (h_match : MatchNewModel mkMatch consumerMatchNew)
+  (h_step : ∀ s e rest, v.iterStream iter = .matchCons (s, e) rest →
+    fnInst.call_mut matched (mkMatch s e) ⦃
+      ((r, st') : core.result.Result Bool E × F) => (r, st') = cbFn matched (mkMatch s e) ⦄) :
+  Grep_matcherMatcherRegexCapturesError.try_find_iter_loop.body fnInst iter matched ⦃
+    (cf : ControlFlow (Pcre2Matches × F)
+      (core.result.Result (core.result.Result Unit E) error.Error)) =>
+    match v.iterStream iter with
+    | .done => cf = .done (.Ok (.Ok ()))
+    | .err msg => cf = .done (.Err { kind := .Regex msg })
+    | .matchCons (s, e) rest =>
+      let (r, matched') := cbFn matched (mkMatch s e)
+      match r with
+      | .Ok true =>
+        ∃ iter', cf = .cont (iter', matched') ∧ v.iterStream iter' = rest
+      | .Ok false => cf = .done (.Ok (.Ok ()))
+      | .Err err => cf = .done (.Ok (.Err err)) ⦄
+
+recall matcher.RegexMatcher.try_find_iter_spec {F E RBase : Type}
+  (fnInst : FnMut F ConsumerMatch (core.result.Result Bool E))
+  (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+  (mkMatch : Usize → Usize → ConsumerMatch)
+  (cbFn : F → ConsumerMatch → core.result.Result Bool E × F)
+  (self : matcher.RegexMatcher) (haystack : Slice U8) (matched : F)
+  (h_jit : JitStackAllocValid (v.regexJitActive self.regex) (v.regexMaxJitStack self.regex))
+  (h_inv : Pcre2EngineInvariants v)
+  (h_iter : Pcre2FindIterModel v Regex.find_iter pcre2MatchesNext)
+  (h_span : Pcre2MatchSpanModel v.matchSpan Match.start Match.end)
+  (h_err_tostr : Pcre2ErrToStringModel v.errStr pcre2ErrToString)
+  (h_match : MatchNewModel mkMatch consumerMatchNew)
   (h_cb : Pcre2CallbackModel fnInst mkMatch cbFn
     (v.regexFindIter self.regex haystack) matched) :
   Grep_matcherMatcherRegexCapturesError.try_find_iter fnInst self haystack matched ⦃
@@ -484,13 +577,49 @@ recall matcher.RegexMatcher.try_find_iter_spec {F E : Type}
     | .Ok (.Err e) => trace.status = .Ok (.Err e)
     | .Err err => trace.status = .Err err ⦄
 
-recall matcher.RegexMatcher.captures_at_spec
-  (v : Pcre2ApiViews Pcre2RB Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+recall matcher.RegexMatcher.try_find_iter_trace_refinement_spec {F E RBase : Type}
+  (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+  (mkMatch : Usize → Usize → ConsumerMatch)
+  (matchRange : ConsumerMatch → Usize × Usize)
+  (cbFn : F → ConsumerMatch → core.result.Result Bool E × F)
+  (self : matcher.RegexMatcher) (haystack : Slice U8) (matched : F)
+  (h_jit : JitStackAllocValid (v.regexJitActive self.regex) (v.regexMaxJitStack self.regex))
+  (h_inv : Pcre2EngineInvariants v)
+  (h_iter : Pcre2FindIterModel v Regex.find_iter pcre2MatchesNext)
+  (h_span : Pcre2MatchSpanModel v.matchSpan Match.start Match.end)
+  (h_err_tostr : Pcre2ErrToStringModel v.errStr pcre2ErrToString)
+  (h_match : GrepPcre2MatchModel mkMatch matchRange consumerMatchNew) :
+  let trace := pcre2TryFindIterTrace mkMatch cbFn
+    (v.regexFindIter self.regex haystack) matched
+  let obsInst := pcre2TraceObserverFnMut matchRange cbFn trace.delivered.length
+  Grep_matcherMatcherRegexCapturesError.try_find_iter obsInst self haystack
+    { state := matched, idx := 0, log := [] } ⦃
+    (res : core.result.Result
+      (core.result.Result Unit (Option E × List (Usize × Usize) × F)) error.Error) =>
+    match res with
+    | .Ok (.Ok u) => u = () ∧ trace.status = .Ok (.Ok ())
+    | .Ok (.Err (none, log, st')) =>
+      log = trace.delivered ∧ st' = trace.finalState ∧ trace.status = .Ok (.Ok ())
+    | .Ok (.Err (some e, log, st')) =>
+      log = trace.delivered ∧ st' = trace.finalState ∧ trace.status = .Ok (.Err e)
+    | .Err err => trace.status = .Err err ⦄
+
+recall matcher.RegexMatcher.try_find_iter_jit_stack_panic_spec {F E RBase : Type}
+  (fnInst : FnMut F ConsumerMatch (core.result.Result Bool E))
+  (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+  (self : matcher.RegexMatcher) (haystack : Slice U8) (matched : F)
+  (h_bad_jit : ¬ JitStackAllocValid (v.regexJitActive self.regex) (v.regexMaxJitStack self.regex))
+  (h_iter : Pcre2FindIterModel v Regex.find_iter pcre2MatchesNext) :
+  Grep_matcherMatcherRegexCapturesError.try_find_iter fnInst self haystack matched =
+    fail .panic
+
+recall matcher.RegexMatcher.captures_at_spec {RBase : Type}
+  (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
   (self : matcher.RegexMatcher) (haystack : Slice U8) (pos : Usize)
   (caps : matcher.RegexCaptures)
   (h_pos : pos.val ≤ haystack.val.length)
   (h_compat : v.locsCompat self.regex caps.locs)
-  (h_jit : JitStackAllocValid (v.regexJitActive self.regex) (v.regexMaxJitStack self.regex))
+  (h_inv : Pcre2EngineInvariants v)
   (h_read : Pcre2CapturesReadAtModel v Regex.captures_read_at)
   (h_err_tostr : Pcre2ErrToStringModel v.errStr pcre2ErrToString) :
   Grep_matcherMatcherRegexCapturesError.captures_at self haystack pos caps ⦃
@@ -503,18 +632,23 @@ recall matcher.RegexMatcher.captures_at_spec
       ∃ pm, readRes.1 = .Ok (some pm) ∧
         let (s, e) := v.matchSpan pm
         pos.val ≤ s.val ∧ s.val ≤ e.val ∧ e.val ≤ haystack.val.length ∧
-        v.regexMatchesAt self.regex haystack.val pos.val (s, e) ∧
+        v.regexSearchAt self.regex haystack.val pos.val = .Ok (some (s, e)) ∧
+        v.locsPopulated caps'.locs ∧
         v.locsGet caps'.locs 0#usize = some (s, e) ∧
+        (∀ i, v.locsGet caps'.locs i =
+          v.regexSearchGroupsAt self.regex haystack.val pos.val i) ∧
         (∀ i gs ge, v.locsGet caps'.locs i = some (gs, ge) →
           gs.val ≤ ge.val ∧ ge.val ≤ haystack.val.length)
     | .Ok false =>
       readRes.1 = .Ok none ∧
-      ∀ sp, ¬ v.regexMatchesAt self.regex haystack.val pos.val sp
+      v.regexSearchAt self.regex haystack.val pos.val = .Ok none
     | .Err err =>
-      ∃ pe, readRes.1 = .Err pe ∧ err = { kind := .Regex (v.errStr pe) } ⦄
+      ∃ pe, readRes.1 = .Err pe ∧
+        err = { kind := .Regex (v.errStr pe) } ∧
+        StringRepresentable (v.errStr pe) ⦄
 
-recall matcher.RegexMatcher.captures_at_oob_panic_spec
-  (v : Pcre2ApiViews Pcre2RB Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
+recall matcher.RegexMatcher.captures_at_oob_panic_spec {RBase : Type}
+  (v : Pcre2ApiViews Pcre2RB RBase Pcre2Regex Pcre2Match Pcre2Locs Pcre2Matches Pcre2Err)
   (self : matcher.RegexMatcher) (haystack : Slice U8) (pos : Usize)
   (caps : matcher.RegexCaptures)
   (h_oob : pos.val > haystack.val.length)
@@ -525,23 +659,20 @@ recall matcher.RegexMatcher.captures_at_oob_panic_spec
 
 recall matcher.RegexCaptures.clone_spec
   (locsCompat : Pcre2Regex → Pcre2Locs → Prop)
+  (locsPopulated : Pcre2Locs → Prop)
   (locsLen : Pcre2Locs → Usize)
-  (locsGet : Pcre2Locs → Usize → Option (Usize × Usize))
   (self : matcher.RegexCaptures)
-  (h_clone : Pcre2LocsCloneModel locsCompat locsLen locsGet pcre2LocsClone) :
+  (h_clone : Pcre2LocsCloneModel locsCompat locsPopulated locsLen pcre2LocsClone) :
   CoreCloneClone.clone self ⦃ (rc : matcher.RegexCaptures) =>
     locsLen rc.locs = locsLen self.locs ∧
-    (∀ i, locsGet rc.locs i = locsGet self.locs i) ∧
+    ¬ locsPopulated rc.locs ∧
     (∀ r, locsCompat r rc.locs ↔ locsCompat r self.locs) ⦄
 
 recall matcher.RegexCaptures.debug_fmt_spec
   (self : matcher.RegexCaptures) (f : core.fmt.Formatter) :
   CoreFmtDebug.fmt self f ⦃
     ((res, f') : core.result.Result Unit core.fmt.Error × core.fmt.Formatter) =>
-    f' = f ∧
-    match res with
-    | .Ok u => u = ()
-    | .Err _ => False ⦄
+    AeneasFmtStubPost f res f' ⦄
 
 recall matcher.RegexCaptures.len_spec
   (locsLen : Pcre2Locs → Usize)
@@ -551,18 +682,20 @@ recall matcher.RegexCaptures.len_spec
 
 recall matcher.RegexCaptures.get_spec
   (locsLen : Pcre2Locs → Usize)
+  (locsPopulated : Pcre2Locs → Prop)
   (locsGet : Pcre2Locs → Usize → Option (Usize × Usize))
   (mkMatch : Usize → Usize → ConsumerMatch)
   (matchRange : ConsumerMatch → Usize × Usize)
   (self : matcher.RegexCaptures) (i : Usize)
-  (h_get : Pcre2LocsGetModel locsLen locsGet CaptureLocations.get)
+  (h_valid : i.val ≥ (locsLen self.locs).val ∨ locsPopulated self.locs)
+  (h_get : Pcre2LocsGetModel locsLen locsPopulated locsGet CaptureLocations.get)
   (h_match : GrepPcre2MatchModel mkMatch matchRange consumerMatchNew) :
   Grep_matcherCaptures.get self i ⦃ (res : Option ConsumerMatch) =>
     (i.val ≥ (locsLen self.locs).val → res = none) ∧
     match res with
     | none => locsGet self.locs i = none
     | some gm =>
-      let (s, e) := matchRange gm
-      locsGet self.locs i = some (s, e) ∧ s.val ≤ e.val ⦄
+      ∃ s e, locsGet self.locs i = some (s, e) ∧ s.val ≤ e.val ∧
+        gm = mkMatch s e ∧ matchRange gm = (s, e) ⦄
 
 end grep_pcre2

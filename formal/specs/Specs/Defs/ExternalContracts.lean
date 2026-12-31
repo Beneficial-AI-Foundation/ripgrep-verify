@@ -967,4 +967,223 @@ theorem decodeUtf8Chars_of_valid (bs : List U8) (h : ValidUtf8Bytes bs) :
         · simp [decodeUtf8Chars.go, hdec, hcs]
         · simp only [List.flatMap_cons, hspec.2.2, hflat, List.take_append_drop]
 
+/-- Every `charUtf8Bytes c` has length at least 1. -/
+theorem charUtf8Bytes_length_pos (c : Char) : 1 ≤ (charUtf8Bytes c).length := by
+  have hvalid := c.valid
+  unfold UInt32.isValidChar Nat.isValidChar at hvalid
+  have hto : c.toNat = c.val.toNat := rfl
+  unfold charUtf8Bytes
+  by_cases h1 : c.toNat ≤ 0x7F
+  · simp [h1]
+  · by_cases h2 : c.toNat ≤ 0x7FF
+    · simp [h1, h2]
+    · by_cases h3 : c.toNat ≤ 0xFFFF
+      · simp [h1, h2, h3]
+      · have h4 : c.toNat ≤ 0x10FFFF := by rcases hvalid with hv | ⟨_, hv2⟩ <;> scalar_tac
+        simp [h1, h2, h3, h4]
+
+/-- `decodeUtf8HeadChar` inverts `charUtf8Bytes` on any valid `Char`. -/
+theorem decodeUtf8HeadChar_charUtf8Bytes (c : Char) (rest : List U8) :
+    decodeUtf8HeadChar (charUtf8Bytes c ++ rest) = some (c, (charUtf8Bytes c).length) := by
+  have hvalid := c.valid
+  unfold UInt32.isValidChar Nat.isValidChar at hvalid
+  have htoNat : c.toNat = c.val.toNat := rfl
+  unfold charUtf8Bytes
+  by_cases h1 : c.toNat ≤ 0x7F
+  · simp only [h1, ↓reduceDIte, List.cons_append, List.nil_append, List.length_singleton,
+      decodeUtf8HeadChar, UScalar.ofNatCore_val_eq]
+    simp only [↓reduceIte, Char.ofNat_toNat]
+  · by_cases h2 : c.toNat ≤ 0x7FF
+    · simp only [h1, h2, ↓reduceDIte, List.cons_append, List.nil_append, List.length_cons,
+        List.length_nil, decodeUtf8HeadChar, decodeUtf8Two, UScalar.ofNatCore_val_eq,
+        isUtf8ContByte]
+      have hb0_not : ¬ (0xC0 + c.toNat / 64 ≤ 127) := by scalar_tac
+      have hb0_lo : 194 ≤ 0xC0 + c.toNat / 64 := by scalar_tac
+      have hb0_hi : 0xC0 + c.toNat / 64 ≤ 223 := by scalar_tac
+      have hb1_lo : 128 ≤ 0x80 + c.toNat % 64 := by scalar_tac
+      have hb1_hi : 0x80 + c.toNat % 64 ≤ 191 := by scalar_tac
+      simp [hb0_not, hb0_lo, hb0_hi, hb1_lo, hb1_hi]
+      rw [show c.toNat / 64 * 64 + c.toNat % 64 = c.toNat by scalar_tac, Char.ofNat_toNat]
+    · by_cases h3 : c.toNat ≤ 0xFFFF
+      · simp only [h1, h2, h3, ↓reduceDIte, List.cons_append, List.nil_append, List.length_cons,
+          List.length_nil, decodeUtf8HeadChar, decodeUtf8Three, UScalar.ofNatCore_val_eq,
+          isUtf8ContByte]
+        have hb0_not1 : ¬ (0xE0 + c.toNat / 4096 ≤ 127) := by scalar_tac
+        have hb0_n2 : ¬ (0xE0 + c.toNat / 4096 ≤ 223) := by scalar_tac
+        have hb0_lo3 : 224 ≤ 0xE0 + c.toNat / 4096 := by scalar_tac
+        have hb0_hi3 : 0xE0 + c.toNat / 4096 ≤ 239 := by scalar_tac
+        have hb2_c : 128 ≤ 0x80 + c.toNat % 64 ∧ 0x80 + c.toNat % 64 ≤ 191 := by scalar_tac
+        by_cases h224 : 0xE0 + c.toNat / 4096 = 224
+        · have hb1_r : 160 ≤ 0x80 + c.toNat / 64 % 64 ∧ 0x80 + c.toNat / 64 % 64 ≤ 191 := by
+            scalar_tac
+          simp [h224, hb1_r.1, hb1_r.2, hb2_c.1, hb2_c.2]
+          rw [show c.toNat / 64 % 64 * 64 + c.toNat % 64 = c.toNat by scalar_tac,
+            Char.ofNat_toNat]
+        · by_cases h237 : 0xE0 + c.toNat / 4096 = 237
+          · have hlt_surr : c.toNat < 0xD800 := by
+              rcases hvalid with hv | ⟨hv1, _⟩ <;> scalar_tac
+            have hb1_r : 128 ≤ 0x80 + c.toNat / 64 % 64 ∧ 0x80 + c.toNat / 64 % 64 ≤ 159 := by
+              scalar_tac
+            simp [h237, hb1_r.1, hb1_r.2, hb2_c.1, hb2_c.2]
+            rw [show 53248 + c.toNat / 64 % 64 * 64 + c.toNat % 64 = c.toNat by scalar_tac,
+              Char.ofNat_toNat]
+          · have hb1_c : 128 ≤ 0x80 + c.toNat / 64 % 64 ∧ 0x80 + c.toNat / 64 % 64 ≤ 191 := by
+              scalar_tac
+            have hge4096 : 4096 ≤ c.toNat := by scalar_tac
+            simp [hb0_not1, hb0_n2, hb0_lo3, hb0_hi3, h237, hb1_c.1, hb1_c.2, hb2_c.1, hb2_c.2,
+              hge4096]
+            rw [show c.toNat / 4096 * 4096 + c.toNat / 64 % 64 * 64 + c.toNat % 64 = c.toNat by
+                scalar_tac,
+              Char.ofNat_toNat]
+      · have h4 : c.toNat ≤ 0x10FFFF := by
+          rcases hvalid with hv | ⟨_, hv2⟩ <;> scalar_tac
+        simp only [h1, h2, h3, h4, ↓reduceDIte, List.cons_append, List.nil_append, List.length_cons,
+          List.length_nil, decodeUtf8HeadChar, decodeUtf8Four, UScalar.ofNatCore_val_eq,
+          isUtf8ContByte]
+        have hb0_not1 : ¬ (0xF0 + c.toNat / 262144 ≤ 127) := by scalar_tac
+        have hb0_n2 : ¬ (0xF0 + c.toNat / 262144 ≤ 223) := by scalar_tac
+        have hb0_n3 : ¬ (0xF0 + c.toNat / 262144 ≤ 239) := by scalar_tac
+        have hb0_lo4 : 240 ≤ 0xF0 + c.toNat / 262144 := by scalar_tac
+        have hb0_hi4 : 0xF0 + c.toNat / 262144 ≤ 244 := by scalar_tac
+        have hb2_c : 128 ≤ 0x80 + c.toNat / 64 % 64 ∧ 0x80 + c.toNat / 64 % 64 ≤ 191 := by
+          scalar_tac
+        have hb3_c : 128 ≤ 0x80 + c.toNat % 64 ∧ 0x80 + c.toNat % 64 ≤ 191 := by scalar_tac
+        by_cases h240 : 0xF0 + c.toNat / 262144 = 240
+        · have hb1_r : 144 ≤ 0x80 + c.toNat / 4096 % 64 ∧ 0x80 + c.toNat / 4096 % 64 ≤ 191 := by
+            scalar_tac
+          simp [h240, hb1_r.1, hb1_r.2, hb2_c.1, hb2_c.2, hb3_c.1, hb3_c.2]
+          rw [show c.toNat / 4096 % 64 * 4096 + c.toNat / 64 % 64 * 64 + c.toNat % 64 = c.toNat by
+              scalar_tac,
+            Char.ofNat_toNat]
+        · by_cases h244 : 0xF0 + c.toNat / 262144 = 244
+          · have hb1_r : 128 ≤ 0x80 + c.toNat / 4096 % 64 ∧ 0x80 + c.toNat / 4096 % 64 ≤ 143 := by
+              scalar_tac
+            simp [h244, hb1_r.1, hb1_r.2, hb2_c.1, hb2_c.2, hb3_c.1, hb3_c.2]
+            rw [show 1048576 + c.toNat / 4096 % 64 * 4096 + c.toNat / 64 % 64 * 64 +
+                c.toNat % 64 = c.toNat by scalar_tac,
+              Char.ofNat_toNat]
+          · have hb1_c : 128 ≤ 0x80 + c.toNat / 4096 % 64 ∧ 0x80 + c.toNat / 4096 % 64 ≤ 191 := by
+              scalar_tac
+            have hge262 : 262144 ≤ c.toNat := by scalar_tac
+            simp [hb0_not1, hb0_n2, hb0_n3, hb0_lo4, hb0_hi4, h244, hb1_c.1, hb1_c.2,
+              hb2_c.1, hb2_c.2, hb3_c.1, hb3_c.2, hge262]
+            rw [show c.toNat / 262144 * 262144 + c.toNat / 4096 % 64 * 4096 +
+                c.toNat / 64 % 64 * 64 + c.toNat % 64 = c.toNat by scalar_tac,
+              Char.ofNat_toNat]
+
+/-- `decodeUtf8Chars.go` with sufficient fuel decodes any encoded `List Char`. -/
+theorem decodeUtf8Chars_go_flatMap (cs : List Char) :
+    ∀ fuel, (cs.flatMap charUtf8Bytes).length ≤ fuel →
+      decodeUtf8Chars.go fuel (cs.flatMap charUtf8Bytes) = some cs := by
+  induction cs with
+  | nil =>
+    intro fuel _
+    cases fuel <;> simp [decodeUtf8Chars.go]
+  | cons c rest ih =>
+    intro fuel hfuel
+    have hpos := charUtf8Bytes_length_pos c
+    have hlen : (charUtf8Bytes c).length + (rest.flatMap charUtf8Bytes).length ≤ fuel := by
+      simpa [List.flatMap_cons, List.length_append] using hfuel
+    cases fuel with
+    | zero => scalar_tac
+    | succ fuel' =>
+      have hfuel' : (rest.flatMap charUtf8Bytes).length ≤ fuel' := by scalar_tac
+      have hne : (charUtf8Bytes c ++ rest.flatMap charUtf8Bytes) ≠ [] := by
+        intro hnil
+        have := congrArg List.length hnil
+        simp at this
+        scalar_tac
+      cases hcur : (charUtf8Bytes c ++ rest.flatMap charUtf8Bytes) with
+      | nil => exact absurd hcur hne
+      | cons b bs =>
+        simp only [List.flatMap_cons]
+        rw [hcur]
+        simp only [decodeUtf8Chars.go]
+        rw [← hcur, decodeUtf8HeadChar_charUtf8Bytes]
+        simp only [List.drop_left]
+        rw [ih fuel' hfuel']
+        rfl
+
+/-- Exact round-trip: `decodeUtf8Chars (stringUtf8Bytes s) = some s.toList`. -/
+theorem decodeUtf8Chars_stringUtf8Bytes (s : String) :
+    decodeUtf8Chars (stringUtf8Bytes s) = some s.toList := by
+  unfold decodeUtf8Chars stringUtf8Bytes
+  exact decodeUtf8Chars_go_flatMap s.toList _ (Nat.le_refl _)
+
+/-- Canonical content-preserving decoder from a Rust `&str` (`Str`) to its
+mathematical Lean `String` value (`none` only on invalid UTF-8 bytes). -/
+def strToString (s : Str) : Option String :=
+  (decodeUtf8Chars s.val).map String.ofList
+
+/-- Exact content-preserving string recovery: whenever `s.val = stringUtf8Bytes str`,
+`strToString s = some str`. -/
+theorem strToString_of_utf8Bytes (s : Str) (str : String) (h : s.val = stringUtf8Bytes str) :
+    strToString s = some str := by
+  unfold strToString
+  rw [h, decodeUtf8Chars_stringUtf8Bytes]
+  simp [String.ofList_toList]
+
+/-- `stringUtf8Bytes` is injective on Lean `String`. -/
+theorem stringUtf8Bytes_injective {s1 s2 : String}
+    (h : stringUtf8Bytes s1 = stringUtf8Bytes s2) : s1 = s2 := by
+  have h1 := decodeUtf8Chars_stringUtf8Bytes s1
+  have h2 := decodeUtf8Chars_stringUtf8Bytes s2
+  rw [h] at h1
+  rw [h1] at h2
+  injection h2 with hlist
+  have := congrArg String.ofList hlist
+  simpa [String.ofList_toList] using this
+
+/-- Decreasing fuel preserves `decodeUtf8Chars.go` as long as `bs.length ≤ f2`. -/
+theorem decodeUtf8Chars_go_fuel_down :
+    ∀ f2 f1 (bs : List U8) cs, f2 ≤ f1 → bs.length ≤ f2 →
+      decodeUtf8Chars.go f1 bs = some cs → decodeUtf8Chars.go f2 bs = some cs := by
+  intro f2
+  induction f2 with
+  | zero =>
+    intro f1 bs cs _ hlen h
+    have hnil : bs = [] := List.eq_nil_of_length_eq_zero (Nat.le_zero.mp hlen)
+    subst hnil
+    cases f1 <;> simpa [decodeUtf8Chars.go] using h
+  | succ m ih =>
+    intro f1 bs cs hle hlen h
+    cases f1 with
+    | zero => scalar_tac
+    | succ m1 =>
+      cases bs with
+      | nil =>
+        simp only [decodeUtf8Chars.go, Option.some.injEq] at h ⊢
+        exact h
+      | cons x xs =>
+        simp only [decodeUtf8Chars.go] at h ⊢
+        cases hd : decodeUtf8HeadChar (x :: xs) with
+        | none => simp [hd] at h
+        | some p =>
+          rcases p with ⟨c, step⟩
+          have hspec := decodeUtf8HeadChar_spec (x :: xs) c step hd
+          simp only [hd, Option.map_eq_some_iff] at h ⊢
+          rcases h with ⟨tail, htail, rfl⟩
+          have hdl : ((x :: xs).drop step).length ≤ m := by
+            simp only [List.length_drop, List.length_cons] at hlen ⊢
+            scalar_tac
+          exact ⟨tail, ih m1 ((x :: xs).drop step) tail (by scalar_tac) hdl htail, rfl⟩
+
+/-- Convert a Lean `ByteArray` into an Aeneas `List U8` (matching `Aeneas.Std.toStr`). -/
+def byteArrayToU8List (ba : ByteArray) : List U8 :=
+  ba.toList.map (fun x =>
+    UScalar.ofNatCore x.toNat (by
+      have hx : x.toNat < 256 := x.toFin.isLt
+      scalar_tac))
+
+/-- Agreement between `Aeneas.Std.toStr` and `byteArrayToU8List` on Lean `String.toByteArray`. -/
+theorem toStr_val_eq_byteArrayToU8List (s : String)
+    (h : s.toByteArray.size ≤ U32.max := by rw [U32.max_eq]; decide +kernel) :
+    (toStr s h).val = byteArrayToU8List s.toByteArray := by
+  unfold toStr byteArrayToU8List
+  simp only [Slice.from_val, List.map_inj_left]
+  intro x _
+  apply UScalar.eq_of_val_eq
+  cases x
+  rfl
+
 end Specs.Utf8
