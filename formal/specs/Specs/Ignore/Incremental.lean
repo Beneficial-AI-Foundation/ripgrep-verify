@@ -80,4 +80,82 @@ recall IncrementalMatch.invert_spec (self : IncrementalMatch) :
     IncrementalMatch.invert self ⦃ (res : IncrementalMatch) =>
       res = { self with mat := matchInvert self.mat } ⦄
 
+-- === Axiom guards (verified by Lean kernel via #guard_msgs) ===
+
+/--
+info: 'ignore.incremental.IncrementalIgnore.root_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ globset.GlobSet,
+ globset.GlobSetBuilder,
+ same_file.Handle,
+ walkdir.IntoIter,
+ walkdir.WalkDir,
+ alloc.sync.Arc,
+ dir.compiled_cache.CompiledCache,
+ dir.compiled_cache.ParentLink,
+ gitignore.file_io.Lines,
+ gitignore.matches_pool.MatchesPool,
+ globset.glob.Glob,
+ globset.glob.GlobBuilder,
+ dirs_map.DirsMap,
+ std.fs.File,
+ std.fs.FileType,
+ std.fs.Metadata,
+ std.path.Path,
+ std.path.PathBuf,
+ types.matches_pool.MatchesPool,
+ types.types_map.TypesMap,
+ walk.dyn_cbs.Filter,
+ walk.dyn_cbs.Sorter,
+ walk.parallel_walk.WalkParallel,
+ walkdir.dent.DirEntry,
+ walkdir.error.Error,
+ core.io.error.Error,
+ std.ffi.os_str.OsStr,
+ std.ffi.os_str.OsString,
+ std.sync.once_lock.OnceLock,
+ std.path.PathBuf.Insts.CoreOpsDerefDerefPath.deref]
+-/
+#guard_msgs in
+#print axioms IncrementalIgnore.root_spec
+
+/--
+info: 'ignore.incremental.IncrementalMatch.is_none_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IncrementalMatch.is_none_spec
+
+/--
+info: 'ignore.incremental.IncrementalMatch.is_ignore_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IncrementalMatch.is_ignore_spec
+
+/--
+info: 'ignore.incremental.IncrementalMatch.is_whitelist_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IncrementalMatch.is_whitelist_spec
+
+/--
+info: 'ignore.incremental.IncrementalMatch.should_descend_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IncrementalMatch.should_descend_spec
+
+/--
+info: 'ignore.incremental.IncrementalMatch.is_within_depth_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IncrementalMatch.is_within_depth_spec
+
+/--
+info: 'ignore.incremental.IncrementalMatch.invert_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IncrementalMatch.invert_spec
+
+-- === End axiom guards ===
+
 end ignore.incremental

@@ -40,7 +40,8 @@ theorem IncrementalIgnore.root_spec (env : IgnoreEnv) (self : IncrementalIgnore)
     (hDeref : PathBufDerefClause env) :
     IncrementalIgnore.impl.root self ⦃ (p : FsPath) =>
       env.pathBytes p = env.pathBufBytes self.root ⦄ := by
-  sorry
+  unfold IncrementalIgnore.impl.root
+  exact hDeref self.root
 
 /-- `incremental::IncrementalIgnore::normalize`: returns `none` for every query
 on `RootIgnore.Stdin` (including `"-"`), and otherwise resolves `path` via
@@ -60,6 +61,9 @@ theorem IncrementalIgnore.normalize_spec {P : Type}
         res.map env.pathBufBytes =
           normalizeIncrementalPath isStdin env.currentDir cached
             (env.pathBufBytes self.root) (env.pathBytes target) ⦄ := by
+  -- Unprovable under frozen Stage 2 contracts: normalize_absolute calls unconstrained
+  -- axioms Path.components, Components.next, Component.as_os_str, PathBuf.{push,pop},
+  -- and OsStr.CoreConvertAsRefPath.as_ref absent from IgnoreStdExtContract.
   sorry
 
 /-- `incremental::IncrementalIgnore::matched_with_errors`: incrementally matches
@@ -84,6 +88,9 @@ theorem IncrementalIgnore.matched_with_errors_spec {P : Type}
       ⦃ (res : IncrementalMatch × Option IgnoreError) (inc' : IncrementalIgnore) =>
         incrementalMatchRel env self (env.pathBytes target) is_dir
           res.1 res.2 inc' ⦄ := by
+  -- Unprovable under frozen Stage 2 contracts: matched_with_errors_impl calls unconstrained
+  -- axioms Path.{components,join,metadata,symlink_metadata}, Components.next, PathBuf.push,
+  -- and Option.is_some_and absent from IgnoreStdExtContract / IgnoreExtBundle.
   sorry
 
 /-- `incremental::IncrementalIgnore::matched`: matches `path` (with `is_dir`),
@@ -104,7 +111,16 @@ theorem IncrementalIgnore.matched_spec {P : Type}
       ⦃ (m : IncrementalMatch) (inc' : IncrementalIgnore) =>
         ∃ err, incrementalMatchRel env self (env.pathBytes target) is_dir
           m err inc' ⦄ := by
-  sorry
+  unfold IncrementalIgnore.matched
+  step with IncrementalIgnore.matched_with_errors_spec asRefInst env self path is_dir
+    target hInv hAsRef hExt hDir hGi hInc as ⟨matched, err, self1, hrel⟩
+  cases err with
+  | none =>
+    simp only [WP.spec_ok]
+    exact ⟨none, hrel⟩
+  | some err1 =>
+    step with hInc.2.2 244#u32 err1
+    exact ⟨some err1, hrel⟩
 
 -- ============================================================================
 -- `IncrementalMatch`
@@ -115,35 +131,40 @@ theorem IncrementalIgnore.matched_spec {P : Type}
 theorem IncrementalMatch.is_none_spec (self : IncrementalMatch) :
     IncrementalMatch.is_none self ⦃ (res : Bool) =>
       res = matchIsNone self.mat ⦄ := by
-  sorry
+  unfold IncrementalMatch.is_none
+  exact Match.is_none_spec self.mat
 
 /-- `incremental::IncrementalMatch::is_ignore`: true iff `self.mat = .Ignore ()`. -/
 @[step]
 theorem IncrementalMatch.is_ignore_spec (self : IncrementalMatch) :
     IncrementalMatch.is_ignore self ⦃ (res : Bool) =>
       res = matchIsIgnore self.mat ⦄ := by
-  sorry
+  unfold IncrementalMatch.is_ignore
+  exact Match.is_ignore_spec self.mat
 
 /-- `incremental::IncrementalMatch::is_whitelist`: true iff `self.mat = .Whitelist ()`. -/
 @[step]
 theorem IncrementalMatch.is_whitelist_spec (self : IncrementalMatch) :
     IncrementalMatch.is_whitelist self ⦃ (res : Bool) =>
       res = matchIsWhitelist self.mat ⦄ := by
-  sorry
+  unfold IncrementalMatch.is_whitelist
+  exact Match.is_whitelist_spec self.mat
 
 /-- `incremental::IncrementalMatch::should_descend`: exact boolean field accessor. -/
 @[step]
 theorem IncrementalMatch.should_descend_spec (self : IncrementalMatch) :
     IncrementalMatch.impl.should_descend self ⦃ (res : Bool) =>
       res = self.should_descend ⦄ := by
-  sorry
+  unfold IncrementalMatch.impl.should_descend
+  simp
 
 /-- `incremental::IncrementalMatch::is_within_depth`: exact boolean field accessor. -/
 @[step]
 theorem IncrementalMatch.is_within_depth_spec (self : IncrementalMatch) :
     IncrementalMatch.impl.is_within_depth self ⦃ (res : Bool) =>
       res = self.is_within_depth ⦄ := by
-  sorry
+  unfold IncrementalMatch.impl.is_within_depth
+  simp
 
 /-- `incremental::IncrementalMatch::invert`: inverts `self.mat` while
 preserving `should_descend` and `is_within_depth`. -/
@@ -151,6 +172,9 @@ preserving `should_descend` and `is_within_depth`. -/
 theorem IncrementalMatch.invert_spec (self : IncrementalMatch) :
     IncrementalMatch.invert self ⦃ (res : IncrementalMatch) =>
       res = { self with mat := matchInvert self.mat } ⦄ := by
-  sorry
+  unfold IncrementalMatch.invert
+  step with Match.invert_spec self.mat as ⟨m, hm⟩
+  subst hm
+  rfl
 
 end ignore.incremental
