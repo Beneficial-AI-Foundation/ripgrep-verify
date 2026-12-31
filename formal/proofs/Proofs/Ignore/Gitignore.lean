@@ -40,7 +40,13 @@ theorem Glob.from_spec (env : IgnoreEnv) (self : GiGlob)
     (hPath : PathBufAsPathClause env) :
     Glob.impl.from self ⦃ (res : Option FsPath) =>
       res.map env.pathBytes = self.«from».map env.pathBufBytes ⦄ := by
-  sorry
+  unfold Glob.impl.from
+  cases h : self.«from» with
+  | none => exact (WP.spec_ok _).mpr rfl
+  | some pb =>
+    apply WP.spec_bind (hPath pb)
+    intro p hp
+    exact (WP.spec_ok _).mpr (by simp [hp])
 
 /-- `gitignore::Glob::original`: returns the trimmed original gitignore line
 (guarded by representability `StringFitsUsize self.original`). -/
@@ -51,7 +57,8 @@ theorem Glob.original_spec (env : IgnoreEnv) (self : GiGlob)
     Glob.impl.original self ⦃ (res : Str) =>
       env.strIsValidUtf8 res ∧ env.strText res = self.original ∧
       ValidUtf8 res self.original ⦄ := by
-  sorry
+  unfold Glob.impl.original
+  exact hStr self.original hFit
 
 /-- `gitignore::Glob::actual`: returns the rewritten compiled glob string
 (guarded by representability `StringFitsUsize self.actual`). -/
@@ -62,19 +69,22 @@ theorem Glob.actual_spec (env : IgnoreEnv) (self : GiGlob)
     Glob.impl.actual self ⦃ (res : Str) =>
       env.strIsValidUtf8 res ∧ env.strText res = self.actual ∧
       ValidUtf8 res self.actual ⦄ := by
-  sorry
+  unfold Glob.impl.actual
+  exact hStr self.actual hFit
 
 /-- `gitignore::Glob::is_whitelist`: exact boolean field accessor. -/
 @[step]
 theorem Glob.is_whitelist_spec (self : GiGlob) :
     Glob.impl.is_whitelist self ⦃ (res : Bool) => res = self.is_whitelist ⦄ := by
-  sorry
+  unfold Glob.impl.is_whitelist
+  exact (WP.spec_ok _).mpr rfl
 
 /-- `gitignore::Glob::is_only_dir`: exact boolean field accessor. -/
 @[step]
 theorem Glob.is_only_dir_spec (self : GiGlob) :
     Glob.impl.is_only_dir self ⦃ (res : Bool) => res = self.is_only_dir ⦄ := by
-  sorry
+  unfold Glob.impl.is_only_dir
+  exact (WP.spec_ok _).mpr rfl
 
 -- ============================================================================
 -- `Gitignore` Constructors, Accessors, and Matchers
@@ -94,7 +104,27 @@ theorem Gitignore.empty_spec (env : IgnoreEnv)
       giGlobs gi = [] ∧
       giNumIgnores gi = 0#u64 ∧
       giNumWhitelists gi = 0#u64 ⦄ := by
-  sorry
+  unfold Gitignore.empty Gitignore.empty_with_root
+  have hStd := hExt.2.2.2.2.2.2.2.2.2.2.2.2.1
+  have hGs := hExt.2.2.2.2.2.2.2.2.1
+  apply WP.spec_bind (hStd.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (toStr ""))
+  intro pb hpb
+  apply WP.spec_bind hGs.2.2.1
+  intro gs hgs
+  apply WP.spec_bind hPool.1
+  intro mp _
+  have hempty_val : (toStr "").val = [] := by
+    unfold toStr
+    rw [Slice.from_val]
+    simp [ByteArray.toList, ByteArray.toList.loop]
+  rw [hempty_val] at hpb
+  apply (WP.spec_ok _).mpr
+  refine ⟨?_, hpb, hgs, rfl, rfl, rfl⟩
+  unfold gitignoreInvariant globsAlignedWithSpecs
+  refine ⟨⟨?_, ?_⟩, rfl, rfl, ?_⟩
+  · rw [hgs]; rfl
+  · intro i h1; rw [hgs] at h1; cases h1
+  · intro hlen; simp [alloc.vec.Vec.length, alloc.vec.Vec.new] at hlen
 
 /-- `gitignore::Gitignore::new`: opens `gitignore_path`, roots the matcher at
 its parent directory (or `""` if none), parses and compiles all lines via
@@ -179,7 +209,8 @@ theorem Gitignore.path_spec (env : IgnoreEnv) (self : Gitignore)
     (hDeref : PathBufDerefClause env) :
     Gitignore.path self ⦃ (p : FsPath) =>
       env.pathBytes p = env.pathBufBytes self.root ⦄ := by
-  sorry
+  unfold Gitignore.path
+  exact hDeref self.root
 
 /-- `gitignore::Gitignore::is_empty`: returns `true` iff the compiled `GlobSet`
 contains zero patterns (narrow `GlobSetIsEmptyClause` prerequisite). -/
@@ -189,7 +220,13 @@ theorem Gitignore.is_empty_spec (env : IgnoreEnv) (self : Gitignore)
     (hGs : GlobSetIsEmptyClause env) :
     Gitignore.is_empty self ⦃ (res : Bool) =>
       res = (giGlobs self).isEmpty ⦄ := by
-  sorry
+  unfold Gitignore.is_empty giGlobs
+  apply WP.spec_mono (hGs self.set)
+  intro b hb
+  rw [hb]
+  have hlen := hInv.1.1
+  cases hs : env.globSetSpecs self.set <;> cases hg : self.globs.val <;>
+    simp [hs, hg] at hlen ⊢
 
 /-- `gitignore::Gitignore::len`: returns the number of compiled globs (narrow
 `GlobSetLenClause` prerequisite). -/
@@ -199,14 +236,18 @@ theorem Gitignore.len_spec (env : IgnoreEnv) (self : Gitignore)
     (hGs : GlobSetLenClause env) :
     Gitignore.len self ⦃ (res : Usize) =>
       res.val = (giGlobs self).length ⦄ := by
-  sorry
+  unfold Gitignore.len giGlobs
+  apply WP.spec_mono (hGs self.set)
+  intro n hn
+  rw [hn, hInv.1.1]
 
 /-- `gitignore::Gitignore::num_ignores`: exact count of ignore (non-whitelist)
 globs in the matcher. -/
 @[step]
 theorem Gitignore.num_ignores_spec (self : Gitignore) :
     Gitignore.impl.num_ignores self ⦃ (res : U64) => res = giNumIgnores self ⦄ := by
-  sorry
+  unfold Gitignore.impl.num_ignores giNumIgnores
+  exact (WP.spec_ok _).mpr rfl
 
 /-- `gitignore::Gitignore::num_whitelists`: exact count of whitelist globs in
 the matcher. -/
@@ -214,7 +255,8 @@ the matcher. -/
 theorem Gitignore.num_whitelists_spec (self : Gitignore) :
     Gitignore.impl.num_whitelists self ⦃ (res : U64) =>
       res = giNumWhitelists self ⦄ := by
-  sorry
+  unfold Gitignore.impl.num_whitelists giNumWhitelists
+  exact (WP.spec_ok _).mpr rfl
 
 /-- `gitignore::Gitignore::matched`: exact direct matching semantics via
 `giDirectMatch` (empty short-circuit, Unix `Gitignore::strip` with original-
@@ -464,7 +506,8 @@ theorem GitignoreBuilder.case_insensitive_spec
         res = .Ok expected ∧
         (∀ gb, back (.Ok gb) = gb) ∧
         (∀ e, back (.Err e) = expected) ⦄ := by
-  sorry
+  unfold GitignoreBuilder.impl.case_insensitive
+  exact (WP.spec_ok _).mpr ⟨rfl, fun _ => rfl, fun _ => rfl⟩
 
 /-- `gitignore::GitignoreBuilder::allow_unclosed_class`: pure `&mut self`
 setter updating `allow_unclosed_class` with identity write-back. -/
@@ -474,7 +517,8 @@ theorem GitignoreBuilder.allow_unclosed_class_spec
     GitignoreBuilder.impl.allow_unclosed_class self yes
       ⦃ (res : GitignoreBuilder) (back : GitignoreBuilder → GitignoreBuilder) =>
         res = { self with allow_unclosed_class := yes } ∧ back = id ⦄ := by
-  sorry
+  unfold GitignoreBuilder.impl.allow_unclosed_class
+  exact (WP.spec_ok _).mpr ⟨rfl, rfl⟩
 
 -- ============================================================================
 -- Global Gitconfig Excludes Discovery
