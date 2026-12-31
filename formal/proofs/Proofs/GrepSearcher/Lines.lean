@@ -11,9 +11,10 @@ open LineIter.Insts
 /-- **Spec theorem for `grep_searcher::LineStep::new`**
 
 Constructs a `LineStep` cursor over byte range `[start, end)` with line
-terminator `line_term`. Note: matches actual implementation (`lines.rs:62`),
-which does not assert `start ≤ end` in `new` (out-of-order bounds panic in
-`LineStep::next`).
+terminator `line_term`. Note (upstream doc-vs-code quirk): upstream `lines.rs`
+documents a panic for `start > end`, whereas the implementation stores both
+values unchanged and validates bounds lazily in `LineStep::next` (allowing
+`advance_to` to repair the cursor first).
 Claim: `exact`. -/
 @[step]
 theorem LineStep.new_spec (line_term : U8) (start endPos : Usize) :
@@ -26,15 +27,15 @@ theorem LineStep.new_spec (line_term : U8) (start endPos : Usize) :
 /-- **Spec theorem for `grep_searcher::LineStep::next`**
 
 Yields the next non-empty line span `(s, e)` within `[self.pos, self.end)`
-(including trailing `self.line_term` if present) and advances `pos` to `e`, or
-yields `none` when `self.pos = self.end`.
-Claim: `conditional` on `h_pos`, `h_end`, and `h_memchr` (`MemchrContract` /
-`ext-grep_searcher-memchr_1`). -/
+(including trailing `self.line_term` if present) matching `nextLineRange` and
+advances `pos` to `e`, or yields `none` when `self.pos = self.end`.
+Claim: `conditional` on `h_pos`, `h_end`, and `h_memchr` (`MemchrForwardClause`
+from `ext-grep_searcher-memchr_1`). -/
 @[step]
 theorem LineStep.next_spec (self : LineStep) (bytes : Slice U8)
     (h_pos : self.pos.val ≤ self.end.val)
     (h_end : self.end.val ≤ bytes.length)
-    (h_memchr : MemchrContract) :
+    (h_memchr : MemchrForwardClause) :
     LineStep.next self bytes
       ⦃ (res : Option (Usize × Usize)) (nextStep : LineStep) =>
         nextStep.line_term = self.line_term ∧
@@ -46,14 +47,27 @@ theorem LineStep.next_spec (self : LineStep) (bytes : Slice U8)
         | _, _ => False ⦄ := by
   sorry
 
-/-- **Panic path for `grep_searcher::LineStep::next`**
+/-- **Out-of-bounds panic path for `grep_searcher::LineStep::next` (`end > len`)**
 
-Panics when slicing `bytes[..self.end]` or `bytes[self.pos..]` fails because
-`bytes.length < self.end` or `self.end < self.pos`.
+When `bytes.length < self.end.val`, the prefix slice `bytes[..self.end]`
+fails with `fail .panic`.
 Claim: `conditional` on `h_oob`. -/
-theorem LineStep.next_oob_panic (self : LineStep) (bytes : Slice U8)
-    (h_oob : bytes.length < self.end.val ∨ self.end.val < self.pos.val) :
+theorem LineStep.next_end_oob_panic (self : LineStep) (bytes : Slice U8)
+    (h_oob : bytes.length < self.end.val) :
     LineStep.next self bytes = fail .panic := by
+  sorry
+
+/-- **Out-of-bounds failure path for `grep_searcher::LineStep::next` (`pos > end`)**
+
+When `self.end.val ≤ bytes.length` and `self.end.val < self.pos.val`, the
+prefix slice succeeds and the suffix slice `bytes1[self.pos..]` returns
+`fail .undef` in the pinned Aeneas `SliceIndexRangeFromUsizeSlice` model
+(modeling gap vs Rust's panic on out-of-bounds `RangeFrom` slice indexing).
+Claim: `conditional` on `h_end` and `h_oob`. -/
+theorem LineStep.next_pos_oob_undef (self : LineStep) (bytes : Slice U8)
+    (h_end : self.end.val ≤ bytes.length)
+    (h_oob : self.end.val < self.pos.val) :
+    LineStep.next self bytes = fail .undef := by
   sorry
 
 /-- **Spec theorem for `grep_searcher::LineStep::advance_to`**
@@ -94,14 +108,17 @@ theorem LineIter.new_spec (line_term : U8) (bytes : Slice U8) :
 
 /-- **Spec theorem for `<grep_searcher::LineIter as Iterator>::next`**
 
-Yields the next non-empty line slice `bytes[s..e]` matching `nextLineRange` and
-advances `stepper.pos` to `e`, or yields `none` when exhausted.
-Claim: `conditional` on cursor bounds and `h_memchr` (`MemchrContract`). -/
+Yields the next non-empty line slice `bytes[s..e]` matching `nextLineRange`
+(via `LineStep::next_match`, `Match::new`, and `<[u8] as Index<Match>>::index`)
+and advances `stepper.pos` to `e`, or yields `none` when exhausted.
+Claim: `conditional` on cursor bounds, `h_memchr`, `h_match`, and `h_idx`. -/
 @[step]
 theorem LineIter.next_spec (self : LineIter)
     (h_pos : iterPos self ≤ iterEnd self)
     (h_end : iterEnd self ≤ self.bytes.length)
-    (h_memchr : MemchrContract) :
+    (h_memchr : MemchrForwardClause)
+    (h_match : SearcherMatchNewClause)
+    (h_idx : SearcherSliceU8Contract) :
     CoreIterTraitsIteratorIteratorSharedBSliceU8.next self
       ⦃ (res : Option (Slice U8)) (nextIter : LineIter) =>
         nextIter.bytes = self.bytes ∧

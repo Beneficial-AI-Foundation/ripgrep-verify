@@ -5,9 +5,30 @@ import Proofs.GrepSearcher.Lines
 import Proofs.GrepSearcher.Mmap
 import Proofs.GrepSearcher.Sink
 
+/-!
+# Searcher, Builder, and Direct-Slice Specifications (`grep_searcher::searcher`)
+
+Covers `BinaryDetection` (6 methods), `SearcherBuilder` (constructor, default,
+15 setters, `build`), `Searcher` (constructor, 10 pure accessors,
+`multi_line_with_matcher`), and the non-`RefCell` paths of
+`Searcher::search_slice` (`check_config` rejection and direct non-transcoding
+`SliceByLine` execution).
+
+## Deferred Items (Aeneas `RefCell` Interior-Mutability Loss & Opaque Types)
+- `Searcher::set_binary_detection`, `Searcher::search_reader`,
+  `Searcher::search_file`, `Searcher::search_path`, and the transcoding /
+  multiline `RefCell`-backed paths of `Searcher::search_slice` are deferred
+  because pinned Aeneas does not thread `RefCell` interior-mutable buffer
+  updates back into `Searcher`.
+- `Encoding::new` / `UnknownEncoding` live inside the opaque `encoding_opaque`
+  boundary (`opaque-047-grep_searcher-searcher-encoding_opaque`) and have no
+  extracted constructor body.
+-/
+
 open Aeneas Aeneas.Std Result
 open grep_searcher grep_searcher.lines grep_searcher.sink
 open grep_searcher.searcher.mmap grep_searcher.searcher.encoding_opaque
+open grep_searcher.searcher.glue
 open grep_searcher.grep_matcher
 open core.convert
 open Specs.Defs.GrepSearcher
@@ -73,22 +94,30 @@ theorem BinaryDetection.convert_byte_spec (self : BinaryDetection) :
 -- ============================================================================
 
 /-- **Spec theorem for `SearcherBuilder::new`**
-Initializes a builder with `defaultSearcherConfig lt`.
-Claim: `conditional` on `h_lt` (`LineTerminator::default`). -/
+
+Initializes a builder with `defaultSearcherConfig lt` where `lt` is the default
+LF terminator (`ltByteView lt = some 10#u8`).
+Claim: `conditional` on `h_lt` (`LtDefaultLfClause`). -/
 @[step]
-theorem SearcherBuilder.new_spec (lt : LineTerminator)
-    (h_lt : ltDefault ⦃ (r : LineTerminator) => r = lt ⦄) :
+theorem SearcherBuilder.new_spec (h_lt : LtDefaultLfClause) :
     SearcherBuilder.new ⦃ (result : SearcherBuilder) =>
-      result.config = defaultSearcherConfig lt ⦄ := by
+      ∃ lt : LineTerminator,
+        ltDefault = ok lt ∧
+        ltByteView lt = some 10#u8 ∧
+        result.config = defaultSearcherConfig lt ⦄ := by
   sorry
 
 /-- **Spec theorem for `<SearcherBuilder as Default>::default`**
-Claim: `conditional` on `h_lt` (`LineTerminator::default`). -/
+
+Initializes the same default LF builder configuration as `SearcherBuilder::new`.
+Claim: `conditional` on `h_lt` (`LtDefaultLfClause`). -/
 @[step]
-theorem SearcherBuilder.default_spec (lt : LineTerminator)
-    (h_lt : ltDefault ⦃ (r : LineTerminator) => r = lt ⦄) :
+theorem SearcherBuilder.default_spec (h_lt : LtDefaultLfClause) :
     sbDefault ⦃ (result : SearcherBuilder) =>
-      result.config = defaultSearcherConfig lt ⦄ := by
+      ∃ lt : LineTerminator,
+        ltDefault = ok lt ∧
+        ltByteView lt = some 10#u8 ∧
+        result.config = defaultSearcherConfig lt ⦄ := by
   sorry
 
 /-- **Spec theorem for `SearcherBuilder::line_terminator`**
@@ -98,7 +127,7 @@ theorem SearcherBuilder.line_terminator_spec
     (self : SearcherBuilder) (lt : LineTerminator) :
     SearcherBuilder.line_terminator self lt
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with line_term := lt } ∧ back = id ⦄ := by
+        searcherSetterPost { self.config with line_term := lt } res back ⦄ := by
   sorry
 
 /-- **Spec theorem for `SearcherBuilder::invert_match`**
@@ -108,7 +137,7 @@ theorem SearcherBuilder.invert_match_spec
     (self : SearcherBuilder) (yes : Bool) :
     SearcherBuilder.invert_match self yes
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with invert_match := yes } ∧ back = id ⦄ := by
+        searcherSetterPost { self.config with invert_match := yes } res back ⦄ := by
   sorry
 
 /-- **Spec theorem for `SearcherBuilder::line_number`**
@@ -118,7 +147,7 @@ theorem SearcherBuilder.line_number_spec
     (self : SearcherBuilder) (yes : Bool) :
     SearcherBuilder.line_number self yes
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with line_number := yes } ∧ back = id ⦄ := by
+        searcherSetterPost { self.config with line_number := yes } res back ⦄ := by
   sorry
 
 /-- **Spec theorem for `SearcherBuilder::multi_line`**
@@ -128,7 +157,7 @@ theorem SearcherBuilder.multi_line_spec
     (self : SearcherBuilder) (yes : Bool) :
     SearcherBuilder.multi_line self yes
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with multi_line := yes } ∧ back = id ⦄ := by
+        searcherSetterPost { self.config with multi_line := yes } res back ⦄ := by
   sorry
 
 /-- **Spec theorem for `SearcherBuilder::after_context`**
@@ -138,7 +167,7 @@ theorem SearcherBuilder.after_context_spec
     (self : SearcherBuilder) (n : Usize) :
     SearcherBuilder.after_context self n
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with after_context := n } ∧ back = id ⦄ := by
+        searcherSetterPost { self.config with after_context := n } res back ⦄ := by
   sorry
 
 /-- **Spec theorem for `SearcherBuilder::before_context`**
@@ -148,7 +177,7 @@ theorem SearcherBuilder.before_context_spec
     (self : SearcherBuilder) (n : Usize) :
     SearcherBuilder.before_context self n
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with before_context := n } ∧ back = id ⦄ := by
+        searcherSetterPost { self.config with before_context := n } res back ⦄ := by
   sorry
 
 /-- **Spec theorem for `SearcherBuilder::passthru`**
@@ -158,7 +187,7 @@ theorem SearcherBuilder.passthru_spec
     (self : SearcherBuilder) (yes : Bool) :
     SearcherBuilder.passthru self yes
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with passthru := yes } ∧ back = id ⦄ := by
+        searcherSetterPost { self.config with passthru := yes } res back ⦄ := by
   sorry
 
 /-- **Spec theorem for `SearcherBuilder::heap_limit`**
@@ -168,7 +197,7 @@ theorem SearcherBuilder.heap_limit_spec
     (self : SearcherBuilder) (bytes : Option Usize) :
     SearcherBuilder.heap_limit self bytes
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with heap_limit := bytes } ∧ back = id ⦄ := by
+        searcherSetterPost { self.config with heap_limit := bytes } res back ⦄ := by
   sorry
 
 /-- **Spec theorem for `SearcherBuilder::memory_map`**
@@ -178,7 +207,7 @@ theorem SearcherBuilder.memory_map_spec
     (self : SearcherBuilder) (strategy : MmapChoice) :
     SearcherBuilder.memory_map self strategy
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with mmap := strategy } ∧ back = id ⦄ := by
+        searcherSetterPost { self.config with mmap := strategy } res back ⦄ := by
   sorry
 
 /-- **Spec theorem for `SearcherBuilder::binary_detection`**
@@ -188,7 +217,7 @@ theorem SearcherBuilder.binary_detection_spec
     (self : SearcherBuilder) (det : BinaryDetection) :
     SearcherBuilder.binary_detection self det
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with binary := det } ∧ back = id ⦄ := by
+        searcherSetterPost { self.config with binary := det } res back ⦄ := by
   sorry
 
 /-- **Spec theorem for `SearcherBuilder::encoding`**
@@ -198,7 +227,7 @@ theorem SearcherBuilder.encoding_spec
     (self : SearcherBuilder) (enc : Option Encoding) :
     SearcherBuilder.encoding self enc
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with encoding := enc } ∧ back = id ⦄ := by
+        searcherSetterPost { self.config with encoding := enc } res back ⦄ := by
   sorry
 
 /-- **Spec theorem for `SearcherBuilder::bom_sniffing`**
@@ -208,7 +237,7 @@ theorem SearcherBuilder.bom_sniffing_spec
     (self : SearcherBuilder) (yes : Bool) :
     SearcherBuilder.bom_sniffing self yes
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with bom_sniffing := yes } ∧ back = id ⦄ := by
+        searcherSetterPost { self.config with bom_sniffing := yes } res back ⦄ := by
   sorry
 
 /-- **Spec theorem for `SearcherBuilder::stop_on_nonmatch`**
@@ -218,7 +247,7 @@ theorem SearcherBuilder.stop_on_nonmatch_spec
     (self : SearcherBuilder) (yes : Bool) :
     SearcherBuilder.stop_on_nonmatch self yes
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with stop_on_nonmatch := yes } ∧ back = id ⦄ := by
+        searcherSetterPost { self.config with stop_on_nonmatch := yes } res back ⦄ := by
   sorry
 
 /-- **Spec theorem for `SearcherBuilder::max_matches`**
@@ -228,7 +257,7 @@ theorem SearcherBuilder.max_matches_spec
     (self : SearcherBuilder) (limit : Option U64) :
     SearcherBuilder.max_matches self limit
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with max_matches := limit } ∧ back = id ⦄ := by
+        searcherSetterPost { self.config with max_matches := limit } res back ⦄ := by
   sorry
 
 /-- **Spec theorem for `SearcherBuilder::max_bytes`**
@@ -238,51 +267,39 @@ theorem SearcherBuilder.max_bytes_spec
     (self : SearcherBuilder) (limit : Option U64) :
     SearcherBuilder.max_bytes self limit
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with max_bytes := limit } ∧ back = id ⦄ := by
+        searcherSetterPost { self.config with max_bytes := limit } res back ⦄ := by
   sorry
 
 /-- **Spec theorem for `SearcherBuilder::build`**
 
-Builds a `Searcher` whose config equals `effectiveBuiltConfig self.config`
-(notably resetting `before_context = 0` and `after_context = 0` whenever
-`self.config.passthru = true`).
-Claim: `conditional` on `h_enc_io`, `h_enc_op`, `h_gm`. -/
+Builds a `Searcher` establishing `searcherBuiltInvariant self.config result`
+(effective normalized config with `before_context = after_context = 0` when
+`passthru = true`, configured `DecodeReaderBytesBuilder`, and initialized
+`RefCell` buffers).
+Claim: `conditional` on `h_deps` (`SearcherBuildDeps`). -/
 @[step]
 theorem SearcherBuilder.build_spec (self : SearcherBuilder)
-    (h_enc_io : EncodingRsIoContract)
-    (h_enc_op : EncodingOpaqueContract)
-    (h_gm : SearcherGrepMatcherContract) :
+    (h_deps : SearcherBuildDeps) :
     SearcherBuilder.build self ⦃ (result : Searcher) =>
-      result.config = effectiveBuiltConfig self.config ⦄ := by
+      searcherBuiltInvariant self.config result ⦄ := by
   sorry
 
 -- ============================================================================
--- Searcher constructor, mutation, 11 accessors, and 4 search entrypoints
+-- Searcher constructor, 10 accessors, strategy, and non-RefCell slice search
 -- ============================================================================
 
 /-- **Spec theorem for `Searcher::new`**
 
-Builds a `Searcher` with default configuration.
-Claim: `conditional` on `h_lt`, `h_enc_io`, `h_enc_op`, `h_gm`. -/
+Builds a default LF `Searcher` (`ltByteView lt = some 10#u8`) satisfying
+`searcherBuiltInvariant (defaultSearcherConfig lt) result`.
+Claim: `conditional` on `h_deps` (`SearcherBuildDeps`). -/
 @[step]
-theorem Searcher.new_spec (lt : LineTerminator)
-    (h_lt : ltDefault ⦃ (r : LineTerminator) => r = lt ⦄)
-    (h_enc_io : EncodingRsIoContract)
-    (h_enc_op : EncodingOpaqueContract)
-    (h_gm : SearcherGrepMatcherContract) :
+theorem Searcher.new_spec (h_deps : SearcherBuildDeps) :
     Searcher.new ⦃ (result : Searcher) =>
-      result.config = defaultSearcherConfig lt ⦄ := by
-  sorry
-
-/-- **Spec theorem for `Searcher::set_binary_detection`**
-
-Updates `self.config.binary` to `detection` while preserving all other config fields.
-Claim: `exact`. -/
-@[step]
-theorem Searcher.set_binary_detection_spec
-    (self : Searcher) (detection : BinaryDetection) :
-    Searcher.set_binary_detection self detection ⦃ (result : Searcher) =>
-      result.config = { self.config with binary := detection } ⦄ := by
+      ∃ lt : LineTerminator,
+        ltDefault = ok lt ∧
+        ltByteView lt = some 10#u8 ∧
+        searcherBuiltInvariant (defaultSearcherConfig lt) result ⦄ := by
   sorry
 
 /-- **Spec theorem for `Searcher::line_terminator`**
@@ -367,118 +384,86 @@ theorem Searcher.passthru_spec (self : Searcher) :
 
 /-- **Spec theorem for `Searcher::multi_line_with_matcher`**
 
-Returns `false` if `self.config.multi_line = false`, or if the matcher's
-`line_terminator` matches `self.config.line_term`, or if the matcher's
-`non_matching_bytes` contains `self.config.line_term.as_byte()`; returns `true`
-otherwise.
-Claim: `conditional` on `h_m` (`matcherWellBehaved`) and `h_gm`. -/
+Exact decision `multiLineDecision self.config ltOpt nmbOpt`: returns `true` iff
+`self.config.multi_line = true`, the matcher's `line_terminator` does not equal
+`self.config.line_term`, and the matcher's `non_matching_bytes` does not
+contain `self.config.line_term.as_byte()`. Depends only on matcher metadata.
+Claim: `conditional` on `h_meta` (`matcherMetadataWellBehaved`) and `h_lt`
+(`LtMetadataClause`). -/
 @[step]
 theorem Searcher.multi_line_with_matcher_spec {M C E : Type _}
     (mInst : Matcher M C E) (self : Searcher) (matcher : M)
-    (h_m : matcherWellBehaved mInst matcher)
-    (h_gm : SearcherGrepMatcherContract) :
+    (h_meta : matcherMetadataWellBehaved mInst matcher)
+    (h_lt : LtMetadataClause) :
     Searcher.multi_line_with_matcher mInst self matcher ⦃ (result : Bool) =>
-      (self.config.multi_line = false → result = false) ∧
-      (result = true → self.config.multi_line = true) ⦄ := by
+      ∃ ltOpt nmbOpt,
+        mInst.line_terminator matcher = ok ltOpt ∧
+        mInst.non_matching_bytes matcher = ok nmbOpt ∧
+        result = multiLineDecision self.config ltOpt nmbOpt ⦄ := by
   sorry
 
-/-- **Spec theorem for `Searcher::search_slice`**
+/-- **Configuration-rejection spec for `Searcher::search_slice`**
 
-Executes a search over in-memory `slice` with `matcher` and `write_to`,
-preserving `self.config` and returning either `Ok ()` (including normal
-completion or early `Ok false` sink stop after `finish`) or `Err e` (config
-mismatch, matcher error, or sink error).
-Claim: `conditional` on `h_m`, `h_s`, `h_memchr`, `h_gm`, `h_alloc`, `h_dec`. -/
+Whenever `checkConfigOutcome self.config ltOpt = Err cerr` (either
+`SearchUnavailable` for `heap_limit = some 0 ∧ mmap = Never`, or
+`MismatchedLineTerminators` for an unequal matcher terminator), `search_slice`
+immediately maps `cerr` via `SinkError::error_config` and returns
+`(.Err e, self)` without invoking any `Sink` lifecycle callback.
+Claim: `conditional` on `h_meta`, `h_cerr`, `h_err_cfg`, `h_core`, `h_gm`,
+and `h_shared`. -/
 @[step]
-theorem Searcher.search_slice_spec {M S C ME SE : Type _}
+theorem Searcher.search_slice_config_err_spec {M S C ME SE : Type _}
     (mInst : Matcher M C ME) (sInst : Sink S SE)
     (self : Searcher) (matcher : M) (slice : Slice U8) (write_to : S)
-    (h_m : matcherWellBehaved mInst matcher)
-    (h_s : sinkWellBehaved sInst)
-    (h_memchr : MemchrContract)
+    (ltOpt : Option LineTerminator) (cerr : ConfigError)
+    (h_lt : mInst.line_terminator matcher = ok ltOpt)
+    (h_cerr : checkConfigOutcome self.config ltOpt = .Err cerr)
+    (h_err_cfg : sInst.SinkErrorInst.error_config cerr ⦃ (_ : SE) => True ⦄)
+    (h_core : SearcherCoreContract)
     (h_gm : SearcherGrepMatcherContract)
-    (h_alloc : AllocErrorContract)
-    (h_dec : DecoderOpaqueContract) :
+    (h_shared : SearcherSharedMatcherContract) :
     Searcher.search_slice mInst sInst self matcher slice write_to
-      ⦃ (res : core.result.Result Unit SE) (self1 : Searcher) =>
-        self1.config = self.config ∧
-        match res with
-        | .Ok () => True
-        | .Err _ => True ⦄ := by
+      ⦃ (res : CoreResult Unit SE) (self1 : Searcher) =>
+        self1 = self ∧
+        ∃ e : SE, sInst.SinkErrorInst.error_config cerr = ok e ∧
+          res = .Err e ⦄ := by
   sorry
 
-/-- **Spec theorem for `Searcher::search_reader`**
+/-- **Direct non-transcoding `SliceByLine` spec for `Searcher::search_slice`**
 
-Executes a streaming search over `read_from` using `matcher` and `write_to`,
-preserving `self.config` and reporting `Err` on `SearchUnavailable`
-(`heap_limit = some 0 ∧ mmap = Never`), mismatched line terminators, I/O errors,
-or sink errors.
-Claim: `conditional` on `h_m`, `h_s`, `h_memchr`, `h_gm`, `h_alloc`, `h_dec`. -/
+When `checkConfigOutcome` succeeds, `slice_needs_transcoding = false`, and
+`multi_line_with_matcher = false`, `search_slice` runs `SliceByLine::run`
+directly on `slice` without `RefCell` interior mutation, preserving `self.config`
+and returning the exact `SliceByLine::run` outcome (including `begin`/`finish`
+lifecycle, valid non-empty producer events, matcher-error propagation via
+`error_message`, and early sink stop).
+Notes on upstream implementation semantics:
+- Direct non-transcoding slice dispatch passes `slice` directly without
+  applying `self.config.max_bytes`.
+- `BinaryDetection::Convert` records binary byte offsets and notifies
+  `Sink::binary_data` on whole-slice searches (in-place byte replacement is
+  confined to rolling buffers).
+Claim: `conditional` on `h_cfg`, `h_no_tc`, `h_no_ml`, `h_m`, `h_s`, and
+`h_deps` (`SliceByLineDeps`). -/
 @[step]
-theorem Searcher.search_reader_spec {M R S C ME SE : Type _}
-    (mInst : Matcher M C ME) (rInst : IoRead R) (sInst : Sink S SE)
-    (self : Searcher) (matcher : M) (read_from : R) (write_to : S)
-    (h_m : matcherWellBehaved mInst matcher)
-    (h_s : sinkWellBehaved sInst)
-    (h_memchr : MemchrContract)
-    (h_gm : SearcherGrepMatcherContract)
-    (h_alloc : AllocErrorContract)
-    (h_dec : DecoderOpaqueContract) :
-    Searcher.search_reader mInst rInst sInst self matcher read_from write_to
-      ⦃ (res : core.result.Result Unit SE) (self1 : Searcher) =>
-        self1.config = self.config ∧
-        match res with
-        | .Ok () => True
-        | .Err _ => True ⦄ := by
-  sorry
-
-/-- **Spec theorem for `Searcher::search_file`**
-
-Searches `file` via memory map (if `mmap = Auto` and eligible) or streaming
-reader, preserving `self.config`.
-Claim: `conditional` on `h_m`, `h_s`, `h_memchr`, `h_gm`, `h_alloc`, `h_dec`. -/
-@[step]
-theorem Searcher.search_file_spec {M S C ME SE : Type _}
+theorem Searcher.search_slice_by_line_spec {M S C ME SE : Type _}
     (mInst : Matcher M C ME) (sInst : Sink S SE)
-    (self : Searcher) (matcher : M) (file : FsFile) (write_to : S)
+    (mErrDisp : core.fmt.Display ME)
+    (self : Searcher) (matcher : M) (slice : Slice U8) (write_to : S)
+    (ltOpt : Option LineTerminator) (nmbOpt : Option ByteSet)
+    (h_lt : mInst.line_terminator matcher = ok ltOpt)
+    (h_nmb : mInst.non_matching_bytes matcher = ok nmbOpt)
+    (h_cfg : checkConfigOutcome self.config ltOpt = .Ok ())
+    (h_no_tc : Searcher.slice_needs_transcoding self slice = ok false)
+    (h_no_ml : multiLineDecision self.config ltOpt nmbOpt = false)
     (h_m : matcherWellBehaved mInst matcher)
-    (h_s : sinkWellBehaved sInst)
-    (h_memchr : MemchrContract)
-    (h_gm : SearcherGrepMatcherContract)
-    (h_alloc : AllocErrorContract)
-    (h_dec : DecoderOpaqueContract) :
-    Searcher.search_file mInst sInst self matcher file write_to
-      ⦃ (res : core.result.Result Unit SE) (self1 : Searcher) =>
-        self1.config = self.config ∧
-        match res with
-        | .Ok () => True
-        | .Err _ => True ⦄ := by
-  sorry
-
-/-- **Spec theorem for `Searcher::search_path`**
-
-Opens `path` and searches it (via memory map or streaming reader), preserving
-`self.config` and mapping open/read errors through `SinkError::error_io`.
-Claim: `conditional` on `h_as_ref`, `h_std`, `h_m`, `h_s`, `h_memchr`, `h_gm`,
-`h_alloc`, `h_dec`. -/
-@[step]
-theorem Searcher.search_path_spec {P M S C ME SE : Type _}
-    (pInst : AsRef P FsPath) (mInst : Matcher M C ME) (sInst : Sink S SE)
-    (self : Searcher) (matcher : M) (path : P) (write_to : S) (fp : FsPath)
-    (h_as_ref : pInst.as_ref path ⦃ (r : FsPath) => r = fp ⦄)
-    (h_std : SearcherStdContract)
-    (h_m : matcherWellBehaved mInst matcher)
-    (h_s : sinkWellBehaved sInst)
-    (h_memchr : MemchrContract)
-    (h_gm : SearcherGrepMatcherContract)
-    (h_alloc : AllocErrorContract)
-    (h_dec : DecoderOpaqueContract) :
-    Searcher.search_path pInst mInst sInst self matcher path write_to
-      ⦃ (res : core.result.Result Unit SE) (self1 : Searcher) =>
-        self1.config = self.config ∧
-        match res with
-        | .Ok () => True
-        | .Err _ => True ⦄ := by
+    (h_s : sinkWellBehaved sInst mErrDisp)
+    (h_deps : SliceByLineDeps) :
+    Searcher.search_slice mInst sInst self matcher slice write_to
+      ⦃ (res : CoreResult Unit SE) (self1 : Searcher) =>
+        self1 = self ∧
+        ∃ sbl, SliceByLine.new mInst sInst self matcher write_to = ok sbl ∧
+          SliceByLine.run mInst sInst sbl self slice = ok res ⦄ := by
   sorry
 
 end grep_searcher.searcher

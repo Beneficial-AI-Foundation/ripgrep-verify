@@ -1,10 +1,11 @@
 import Proofs.GrepSearcher.Lines
 
 open Aeneas Aeneas.Std Result
+open grep_searcher.lines
 open Specs.Defs.GrepSearcher
-
-namespace grep_searcher.lines
 open LineIter.Insts
+
+namespace Specs.GrepSearcher.Lines
 
 recall LineStep.new_spec (line_term : U8) (start endPos : Usize) :
     LineStep.new line_term start endPos ⦃ (result : LineStep) =>
@@ -15,7 +16,7 @@ recall LineStep.new_spec (line_term : U8) (start endPos : Usize) :
 recall LineStep.next_spec (self : LineStep) (bytes : Slice U8)
     (h_pos : self.pos.val ≤ self.end.val)
     (h_end : self.end.val ≤ bytes.length)
-    (h_memchr : MemchrContract) :
+    (h_memchr : MemchrForwardClause) :
     LineStep.next self bytes
       ⦃ (res : Option (Usize × Usize)) (nextStep : LineStep) =>
         nextStep.line_term = self.line_term ∧
@@ -26,9 +27,14 @@ recall LineStep.next_spec (self : LineStep) (bytes : Slice U8)
           rs.val = s ∧ re.val = e ∧ s < e ∧ nextStep.pos = re
         | _, _ => False ⦄
 
-recall LineStep.next_oob_panic (self : LineStep) (bytes : Slice U8)
-    (h_oob : bytes.length < self.end.val ∨ self.end.val < self.pos.val) :
+recall LineStep.next_end_oob_panic (self : LineStep) (bytes : Slice U8)
+    (h_oob : bytes.length < self.end.val) :
     LineStep.next self bytes = fail .panic
+
+recall LineStep.next_pos_oob_undef (self : LineStep) (bytes : Slice U8)
+    (h_end : self.end.val ≤ bytes.length)
+    (h_oob : self.end.val < self.pos.val) :
+    LineStep.next self bytes = fail .undef
 
 recall LineStep.advance_to_spec (self : LineStep) (pos : Usize)
     (h_le : pos.val ≤ self.end.val) :
@@ -51,7 +57,9 @@ recall LineIter.new_spec (line_term : U8) (bytes : Slice U8) :
 recall LineIter.next_spec (self : LineIter)
     (h_pos : iterPos self ≤ iterEnd self)
     (h_end : iterEnd self ≤ self.bytes.length)
-    (h_memchr : MemchrContract) :
+    (h_memchr : MemchrForwardClause)
+    (h_match : SearcherMatchNewClause)
+    (h_idx : SearcherSliceU8Contract) :
     CoreIterTraitsIteratorIteratorSharedBSliceU8.next self
       ⦃ (res : Option (Slice U8)) (nextIter : LineIter) =>
         nextIter.bytes = self.bytes ∧
@@ -66,4 +74,4 @@ recall LineIter.next_spec (self : LineIter)
           iterPos nextIter = e
         | _, _ => False ⦄
 
-end grep_searcher.lines
+end Specs.GrepSearcher.Lines

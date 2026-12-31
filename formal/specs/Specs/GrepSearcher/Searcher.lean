@@ -1,13 +1,14 @@
 import Proofs.GrepSearcher.Searcher
 
 open Aeneas Aeneas.Std Result
-open grep_searcher grep_searcher.lines grep_searcher.sink
+open grep_searcher grep_searcher.lines grep_searcher.sink grep_searcher.searcher
 open grep_searcher.searcher.mmap grep_searcher.searcher.encoding_opaque
+open grep_searcher.searcher.glue
 open grep_searcher.grep_matcher
 open core.convert
 open Specs.Defs.GrepSearcher
 
-namespace grep_searcher.searcher
+namespace Specs.GrepSearcher.Searcher
 
 recall BinaryDetection.none_spec :
     BinaryDetection.none ⦃ (result : BinaryDetection) => result = .None ⦄
@@ -35,125 +36,121 @@ recall BinaryDetection.convert_byte_spec (self : BinaryDetection) :
       | .Convert b => result = some b
       | .None | .Quit _ => result = Option.none ⦄
 
-recall SearcherBuilder.new_spec (lt : LineTerminator)
-    (h_lt : ltDefault ⦃ (r : LineTerminator) => r = lt ⦄) :
+recall SearcherBuilder.new_spec (h_lt : LtDefaultLfClause) :
     SearcherBuilder.new ⦃ (result : SearcherBuilder) =>
-      result.config = defaultSearcherConfig lt ⦄
+      ∃ lt : LineTerminator,
+        ltDefault = ok lt ∧
+        ltByteView lt = some 10#u8 ∧
+        result.config = defaultSearcherConfig lt ⦄
 
-recall SearcherBuilder.default_spec (lt : LineTerminator)
-    (h_lt : ltDefault ⦃ (r : LineTerminator) => r = lt ⦄) :
+recall SearcherBuilder.default_spec (h_lt : LtDefaultLfClause) :
     sbDefault ⦃ (result : SearcherBuilder) =>
-      result.config = defaultSearcherConfig lt ⦄
+      ∃ lt : LineTerminator,
+        ltDefault = ok lt ∧
+        ltByteView lt = some 10#u8 ∧
+        result.config = defaultSearcherConfig lt ⦄
 
 recall SearcherBuilder.line_terminator_spec
     (self : SearcherBuilder) (lt : LineTerminator) :
     SearcherBuilder.line_terminator self lt
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with line_term := lt } ∧ back = id ⦄
+        searcherSetterPost { self.config with line_term := lt } res back ⦄
 
 recall SearcherBuilder.invert_match_spec
     (self : SearcherBuilder) (yes : Bool) :
     SearcherBuilder.invert_match self yes
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with invert_match := yes } ∧ back = id ⦄
+        searcherSetterPost { self.config with invert_match := yes } res back ⦄
 
 recall SearcherBuilder.line_number_spec
     (self : SearcherBuilder) (yes : Bool) :
     SearcherBuilder.line_number self yes
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with line_number := yes } ∧ back = id ⦄
+        searcherSetterPost { self.config with line_number := yes } res back ⦄
 
 recall SearcherBuilder.multi_line_spec
     (self : SearcherBuilder) (yes : Bool) :
     SearcherBuilder.multi_line self yes
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with multi_line := yes } ∧ back = id ⦄
+        searcherSetterPost { self.config with multi_line := yes } res back ⦄
 
 recall SearcherBuilder.after_context_spec
     (self : SearcherBuilder) (n : Usize) :
     SearcherBuilder.after_context self n
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with after_context := n } ∧ back = id ⦄
+        searcherSetterPost { self.config with after_context := n } res back ⦄
 
 recall SearcherBuilder.before_context_spec
     (self : SearcherBuilder) (n : Usize) :
     SearcherBuilder.before_context self n
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with before_context := n } ∧ back = id ⦄
+        searcherSetterPost { self.config with before_context := n } res back ⦄
 
 recall SearcherBuilder.passthru_spec
     (self : SearcherBuilder) (yes : Bool) :
     SearcherBuilder.passthru self yes
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with passthru := yes } ∧ back = id ⦄
+        searcherSetterPost { self.config with passthru := yes } res back ⦄
 
 recall SearcherBuilder.heap_limit_spec
     (self : SearcherBuilder) (bytes : Option Usize) :
     SearcherBuilder.heap_limit self bytes
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with heap_limit := bytes } ∧ back = id ⦄
+        searcherSetterPost { self.config with heap_limit := bytes } res back ⦄
 
 recall SearcherBuilder.memory_map_spec
     (self : SearcherBuilder) (strategy : MmapChoice) :
     SearcherBuilder.memory_map self strategy
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with mmap := strategy } ∧ back = id ⦄
+        searcherSetterPost { self.config with mmap := strategy } res back ⦄
 
 recall SearcherBuilder.binary_detection_spec
     (self : SearcherBuilder) (det : BinaryDetection) :
     SearcherBuilder.binary_detection self det
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with binary := det } ∧ back = id ⦄
+        searcherSetterPost { self.config with binary := det } res back ⦄
 
 recall SearcherBuilder.encoding_spec
     (self : SearcherBuilder) (enc : Option Encoding) :
     SearcherBuilder.encoding self enc
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with encoding := enc } ∧ back = id ⦄
+        searcherSetterPost { self.config with encoding := enc } res back ⦄
 
 recall SearcherBuilder.bom_sniffing_spec
     (self : SearcherBuilder) (yes : Bool) :
     SearcherBuilder.bom_sniffing self yes
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with bom_sniffing := yes } ∧ back = id ⦄
+        searcherSetterPost { self.config with bom_sniffing := yes } res back ⦄
 
 recall SearcherBuilder.stop_on_nonmatch_spec
     (self : SearcherBuilder) (yes : Bool) :
     SearcherBuilder.stop_on_nonmatch self yes
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with stop_on_nonmatch := yes } ∧ back = id ⦄
+        searcherSetterPost { self.config with stop_on_nonmatch := yes } res back ⦄
 
 recall SearcherBuilder.max_matches_spec
     (self : SearcherBuilder) (limit : Option U64) :
     SearcherBuilder.max_matches self limit
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with max_matches := limit } ∧ back = id ⦄
+        searcherSetterPost { self.config with max_matches := limit } res back ⦄
 
 recall SearcherBuilder.max_bytes_spec
     (self : SearcherBuilder) (limit : Option U64) :
     SearcherBuilder.max_bytes self limit
       ⦃ (res : SearcherBuilder) (back : SearcherBuilder → SearcherBuilder) =>
-        res.config = { self.config with max_bytes := limit } ∧ back = id ⦄
+        searcherSetterPost { self.config with max_bytes := limit } res back ⦄
 
 recall SearcherBuilder.build_spec (self : SearcherBuilder)
-    (h_enc_io : EncodingRsIoContract)
-    (h_enc_op : EncodingOpaqueContract)
-    (h_gm : SearcherGrepMatcherContract) :
+    (h_deps : SearcherBuildDeps) :
     SearcherBuilder.build self ⦃ (result : Searcher) =>
-      result.config = effectiveBuiltConfig self.config ⦄
+      searcherBuiltInvariant self.config result ⦄
 
-recall Searcher.new_spec (lt : LineTerminator)
-    (h_lt : ltDefault ⦃ (r : LineTerminator) => r = lt ⦄)
-    (h_enc_io : EncodingRsIoContract)
-    (h_enc_op : EncodingOpaqueContract)
-    (h_gm : SearcherGrepMatcherContract) :
+recall Searcher.new_spec (h_deps : SearcherBuildDeps) :
     Searcher.new ⦃ (result : Searcher) =>
-      result.config = defaultSearcherConfig lt ⦄
-
-recall Searcher.set_binary_detection_spec
-    (self : Searcher) (detection : BinaryDetection) :
-    Searcher.set_binary_detection self detection ⦃ (result : Searcher) =>
-      result.config = { self.config with binary := detection } ⦄
+      ∃ lt : LineTerminator,
+        ltDefault = ok lt ∧
+        ltByteView lt = some 10#u8 ∧
+        searcherBuiltInvariant (defaultSearcherConfig lt) result ⦄
 
 recall Searcher.line_terminator_spec (self : Searcher) :
     Searcher.line_terminator self ⦃ (result : LineTerminator) =>
@@ -197,76 +194,47 @@ recall Searcher.passthru_spec (self : Searcher) :
 
 recall Searcher.multi_line_with_matcher_spec {M C E : Type _}
     (mInst : Matcher M C E) (self : Searcher) (matcher : M)
-    (h_m : matcherWellBehaved mInst matcher)
-    (h_gm : SearcherGrepMatcherContract) :
+    (h_meta : matcherMetadataWellBehaved mInst matcher)
+    (h_lt : LtMetadataClause) :
     Searcher.multi_line_with_matcher mInst self matcher ⦃ (result : Bool) =>
-      (self.config.multi_line = false → result = false) ∧
-      (result = true → self.config.multi_line = true) ⦄
+      ∃ ltOpt nmbOpt,
+        mInst.line_terminator matcher = ok ltOpt ∧
+        mInst.non_matching_bytes matcher = ok nmbOpt ∧
+        result = multiLineDecision self.config ltOpt nmbOpt ⦄
 
-recall Searcher.search_slice_spec {M S C ME SE : Type _}
+recall Searcher.search_slice_config_err_spec {M S C ME SE : Type _}
     (mInst : Matcher M C ME) (sInst : Sink S SE)
     (self : Searcher) (matcher : M) (slice : Slice U8) (write_to : S)
-    (h_m : matcherWellBehaved mInst matcher)
-    (h_s : sinkWellBehaved sInst)
-    (h_memchr : MemchrContract)
+    (ltOpt : Option LineTerminator) (cerr : ConfigError)
+    (h_lt : mInst.line_terminator matcher = ok ltOpt)
+    (h_cerr : checkConfigOutcome self.config ltOpt = .Err cerr)
+    (h_err_cfg : sInst.SinkErrorInst.error_config cerr ⦃ (_ : SE) => True ⦄)
+    (h_core : SearcherCoreContract)
     (h_gm : SearcherGrepMatcherContract)
-    (h_alloc : AllocErrorContract)
-    (h_dec : DecoderOpaqueContract) :
+    (h_shared : SearcherSharedMatcherContract) :
     Searcher.search_slice mInst sInst self matcher slice write_to
-      ⦃ (res : core.result.Result Unit SE) (self1 : Searcher) =>
-        self1.config = self.config ∧
-        match res with
-        | .Ok () => True
-        | .Err _ => True ⦄
+      ⦃ (res : CoreResult Unit SE) (self1 : Searcher) =>
+        self1 = self ∧
+        ∃ e : SE, sInst.SinkErrorInst.error_config cerr = ok e ∧
+          res = .Err e ⦄
 
-recall Searcher.search_reader_spec {M R S C ME SE : Type _}
-    (mInst : Matcher M C ME) (rInst : IoRead R) (sInst : Sink S SE)
-    (self : Searcher) (matcher : M) (read_from : R) (write_to : S)
-    (h_m : matcherWellBehaved mInst matcher)
-    (h_s : sinkWellBehaved sInst)
-    (h_memchr : MemchrContract)
-    (h_gm : SearcherGrepMatcherContract)
-    (h_alloc : AllocErrorContract)
-    (h_dec : DecoderOpaqueContract) :
-    Searcher.search_reader mInst rInst sInst self matcher read_from write_to
-      ⦃ (res : core.result.Result Unit SE) (self1 : Searcher) =>
-        self1.config = self.config ∧
-        match res with
-        | .Ok () => True
-        | .Err _ => True ⦄
-
-recall Searcher.search_file_spec {M S C ME SE : Type _}
+recall Searcher.search_slice_by_line_spec {M S C ME SE : Type _}
     (mInst : Matcher M C ME) (sInst : Sink S SE)
-    (self : Searcher) (matcher : M) (file : FsFile) (write_to : S)
+    (mErrDisp : core.fmt.Display ME)
+    (self : Searcher) (matcher : M) (slice : Slice U8) (write_to : S)
+    (ltOpt : Option LineTerminator) (nmbOpt : Option ByteSet)
+    (h_lt : mInst.line_terminator matcher = ok ltOpt)
+    (h_nmb : mInst.non_matching_bytes matcher = ok nmbOpt)
+    (h_cfg : checkConfigOutcome self.config ltOpt = .Ok ())
+    (h_no_tc : Searcher.slice_needs_transcoding self slice = ok false)
+    (h_no_ml : multiLineDecision self.config ltOpt nmbOpt = false)
     (h_m : matcherWellBehaved mInst matcher)
-    (h_s : sinkWellBehaved sInst)
-    (h_memchr : MemchrContract)
-    (h_gm : SearcherGrepMatcherContract)
-    (h_alloc : AllocErrorContract)
-    (h_dec : DecoderOpaqueContract) :
-    Searcher.search_file mInst sInst self matcher file write_to
-      ⦃ (res : core.result.Result Unit SE) (self1 : Searcher) =>
-        self1.config = self.config ∧
-        match res with
-        | .Ok () => True
-        | .Err _ => True ⦄
+    (h_s : sinkWellBehaved sInst mErrDisp)
+    (h_deps : SliceByLineDeps) :
+    Searcher.search_slice mInst sInst self matcher slice write_to
+      ⦃ (res : CoreResult Unit SE) (self1 : Searcher) =>
+        self1 = self ∧
+        ∃ sbl, SliceByLine.new mInst sInst self matcher write_to = ok sbl ∧
+          SliceByLine.run mInst sInst sbl self slice = ok res ⦄
 
-recall Searcher.search_path_spec {P M S C ME SE : Type _}
-    (pInst : AsRef P FsPath) (mInst : Matcher M C ME) (sInst : Sink S SE)
-    (self : Searcher) (matcher : M) (path : P) (write_to : S) (fp : FsPath)
-    (h_as_ref : pInst.as_ref path ⦃ (r : FsPath) => r = fp ⦄)
-    (h_std : SearcherStdContract)
-    (h_m : matcherWellBehaved mInst matcher)
-    (h_s : sinkWellBehaved sInst)
-    (h_memchr : MemchrContract)
-    (h_gm : SearcherGrepMatcherContract)
-    (h_alloc : AllocErrorContract)
-    (h_dec : DecoderOpaqueContract) :
-    Searcher.search_path pInst mInst sInst self matcher path write_to
-      ⦃ (res : core.result.Result Unit SE) (self1 : Searcher) =>
-        self1.config = self.config ∧
-        match res with
-        | .Ok () => True
-        | .Err _ => True ⦄
-
-end grep_searcher.searcher
+end Specs.GrepSearcher.Searcher
