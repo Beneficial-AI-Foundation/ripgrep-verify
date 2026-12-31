@@ -23,7 +23,7 @@ open Specs.GrepCli
 namespace grep_cli
 
 open pattern.InvalidPatternError core.io.error.Error.Insts
-open std.ffi.os_str std.path std.fs std.io.stdio
+open core.str std.ffi.os_str std.path std.fs std.io.stdio
 
 /-- **Spec theorem for `grep_cli::InvalidPatternError::valid_up_to`**
 
@@ -37,146 +37,206 @@ theorem pattern.InvalidPatternError.valid_up_to_spec (self : pattern.InvalidPatt
 /-- **Spec theorem for `<io::Error as From<InvalidPatternError>>::from`**
 
 `opaque-passthrough`: forwards directly to `io_err_other`
-(`opaque-016-grep_cli-io_err_other`), assuming `IoErrOtherContract`.
-Claim: `conditional` on `IoErrOtherContract`. -/
+(`opaque-016-grep_cli-io_err_other`), assuming `IoErrOtherModel`; preserves
+`ErrorKind::Other` and the original `InvalidPatternError` payload.
+Claim: `conditional` on `IoErrOtherModel`. -/
 @[step]
-theorem pattern.InvalidPatternError.from_io_error_spec
+theorem pattern.InvalidPatternError.from_io_error_spec (iv : IoErrView)
     (paterr : pattern.InvalidPatternError)
-    (h_io : IoErrOtherContract) :
-    CoreConvertFromInvalidPatternError.from paterr ⦃
-      (_ : IoErr) => True ⦄ := by
+    (h_io : IoErrOtherModel iv (fun {_E} inst err => io_err_other inst err)) :
+    CoreConvertFromInvalidPatternError.from paterr ⦃ (e : IoErr) =>
+      iv.kind e = .other ∧ iv.fromInvalidPat e = some paterr ⦄ := by
   sorry
 
 /-- **Spec theorem for `grep_cli::pattern_from_bytes`**
 
-Validates `pat` as UTF-8, returning `Ok pat` on valid UTF-8 or
-`Err { original := escFn pat.val, valid_up_to := k }` at the first invalid byte
-offset `k`.
-Claim: `conditional` on `GrepCliPatternCoreContract` and `EscapeBytesModel`. -/
+Validates `pat` against canonical RFC 3629 `utf8FirstError`, returning `Ok pat`
+on valid UTF-8 or `Err err` with exact `valid_up_to = k` and
+`stringUtf8Bytes err.original = escapeBytesSpec pat.val` on invalid UTF-8.
+Claim: `conditional` on `PatternCoreModel` (from `GrepCliCoreContract`) and
+`EscapeContract`. -/
 @[step]
-theorem pattern.pattern_from_bytes_spec (utf8Check : List U8 → Option Nat)
-    (escFn : List U8 → String) (pat : Slice U8)
-    (h_utf8 : GrepCliPatternCoreContract utf8Check)
-    (h_esc : EscapeBytesModel escFn escape.escape) :
+theorem pattern.pattern_from_bytes_spec (pat : Slice U8)
+    (h_utf8 : PatternCoreModel Str.as_bytes converts.from_utf8 error.Utf8Error.valid_up_to)
+    (h_esc : EscapeContract) :
     pattern.pattern_from_bytes pat ⦃
       (res : core.result.Result Str pattern.InvalidPatternError) =>
       match res with
-      | .Ok s => utf8Check pat.val = none ∧ s = pat
+      | .Ok s => utf8FirstError pat.val = none ∧ s = pat
       | .Err err =>
-        utf8Check pat.val = some err.valid_up_to.val ∧
-        err.original = escFn pat.val ⦄ := by
+        utf8FirstError pat.val = some err.valid_up_to.val ∧
+        stringUtf8Bytes err.original = escapeBytesSpec pat.val ⦄ := by
   sorry
 
 /-- **Spec theorem for `grep_cli::pattern_from_os`**
 
-Converts `pat : OsStr` to `Ok s` when `to_str` succeeds; otherwise scans the
-lossy UTF-8 decoding for the first U+FFFD replacement sequence and returns
-`Err { original := escOsFn pat, valid_up_to := k }`.
+Converts `pat : OsStr` to `Ok s` when `OsStr::to_str` succeeds (valid UTF-8);
+otherwise decodes lossily (supporting BOTH `.Borrowed` and `.Owned`, including
+tested invalid Unix `abc \xFF xyz`), locates the first U+FFFD byte sequence via
+`findUtf8FffdIdx`, and returns `Err err` with `valid_up_to = k` and
+`stringUtf8Bytes err.original = escapeBytesSpec (osBytes pat)`.
+Note: if a valid literal U+FFFD precedes an invalid byte sequence in `pat`,
+upstream `pattern_from_os` reports the index of that earlier U+FFFD (exact
+upstream behavior).
 Claim: `conditional` on `h_to_str`, `h_lossy`, `h_fffd`, `GrepCliAllocContract`,
-`GrepCliPatternCoreContract`, and `EscapeOsModel`. -/
+`h_as_bytes`, and `EscapeModel`. -/
 @[step]
-theorem pattern.pattern_from_os_spec (utf8Check : List U8 → Option Nat)
-    (escOsFn : OsStr → String) (pat : OsStr)
-    (toStrRes : Option Str) (lossyStr : Str)
-    (h_to_str : OsStr.to_str pat ⦃ r => r = toStrRes ⦄)
-    (h_lossy : OsStr.to_string_lossy pat ⦃ c => c = .Borrowed lossyStr ⦄)
-    (h_fffd : toStrRes = none → ∃ k, findUtf8FffdIdx lossyStr.val = some k)
+theorem pattern.pattern_from_os_spec (osBytes : OsStr → List U8) (pat : OsStr)
+    (h_to_str : OsStr.to_str pat ⦃ (r : Option Str) =>
+      match r with
+      | some s => utf8FirstError (osBytes pat) = none ∧ s.val = osBytes pat
+      | none => utf8FirstError (osBytes pat) ≠ none ⦄)
+    (h_lossy : utf8FirstError (osBytes pat) ≠ none →
+      OsStr.to_string_lossy pat ⦃ (c : alloc.borrow.Cow Str String) =>
+        match c with
+        | .Borrowed s => s.val = lossyUtf8Bytes (osBytes pat)
+        | .Owned st =>
+          StringFitsUsize st ∧ stringUtf8Bytes st = lossyUtf8Bytes (osBytes pat) ⦄)
+    (h_fffd : utf8FirstError (osBytes pat) ≠ none →
+      ∃ k, findUtf8FffdIdx (lossyUtf8Bytes (osBytes pat)) = some k)
     (h_alloc : GrepCliAllocContract)
-    (h_core : GrepCliPatternCoreContract utf8Check)
-    (h_esc : EscapeOsModel escOsFn escape.escape_os) :
+    (h_as_bytes : ∀ s : Str, Str.as_bytes s ⦃ (bs : Slice U8) => bs.val = s.val ⦄)
+    (h_esc : EscapeModel osBytes escape.escape_os) :
     pattern.pattern_from_os pat ⦃
       (res : core.result.Result Str pattern.InvalidPatternError) =>
       match res with
-      | .Ok s => toStrRes = some s
+      | .Ok s => utf8FirstError (osBytes pat) = none ∧ s.val = osBytes pat
       | .Err err =>
-        toStrRes = none ∧
-        findUtf8FffdIdx lossyStr.val = some err.valid_up_to.val ∧
-        err.original = escOsFn pat ⦄ := by
+        utf8FirstError (osBytes pat) ≠ none ∧
+        findUtf8FffdIdx (lossyUtf8Bytes (osBytes pat)) = some err.valid_up_to.val ∧
+        stringUtf8Bytes err.original = escapeBytesSpec (osBytes pat) ⦄ := by
   sorry
 
 /-- `pattern_from_os` panics (via `Option::expect`) if `to_str` returns `none`
-but `to_string_lossy` contains no UTF-8 U+FFFD sequence.
+and the dereferenced lossy decoding (whether `.Borrowed` or `.Owned`) contains
+no UTF-8 U+FFFD sequence (abstract panic condition; unreachable for standard
+UTF-8 lossy replacement on non-UTF-8 OS strings).
 Claim: `conditional` on `h_none`, `h_lossy`, `h_no_fffd`, `GrepCliAllocContract`,
-and `GrepCliPatternCoreContract`. -/
-theorem pattern.pattern_from_os_missing_fffd_panic (utf8Check : List U8 → Option Nat)
-    (pat : OsStr) (lossyStr : Str)
+and `h_as_bytes`. -/
+theorem pattern.pattern_from_os_missing_fffd_panic (pat : OsStr) (lossyBytes : List U8)
     (h_none : OsStr.to_str pat = ok none)
-    (h_lossy : OsStr.to_string_lossy pat = ok (.Borrowed lossyStr))
-    (h_no_fffd : findUtf8FffdIdx lossyStr.val = none)
+    (h_lossy : OsStr.to_string_lossy pat ⦃ (c : alloc.borrow.Cow Str String) =>
+      match c with
+      | .Borrowed s => s.val = lossyBytes
+      | .Owned st => StringFitsUsize st ∧ stringUtf8Bytes st = lossyBytes ⦄)
+    (h_no_fffd : findUtf8FffdIdx lossyBytes = none)
     (h_alloc : GrepCliAllocContract)
-    (h_core : GrepCliPatternCoreContract utf8Check) :
+    (h_as_bytes : ∀ s : Str, Str.as_bytes s ⦃ (bs : Slice U8) => bs.val = s.val ⦄) :
     pattern.pattern_from_os pat = fail .panic := by
   sorry
 
 /-- **Spec theorem for `grep_cli::patterns_from_reader`**
 
-`opaque-passthrough`: forwards directly to the opaque extraction declaration
-`pattern.patterns_from_reader` (`opaque-033-grep_cli-pattern-patterns_from_reader`),
-assuming `PatternsFromReaderModel`; no additional translated glue exists.
+`opaque-passthrough`: forwards directly to `pattern.patterns_from_reader`
+(`opaque-033-grep_cli-pattern-patterns_from_reader`), assuming
+`PatternsFromReaderModel sv iv` over the finite reader stream `sv`; splits
+lines stripping `\r\n`/`\n`, validates UTF-8 in order, and stops on the first
+I/O error or invalid UTF-8 line.
 Claim: `conditional` on `PatternsFromReaderModel`. -/
 @[step]
 theorem pattern.patterns_from_reader_spec {R : Type} (inst : ReadT R)
-    (readPats : R → core.result.Result (List String) IoErr)
-    (rdr : R)
-    (h_read : PatternsFromReaderModel readPats (pattern.patterns_from_reader inst)) :
+    (sv : ByteStreamView R) (iv : IoErrView) (rdr : R)
+    (h_read : PatternsFromReaderModel sv iv (pattern.patterns_from_reader inst)) :
     pattern.patterns_from_reader inst rdr ⦃
       (res : core.result.Result (Vec String) IoErr) =>
-      match res with
-      | .Ok v => readPats rdr = .Ok v.val
-      | .Err e => readPats rdr = .Err e ⦄ := by
+      match sv.pendingErr rdr with
+      | some ioe => res = .Err ioe
+      | none =>
+        match parsePatternsBytes (sv.remaining rdr) with
+        | .okLines lines =>
+          match res with
+          | .Ok v => v.val.map stringUtf8Bytes = lines
+          | .Err _ => False
+        | .invalidLine _ _ _ =>
+          match res with
+          | .Ok _ => False
+          | .Err e => iv.kind e = .other ⦄ := by
   sorry
 
 /-- **Spec theorem for `grep_cli::patterns_from_path`**
 
-Opens `path` and reads patterns line-by-line via `patterns_from_reader`,
-returning `Ok patterns` on success or wrapping file-open / reader errors with
-the path display prefix.
-Claim: `conditional` on `h_as_ref`, `h_open`, `PatternsFromReaderModel`,
-`GrepCliAllocContract`, `IoErrMsgContract`, and `h_disp`. -/
+Opens `path` and reads newline-delimited UTF-8 patterns via
+`patterns_from_reader`, returning exact ordered lines on success or an
+`ErrorKind::Other` error wrapped via `io_err_msg` on open/read/UTF-8 failure.
+Note: exact formatted path prefix passes through `alloc::fmt::format`, whose
+`core::fmt::Arguments` are erased to `Unit` by Aeneas.
+Claim: `conditional` on `h_as_ref`, `h_open`, `h_disp`, `PatternsFromReaderModel`,
+`GrepCliAllocContract`, `IoErrMsgModel`, and `HintDropCoreModel`. -/
 @[step]
 theorem pattern.patterns_from_path_spec {P : Type}
     (asRefInst : core.convert.AsRef P Path)
-    (readPats : File → core.result.Result (List String) IoErr)
+    (sv : ByteStreamView File) (iv : IoErrView)
     (path : P) (pVal : Path)
     (openRes : core.result.Result File IoErr)
-    (h_as_ref : asRefInst.as_ref path ⦃ p => p = pVal ⦄)
+    (h_as_ref : asRefInst.as_ref path ⦃ (p : Path) => p = pVal ⦄)
     (h_open : File.open (Shared0T.Insts.CoreConvertAsRef pathAsRefPathInst) pVal ⦃
-      r => r = openRes ⦄)
-    (h_disp : Path.display pVal ⦃ _ => True ⦄)
-    (h_read : PatternsFromReaderModel readPats
+      (r : core.result.Result File IoErr) => r = openRes ⦄)
+    (h_disp : Path.display pVal ⦃ (_ : Display) => True ⦄)
+    (h_read : PatternsFromReaderModel sv iv
       (pattern.patterns_from_reader fileReadInst))
     (h_alloc : GrepCliAllocContract)
-    (h_io_msg : IoErrMsgContract)
-    (h_must : ∀ s : String, core.hint.must_use s ⦃ r => r = s ⦄) :
+    (h_io_msg : IoErrMsgModel iv io_err_msg)
+    (h_hint : HintDropCoreModel core.hint.must_use core.mem.drop) :
     pattern.patterns_from_path asRefInst path ⦃
       (res : core.result.Result (Vec String) IoErr) =>
-      match res with
-      | .Ok v => ∃ f, openRes = .Ok f ∧ readPats f = .Ok v.val
+      match openRes with
       | .Err _ =>
-        (∃ e, openRes = .Err e) ∨ (∃ f e, openRes = .Ok f ∧ readPats f = .Err e) ⦄ := by
+        match res with
+        | .Ok _ => False
+        | .Err e => iv.kind e = .other ∧ (iv.payload e).isSome
+      | .Ok f =>
+        match sv.pendingErr f with
+        | some _ =>
+          match res with
+          | .Ok _ => False
+          | .Err e => iv.kind e = .other ∧ (iv.payload e).isSome
+        | none =>
+          match parsePatternsBytes (sv.remaining f) with
+          | .okLines lines =>
+            match res with
+            | .Ok v => v.val.map stringUtf8Bytes = lines
+            | .Err _ => False
+          | .invalidLine _ _ _ =>
+            match res with
+            | .Ok _ => False
+            | .Err e => iv.kind e = .other ∧ (iv.payload e).isSome ⦄ := by
   sorry
 
 /-- **Spec theorem for `grep_cli::patterns_from_stdin`**
 
-Locks standard input and reads patterns line-by-line via `patterns_from_reader`,
-wrapping reader errors with `<stdin>:`.
+Locks standard input and reads newline-delimited UTF-8 patterns via
+`patterns_from_reader`, returning exact ordered lines on success or an
+`ErrorKind::Other` error wrapped via `io_err_msg` on read/UTF-8 failure.
+Note: exact `<stdin>:` prefix passes through `alloc::fmt::format`, whose
+`core::fmt::Arguments` are erased to `Unit` by Aeneas.
 Claim: `conditional` on `h_stdin`, `PatternsFromReaderModel`,
-`GrepCliAllocContract`, `IoErrMsgContract`, and `h_must`. -/
+`GrepCliAllocContract`, `IoErrMsgModel`, and `HintDropCoreModel`. -/
 @[step]
 theorem pattern.patterns_from_stdin_spec
-    (readPats : StdinLock → core.result.Result (List String) IoErr)
-    (lockedVal : StdinLock)
-    (h_stdin : stdin ⦃ s => Stdin.lock s ⦃ l => l = lockedVal ⦄ ⦄)
-    (h_read : PatternsFromReaderModel readPats
+    (sv : ByteStreamView StdinLock) (iv : IoErrView) (lockedVal : StdinLock)
+    (h_stdin : stdin ⦃ (s : Stdin) => Stdin.lock s ⦃ (l : StdinLock) => l = lockedVal ⦄ ⦄)
+    (h_read : PatternsFromReaderModel sv iv
       (pattern.patterns_from_reader stdinLockReadInst))
     (h_alloc : GrepCliAllocContract)
-    (h_io_msg : IoErrMsgContract)
-    (h_must : ∀ s : String, core.hint.must_use s ⦃ r => r = s ⦄) :
+    (h_io_msg : IoErrMsgModel iv io_err_msg)
+    (h_hint : HintDropCoreModel core.hint.must_use core.mem.drop) :
     pattern.patterns_from_stdin ⦃
       (res : core.result.Result (Vec String) IoErr) =>
-      match res with
-      | .Ok v => readPats lockedVal = .Ok v.val
-      | .Err _ => ∃ e, readPats lockedVal = .Err e ⦄ := by
+      match sv.pendingErr lockedVal with
+      | some _ =>
+        match res with
+        | .Ok _ => False
+        | .Err e => iv.kind e = .other ∧ (iv.payload e).isSome
+      | none =>
+        match parsePatternsBytes (sv.remaining lockedVal) with
+        | .okLines lines =>
+          match res with
+          | .Ok v => v.val.map stringUtf8Bytes = lines
+          | .Err _ => False
+        | .invalidLine _ _ _ =>
+          match res with
+          | .Ok _ => False
+          | .Err e => iv.kind e = .other ∧ (iv.payload e).isSome ⦄ := by
   sorry
 
 end grep_cli
