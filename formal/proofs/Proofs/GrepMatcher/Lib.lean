@@ -8,18 +8,27 @@ import Specs.Defs.GrepMatcher
 
 Covers the public API of `crates/matcher/src/lib.rs`:
 - `Match` (constructors, accessors, mutators, `offset`, `len`, `is_empty`,
-  `PartialEq`, `Index` / `IndexMut` on `[u8]` and `str`)
+  `PartialEq`, shared/mutable `[u8]` indexing, and shared `str` indexing
+  including invalid-range / non-UTF-8-boundary panic paths)
 - `LineTerminator` (`byte`, `crlf`, `is_crlf`, `as_byte`, `as_bytes`,
   `is_suffix`, `Default`, `PartialEq`)
 - `ByteSet` (`empty`, `full`, `add`, `add_all`, `remove`, `remove_all`,
   `contains`)
-- `Captures` defaults (`as_match`, `is_empty`, `interpolate`) and `NoCaptures`
+- `Captures` defaults (`as_match`, `is_empty`, stateful OOB-aware `interpolate`)
+  and `NoCaptures`
 - `NoError` (`Error::description`, `PartialEq`, `Display` panic,
   `From<NoError> for io::Error` panic)
-- `Matcher` trait defaults (all 19 transparent defaults and 4 opaque-passthrough
-  defaults; blanket `impl<'a, M: Matcher> Matcher for &'a M` is pure
-  reference-erasure delegation and intentionally omitted to avoid trivial
-  body-restatement theorems)
+- `Matcher` trait defaults (all 18 transparent defaults and 2 dispatch-consistent
+  opaque-passthrough defaults `find_iter_at` / `captures_iter_at`).
+
+Explicitly deferred / omitted items:
+- `Matcher::replace`, `Matcher::replace_with_captures`, and
+  `Matcher::replace_with_captures_at` (`opaque-012`, `opaque-013`): deferred
+  because Aeneas extracts `FnMut F (A × Vec U8) Bool` returning `Result (Bool × F)`
+  without mutable `&mut Vec<u8>` write-back.
+- Blanket `impl<'a, M: Matcher> Matcher for &'a M`: pure reference-erasure
+  delegation omitted to avoid trivial body-restatement theorems.
+- Derived `Clone`, `Copy`, `Debug`, `Eq`, `Hash` impls: omitted unless substantive.
 -/
 
 open Aeneas Aeneas.Std Result
@@ -43,10 +52,11 @@ theorem Match.new_spec (start «end» : Usize) (h_order : start.val ≤ «end».
       m.start = start ∧ m.end = «end» ∧ MatchValid m ⦄ := by
   sorry
 
-/-- `Match::new` panics when `start > end`.
+/-- `Match::new` panics via `assert!(start <= end)` (extracted as `massert`,
+yielding `fail .assertionFailure`) when `start > end`.
 Claim: `conditional` on `h_bad`. -/
 theorem Match.new_panic (start «end» : Usize) (h_bad : «end».val < start.val) :
-    Match.new start «end» = fail .panic := by
+    Match.new start «end» = fail .assertionFailure := by
   sorry
 
 /-- **Spec theorem for `grep_matcher::Match::zero`**
@@ -182,6 +192,14 @@ theorem SliceU8.index_match_spec (self : Slice U8) (index : Match)
       sub.val = sliceRange self.val index.start.val index.end.val ⦄ := by
   sorry
 
+/-- `<[u8] as Index<Match>>::index` panics when `index` is reversed or out of
+bounds for `self`.
+Claim: `conditional` on `h_bad`. -/
+theorem SliceU8.index_match_panic (self : Slice U8) (index : Match)
+    (h_bad : ¬ MatchInBounds index self.val.length) :
+    CoreOpsIndexIndexMatchSliceU8.index self index = fail .panic := by
+  sorry
+
 /-- **Spec theorem for `<[u8] as IndexMut<Match>>::index_mut`**
 
 Returns the mutable subslice `self[index.start..index.end]` and a write-back
@@ -191,17 +209,28 @@ Claim: `conditional` on `h_bounds`. -/
 theorem SliceU8.index_mut_match_spec (self : Slice U8) (index : Match)
     (h_bounds : MatchInBounds index self.val.length) :
     CoreOpsIndexIndexMutMatchSliceU8.index_mut self index ⦃
-      (res : Slice U8 × (Slice U8 → Slice U8)) =>
-      res.1.val = sliceRange self.val index.start.val index.end.val ∧
-      ∀ (s' : Slice U8), s'.val.length = res.1.val.length →
-        (res.2 s').val =
+      ((sub, back) : Slice U8 × (Slice U8 → Slice U8)) =>
+      sub.val = sliceRange self.val index.start.val index.end.val ∧
+      ∀ (s' : Slice U8), s'.val.length = sub.val.length →
+        (back s').val =
           self.val.take index.start.val ++ s'.val ++ self.val.drop index.end.val ⦄ := by
+  sorry
+
+/-- `<[u8] as IndexMut<Match>>::index_mut` panics when `index` is reversed or out
+of bounds for `self`.
+Claim: `conditional` on `h_bad`. -/
+theorem SliceU8.index_mut_match_panic (self : Slice U8) (index : Match)
+    (h_bad : ¬ MatchInBounds index self.val.length) :
+    CoreOpsIndexIndexMutMatchSliceU8.index_mut self index = fail .panic := by
   sorry
 
 /-- **Spec theorem for `<str as Index<Match>>::index`**
 
-Returns the string subslice `self[index.start..index.end]` when `index` is
-valid, in bounds, and aligned to UTF-8 character boundaries.
+`opaque-passthrough`: constructs `Range { start := index.start, end := index.end }`
+and forwards to the external declaration `CoreOpsIndexIndex.index`
+(`ext-grep_matcher-Str`), assuming `GrepMatcherStrIndexRangeContract`; the
+proved glue transfers `MatchInBounds` and UTF-8 boundary hypotheses to
+`StrRangeValid`.
 Claim: `conditional` on `GrepMatcherStrIndexRangeContract`, `h_bounds`,
 `h_bstart`, and `h_bend`. -/
 @[step]
@@ -212,6 +241,17 @@ theorem Str.index_match_spec (self : Str) (index : Match)
     (h_bend : isUtf8Boundary self index.end.val) :
     CoreOpsIndexIndexMatchStr.index self index ⦃ (sub : Str) =>
       sub.val = sliceRange self.val index.start.val index.end.val ⦄ := by
+  sorry
+
+/-- `<str as Index<Match>>::index` panics on reversed, out-of-bounds, or
+non-UTF-8-boundary ranges.
+`opaque-passthrough`: forwards to `CoreOpsIndexIndex.index`
+(`ext-grep_matcher-Str`) under `GrepMatcherStrIndexRangeContract`.
+Claim: `conditional` on `GrepMatcherStrIndexRangeContract` and `h_bad`. -/
+theorem Str.index_match_panic (self : Str) (index : Match)
+    (h_str_idx : GrepMatcherStrIndexRangeContract)
+    (h_bad : ¬ StrRangeValid self { start := index.start, «end» := index.end }) :
+    CoreOpsIndexIndexMatchStr.index self index = fail .panic := by
   sorry
 
 /-! ## `LineTerminator` -/
@@ -252,11 +292,9 @@ theorem LineTerminator.as_byte_spec (self : LineTerminator) :
     LineTerminator.as_byte self ⦃ (b : U8) => b = lineTermByte self ⦄ := by
   sorry
 
-/-- **Spec theorem for `grep_matcher::LineTerminator::as_bytes` (CRLF case)**
-
-Returns the two-byte slice `[13, 10]` (`\r\n`) unconditionally for `CRLF`.
+/-- Exact specialization of `LineTerminator::as_bytes` for `CRLF`: returns
+`[13, 10]` (`\r\n`) unconditionally without invoking `raw.from_ref`.
 Claim: `exact`. -/
-@[step]
 theorem LineTerminator.as_bytes_crlf_spec :
     LineTerminator.as_bytes .CRLF ⦃ (s : Slice U8) => s.val = [13#u8, 10#u8] ⦄ := by
   sorry
@@ -264,10 +302,10 @@ theorem LineTerminator.as_bytes_crlf_spec :
 /-- **Spec theorem for `grep_matcher::LineTerminator::as_bytes`**
 
 Returns `[b]` for `Byte b` and `[13, 10]` for `CRLF`.
-Claim: `conditional` on `GrepMatcherSliceFromRefU8Contract`. -/
+Claim: `conditional` on `GrepMatcherCoreContract` (`ext-grep_matcher-core`). -/
 @[step]
 theorem LineTerminator.as_bytes_spec (self : LineTerminator)
-    (h_from_ref : GrepMatcherSliceFromRefU8Contract) :
+    (h_core : GrepMatcherCoreContract) :
     LineTerminator.as_bytes self ⦃ (s : Slice U8) => s.val = lineTermBytes self ⦄ := by
   sorry
 
@@ -275,12 +313,11 @@ theorem LineTerminator.as_bytes_spec (self : LineTerminator)
 
 Returns `true` iff `slice` is non-empty and its last byte equals
 `self.as_byte()` (note: for `CRLF`, only the trailing `\n` byte is checked).
-Claim: `conditional` on `GrepMatcherSliceLastU8Contract` and
-`GrepMatcherOptionMapOrContract`. -/
+Joint returning witness: `grepMatcherCoreContract_witness`.
+Claim: `conditional` on `GrepMatcherCoreContract` (`ext-grep_matcher-core`). -/
 @[step]
 theorem LineTerminator.is_suffix_spec (self : LineTerminator) (slice : Slice U8)
-    (h_last : GrepMatcherSliceLastU8Contract)
-    (h_map_or : GrepMatcherOptionMapOrContract) :
+    (h_core : GrepMatcherCoreContract) :
     LineTerminator.is_suffix self slice ⦃ (b : Bool) =>
       b = (slice.val.getLast? == some (lineTermByte self)) ⦄ := by
   sorry
@@ -383,7 +420,8 @@ theorem ByteSet.remove_all_spec (self : ByteSet) (start «end» : U8) :
 
 /-- **Spec theorem for `grep_matcher::NoCaptures::new`**
 
-Constructs the empty `NoCaptures` value.
+Constructs the empty `NoCaptures` value (erased `Unit` representation; empty
+capture semantics are given by `NoCaptures.len_spec` and `NoCaptures.get_spec`).
 Claim: `exact`. -/
 @[step]
 theorem NoCaptures.new_spec :
@@ -455,31 +493,55 @@ theorem Captures.is_empty_default_spec {C : Type} (inst : Captures C)
 /-- **Spec theorem for `grep_matcher::Captures::interpolate` (default)**
 
 Appends the `$`-interpolated expansion of `replacement` against `haystack` and
-`self` to `dst` without modifying the existing prefix of `dst`. Joint returning
-witness for the external and callback/capture hypotheses is provided by
-`capturesInterpolateModels_witness` together with the `ExternalContracts`
-witnesses.
+`self` to `dst` without modifying the existing prefix of `dst`, threading
+stateful `FnMut` resolver state `name_to_index` and requiring bounds only on
+capture groups actually accessed (unused out-of-bounds groups do not block
+success). Output growth is bounded by Rust's `isize::MAX` (`Isize.max`)
+allocation ceiling. Joint returning witness: `capturesInterpolateModels_witness`
+and `grepMatcherCoreContract_witness`.
 Claim: `conditional` on `GrepMatcherMemchrContract`,
-`GrepMatcherVecExtendU8Contract`, `GrepMatcherOptionMapOrContract`,
-`GrepMatcherFromUtf8AsciiContract`, `GrepMatcherStrParseU32Contract`,
-`CapturesModel`, `NameResolverModel`, and output capacity `h_cap`. -/
+`GrepMatcherVecExtendU8Contract`, `GrepMatcherCoreContract`,
+`CapturesGetModel`, `NameResolverModel`, `h_inv`, `h_interp`, and `h_cap`. -/
 @[step]
 theorem Captures.interpolate_default_spec {C F : Type} (inst : Captures C)
-    (fnInst : FnMut F Str (Option Usize))
+    (fnInst : FnMut F Str (Option Usize)) (InvF : F → Prop)
     (self : C) (name_to_index : F) (haystack replacement : Slice U8) (dst : Vec U8)
-    (getFn : Nat → Option Match) (resolveFn : List U8 → Option Nat)
+    (getFn : Nat → Option Match) (resolveFn : F → List U8 → Option Nat × F)
+    (expanded : List U8) (f' : F)
     (h_memchr : GrepMatcherMemchrContract)
     (h_extend : GrepMatcherVecExtendU8Contract)
-    (h_map_or : GrepMatcherOptionMapOrContract)
-    (h_utf8 : GrepMatcherFromUtf8AsciiContract)
-    (h_parse : GrepMatcherStrParseU32Contract)
-    (h_caps : CapturesModel inst self haystack.val.length getFn)
-    (h_res : NameResolverModel fnInst resolveFn)
-    (h_cap : dst.val.length +
-      (interpolateBytes resolveFn getFn haystack.val replacement.val).length ≤ Usize.max) :
+    (h_core : GrepMatcherCoreContract)
+    (h_caps : CapturesGetModel inst self getFn)
+    (h_inv : InvF name_to_index)
+    (h_res : NameResolverModel fnInst InvF resolveFn)
+    (h_interp : interpolateBytes resolveFn getFn haystack.val name_to_index replacement.val =
+      some (expanded, f'))
+    (h_cap : dst.val.length + expanded.length ≤ Isize.max.toNat) :
     Captures.interpolate.default inst fnInst self name_to_index haystack replacement dst ⦃
-      (dst' : Vec U8) =>
-      dst'.val = dst.val ++ interpolateBytes resolveFn getFn haystack.val replacement.val ⦄ := by
+      (dst' : Vec U8) => dst'.val = dst.val ++ expanded ⦄ := by
+  sorry
+
+/-- `Captures::interpolate` panics (`fail .panic`) when an actually-accessed
+capture group is out of bounds for `haystack` (signaled by
+`interpolateBytes = none`), assuming earlier prefix extensions fit in
+`Isize.max`. Joint returning witness: `capturesInterpolateModels_witness`.
+Claim: `conditional` on `GrepMatcherMemchrContract`,
+`GrepMatcherVecExtendU8Contract`, `GrepMatcherCoreContract`,
+`CapturesGetModel`, `NameResolverModel`, `h_inv`, `h_oob`, and `h_cap`. -/
+theorem Captures.interpolate_default_oob_panic {C F : Type} (inst : Captures C)
+    (fnInst : FnMut F Str (Option Usize)) (InvF : F → Prop)
+    (self : C) (name_to_index : F) (haystack replacement : Slice U8) (dst : Vec U8)
+    (getFn : Nat → Option Match) (resolveFn : F → List U8 → Option Nat × F)
+    (h_memchr : GrepMatcherMemchrContract)
+    (h_extend : GrepMatcherVecExtendU8Contract)
+    (h_core : GrepMatcherCoreContract)
+    (h_caps : CapturesGetModel inst self getFn)
+    (h_inv : InvF name_to_index)
+    (h_res : NameResolverModel fnInst InvF resolveFn)
+    (h_oob : interpolateBytes resolveFn getFn haystack.val name_to_index replacement.val = none)
+    (h_cap : dst.val.length + replacement.val.length + haystack.val.length ≤ Isize.max.toNat) :
+    Captures.interpolate.default inst fnInst self name_to_index haystack replacement dst =
+      fail .panic := by
   sorry
 
 /-! ## `NoError` -/
@@ -502,15 +564,16 @@ theorem NoError.eq_spec (self other : NoError) :
     CoreCmpPartialEqNoError.eq self other ⦃ (b : Bool) => b = true ⦄ := by
   sorry
 
-/-- `<NoError as Display>::fmt` always panics (`unreachable!()`).
+/-- `<NoError as Display>::fmt` always panics (`panic!("BUG for NoError: ...")`).
 Claim: `exact`. -/
 theorem NoError.display_panic (self : NoError) (f : core.fmt.Formatter) :
     CoreFmtDisplay.fmt self f = fail .panic := by
   sorry
 
-/-- `<io::Error as From<NoError>>::from` always panics (`unreachable!()`).
+/-- `<io::Error as From<NoError>>::from` always panics (`panic!("BUG for NoError: ...")`),
+converting `NoError` into `io::Error`.
 Claim: `exact`. -/
-theorem NoError.from_io_error_panic (ne : NoError) :
+theorem NoError.into_io_error_panic (ne : NoError) :
     CoreConvertFromNoError.from ne = fail .panic := by
   sorry
 
@@ -543,9 +606,9 @@ Claim: `exact`. -/
 theorem Matcher.captures_at_default_spec {M C : Type} (E : Type)
     (self : M) (haystack : Slice U8) (pos : Usize) (caps : C) :
     Matcher.captures_at.default E self haystack pos caps ⦃
-      (res : core.result.Result Bool E × C) =>
-      match res.1 with
-      | .Ok b => b = false ∧ res.2 = caps
+      ((res, caps') : core.result.Result Bool E × C) =>
+      match res with
+      | .Ok b => b = false ∧ caps' = caps
       | .Err _ => False ⦄ := by
   sorry
 
@@ -569,38 +632,44 @@ theorem Matcher.line_terminator_default_spec {M : Type} (C E : Type) (self : M) 
 
 /-- **Spec theorem for `grep_matcher::Matcher::find` (default)**
 
-Searches from offset `0` via `find_at`.
+Delegates to `find_at` with initial search cursor `0` (does not anchor the match
+at `0`).
 Claim: `conditional` on `h_find_at`. -/
 @[step]
 theorem Matcher.find_default_spec {M C E : Type} (inst : Matcher M C E)
     (self : M) (haystack : Slice U8)
     (P : core.result.Result (Option Match) E → Prop)
-    (h_find_at : inst.find_at self haystack 0#usize ⦃ r => P r ⦄) :
-    Matcher.find.default inst self haystack ⦃ r => P r ⦄ := by
+    (h_find_at : inst.find_at self haystack 0#usize ⦃ (r : core.result.Result (Option Match) E) =>
+      P r ⦄) :
+    Matcher.find.default inst self haystack ⦃ (r : core.result.Result (Option Match) E) =>
+      P r ⦄ := by
   sorry
 
 /-- **Spec theorem for `grep_matcher::Matcher::captures` (default)**
 
-Populates captures starting at offset `0` via `captures_at`.
+Delegates to `captures_at` with initial search cursor `0`.
 Claim: `conditional` on `h_cap_at`. -/
 @[step]
 theorem Matcher.captures_default_spec {M C E : Type} (inst : Matcher M C E)
     (self : M) (haystack : Slice U8) (caps : C)
-    (P : core.result.Result Bool E × C → Prop)
-    (h_cap_at : inst.captures_at self haystack 0#usize caps ⦃ r => P r ⦄) :
-    Matcher.captures.default inst self haystack caps ⦃ r => P r ⦄ := by
+    (P : core.result.Result Bool E → C → Prop)
+    (h_cap_at : inst.captures_at self haystack 0#usize caps ⦃
+      ((r, c) : core.result.Result Bool E × C) => P r c ⦄) :
+    Matcher.captures.default inst self haystack caps ⦃
+      ((r, c) : core.result.Result Bool E × C) => P r c ⦄ := by
   sorry
 
 /-- **Spec theorem for `grep_matcher::Matcher::shortest_match_at` (default)**
 
 Returns the end offset of the match returned by `find_at` (or `none` if no
-match), propagating matcher errors.
+match), propagating matcher errors (no minimality claim beyond `find_at`).
 Claim: `conditional` on `h_find_at`. -/
 @[step]
 theorem Matcher.shortest_match_at_default_spec {M C E : Type} (inst : Matcher M C E)
     (self : M) (haystack : Slice U8) (pos : Usize)
     (findRes : core.result.Result (Option Match) E)
-    (h_find_at : inst.find_at self haystack pos ⦃ r => r = findRes ⦄) :
+    (h_find_at : inst.find_at self haystack pos ⦃
+      (r : core.result.Result (Option Match) E) => r = findRes ⦄) :
     Matcher.shortest_match_at.default inst self haystack pos ⦃
       (res : core.result.Result (Option Usize) E) =>
       match res with
@@ -611,14 +680,16 @@ theorem Matcher.shortest_match_at_default_spec {M C E : Type} (inst : Matcher M 
 
 /-- **Spec theorem for `grep_matcher::Matcher::shortest_match` (default)**
 
-Searches for the shortest match end offset from `0` via `shortest_match_at`.
+Delegates to `shortest_match_at` with initial search cursor `0`.
 Claim: `conditional` on `h_short_at`. -/
 @[step]
 theorem Matcher.shortest_match_default_spec {M C E : Type} (inst : Matcher M C E)
     (self : M) (haystack : Slice U8)
     (P : core.result.Result (Option Usize) E → Prop)
-    (h_short_at : inst.shortest_match_at self haystack 0#usize ⦃ r => P r ⦄) :
-    Matcher.shortest_match.default inst self haystack ⦃ r => P r ⦄ := by
+    (h_short_at : inst.shortest_match_at self haystack 0#usize ⦃
+      (r : core.result.Result (Option Usize) E) => P r ⦄) :
+    Matcher.shortest_match.default inst self haystack ⦃
+      (r : core.result.Result (Option Usize) E) => P r ⦄ := by
   sorry
 
 /-- **Spec theorem for `grep_matcher::Matcher::is_match_at` (default)**
@@ -630,7 +701,8 @@ Claim: `conditional` on `h_short_at`. -/
 theorem Matcher.is_match_at_default_spec {M C E : Type} (inst : Matcher M C E)
     (self : M) (haystack : Slice U8) (pos : Usize)
     (shortRes : core.result.Result (Option Usize) E)
-    (h_short_at : inst.shortest_match_at self haystack pos ⦃ r => r = shortRes ⦄) :
+    (h_short_at : inst.shortest_match_at self haystack pos ⦃
+      (r : core.result.Result (Option Usize) E) => r = shortRes ⦄) :
     Matcher.is_match_at.default inst self haystack pos ⦃
       (res : core.result.Result Bool E) =>
       match res with
@@ -640,14 +712,16 @@ theorem Matcher.is_match_at_default_spec {M C E : Type} (inst : Matcher M C E)
 
 /-- **Spec theorem for `grep_matcher::Matcher::is_match` (default)**
 
-Tests for a match starting at offset `0` via `is_match_at`.
+Delegates to `is_match_at` with initial search cursor `0`.
 Claim: `conditional` on `h_is_match_at`. -/
 @[step]
 theorem Matcher.is_match_default_spec {M C E : Type} (inst : Matcher M C E)
     (self : M) (haystack : Slice U8)
     (P : core.result.Result Bool E → Prop)
-    (h_is_match_at : inst.is_match_at self haystack 0#usize ⦃ r => P r ⦄) :
-    Matcher.is_match.default inst self haystack ⦃ r => P r ⦄ := by
+    (h_is_match_at : inst.is_match_at self haystack 0#usize ⦃
+      (r : core.result.Result Bool E) => P r ⦄) :
+    Matcher.is_match.default inst self haystack ⦃
+      (r : core.result.Result Bool E) => P r ⦄ := by
   sorry
 
 /-- **Spec theorem for `grep_matcher::Matcher::find_candidate_line` (default)**
@@ -659,7 +733,8 @@ Claim: `conditional` on `h_short`. -/
 theorem Matcher.find_candidate_line_default_spec {M C E : Type} (inst : Matcher M C E)
     (self : M) (haystack : Slice U8)
     (shortRes : core.result.Result (Option Usize) E)
-    (h_short : inst.shortest_match self haystack ⦃ r => r = shortRes ⦄) :
+    (h_short : inst.shortest_match self haystack ⦃
+      (r : core.result.Result (Option Usize) E) => r = shortRes ⦄) :
     Matcher.find_candidate_line.default inst self haystack ⦃
       (res : core.result.Result (Option LineMatchKind) E) =>
       match res with
@@ -671,32 +746,42 @@ theorem Matcher.find_candidate_line_default_spec {M C E : Type} (inst : Matcher 
 
 /-- **Spec theorem for `grep_matcher::Matcher::try_find_iter_at` (default)**
 
-Iterates successive matches starting at `pos`, advancing past empty matches by
-`m.end + 1` (skipping empty matches abutting the previous match end), stopping
-early on `Ok false`, and propagating callback or matcher errors per
-`tryFindIterSpec`. Joint returning witness: `matcherIterationModels_witness`
-and `optionEqUsizeContract_witness`.
-Claim: `conditional` on `GrepMatcherOptionEqUsizeContract`, `h_len` (prevents
-`m.end + 1` overflow), `FindAtModel`, and `CallbackModel`. -/
+Iterates successive matches starting at `pos` under state invariant `InvF`,
+advancing past empty matches by `m.end + 1` (skipping abutting empty matches),
+stopping early on `Ok false`, and propagating callback or matcher errors per
+`tryFindIterSpec`. (Extraction signature note: Aeneas erases the final callback
+state `matched : F` from the return type, so the postcondition constrains the
+returned status.) Joint returning witness: `matcherIterationModels_witness` and
+`grepMatcherCoreContract_witness`.
+Claim: `conditional` on `GrepMatcherCoreContract`, `h_len`, `h_inv`,
+`FindAtModel`, and `CallbackModel`. -/
 @[step]
 theorem Matcher.try_find_iter_at_default_spec {M F C E E2 : Type}
     (inst : Matcher M C E)
     (fnInst : FnMut F Match (core.result.Result Bool E2))
+    (InvF : F → Prop)
     (self : M) (haystack : Slice U8) (pos : Usize) (matched : F)
     (findFn : Nat → core.result.Result (Option Match) E)
     (cbFn : F → Match → core.result.Result Bool E2 × F)
-    (h_opt_eq : GrepMatcherOptionEqUsizeContract)
+    (h_core : GrepMatcherCoreContract)
     (h_len : haystack.val.length < Usize.max)
+    (h_inv : InvF matched)
     (h_find : FindAtModel inst self haystack findFn)
-    (h_cb : CallbackModel fnInst cbFn) :
+    (h_cb : CallbackModel fnInst InvF (fun m => MatchInBounds m haystack.val.length) cbFn) :
     Matcher.try_find_iter_at.default inst fnInst self haystack pos matched ⦃
       (res : core.result.Result (core.result.Result Unit E2) E) =>
-      res = tryFindIterSpec haystack.val.length findFn cbFn matched pos.val none ⦄ := by
+      match res with
+      | .Ok (.Ok ()) =>
+        tryFindIterSpec haystack.val.length findFn cbFn matched pos.val none = .Ok (.Ok ())
+      | .Ok (.Err e2) =>
+        tryFindIterSpec haystack.val.length findFn cbFn matched pos.val none = .Ok (.Err e2)
+      | .Err e =>
+        tryFindIterSpec haystack.val.length findFn cbFn matched pos.val none = .Err e ⦄ := by
   sorry
 
 /-- **Spec theorem for `grep_matcher::Matcher::try_find_iter` (default)**
 
-Iterates matches starting from offset `0` via `try_find_iter_at`.
+Delegates to `try_find_iter_at` with initial search cursor `0`.
 Claim: `conditional` on `h_iter_at`. -/
 @[step]
 theorem Matcher.try_find_iter_default_spec {M F C E E2 : Type}
@@ -704,91 +789,126 @@ theorem Matcher.try_find_iter_default_spec {M F C E E2 : Type}
     (fnInst : FnMut F Match (core.result.Result Bool E2))
     (self : M) (haystack : Slice U8) (matched : F)
     (P : core.result.Result (core.result.Result Unit E2) E → Prop)
-    (h_iter_at : inst.try_find_iter_at fnInst self haystack 0#usize matched ⦃ r => P r ⦄) :
-    Matcher.try_find_iter.default inst fnInst self haystack matched ⦃ r => P r ⦄ := by
+    (h_iter_at : inst.try_find_iter_at fnInst self haystack 0#usize matched ⦃
+      (r : core.result.Result (core.result.Result Unit E2) E) => P r ⦄) :
+    Matcher.try_find_iter.default inst fnInst self haystack matched ⦃
+      (r : core.result.Result (core.result.Result Unit E2) E) => P r ⦄ := by
   sorry
 
 /-- **Spec theorem for `grep_matcher::Matcher::try_captures_iter_at` (default)**
 
-Iterates successive captures starting at `pos`, advancing past empty matches by
-`m.end + 1` (skipping abutting empty matches), stopping early on `Ok false`,
-and propagating callback or matcher errors per `tryCapturesIterSpec`. Joint
-returning witness: `matcherIterationModels_witness` and
-`optionEqUsizeContract_witness`.
-Claim: `conditional` on `GrepMatcherOptionEqUsizeContract`, `h_len` (prevents
-`m.end + 1` overflow), `CapturesAtModel`, and `CallbackModel`. -/
+Iterates successive captures starting at `pos` under capture invariant `CapInv`
+and callback invariant `InvF`, returning `(st, caps')` whenever
+`tryCapturesIterOutcome` terminates with `.Done st caps' _ _`. (Extraction
+signature note: Aeneas returns `(status, caps')` and erases the final callback
+state `matched : F`.) Joint returning witness: `matcherIterationModels_witness`
+and `grepMatcherCoreContract_witness`.
+Claim: `conditional` on `GrepMatcherCoreContract`, `h_len`, `h_cap_inv`,
+`h_inv`, `CapturesAtModel`, `CallbackModel`, and `h_done`. -/
 @[step]
 theorem Matcher.try_captures_iter_at_default_spec {M F C E E2 : Type}
     (inst : Matcher M C E)
     (fnInst : FnMut F C (core.result.Result Bool E2))
+    (CapInv : C → Prop) (InvF : F → Prop)
     (self : M) (haystack : Slice U8) (pos : Usize) (caps : C) (matched : F)
     (capFn : Nat → C → core.result.Result Bool E × C)
     (firstMatchFn : C → Option Match)
     (cbFn : F → C → core.result.Result Bool E2 × F)
-    (h_opt_eq : GrepMatcherOptionEqUsizeContract)
+    (st : core.result.Result (core.result.Result Unit E2) E)
+    (caps' : C) (deliv : List C) (f' : F)
+    (h_core : GrepMatcherCoreContract)
     (h_len : haystack.val.length < Usize.max)
-    (h_cap : CapturesAtModel inst self haystack capFn firstMatchFn)
-    (h_cb : CallbackModel fnInst cbFn) :
+    (h_cap_inv : CapInv caps)
+    (h_inv : InvF matched)
+    (h_cap : CapturesAtModel inst self haystack CapInv capFn firstMatchFn)
+    (h_cb : CallbackModel fnInst InvF
+      (fun c => CapInv c ∧ ∃ m, firstMatchFn c = some m ∧ MatchInBounds m haystack.val.length)
+      cbFn)
+    (h_done : tryCapturesIterOutcome haystack.val.length capFn firstMatchFn cbFn
+      caps matched pos.val none = .Done st caps' deliv f') :
     Matcher.try_captures_iter_at.default inst fnInst self haystack pos caps matched ⦃
-      (res : core.result.Result (core.result.Result Unit E2) E × C) =>
-      res = tryCapturesIterSpec haystack.val.length capFn firstMatchFn cbFn
-        caps matched pos.val none ⦄ := by
+      ((res, outCaps) : core.result.Result (core.result.Result Unit E2) E × C) =>
+      res = st ∧ outCaps = caps' ⦄ := by
   sorry
 
-/-- `Matcher::try_captures_iter_at` panics when `captures_at` reports a match
-(`Ok true`) at an in-bounds offset `pos` whose capture group `0` is `none`.
-Claim: `conditional` on `h_pos`, `h_cap`, and `h_no_g0`. -/
+/-- `Matcher::try_captures_iter_at` panics (`fail .panic`) whenever any
+reachable iteration (either the initial call or after any finite successful
+prefix) reports `Ok true` with capture group `0` equal to `none`, as captured
+by `tryCapturesIterOutcome = .MissingGroup0`. Joint returning witness:
+`matcherIterationModels_witness` and `grepMatcherCoreContract_witness`.
+Claim: `conditional` on `GrepMatcherCoreContract`, `h_len`, `h_cap_inv`,
+`h_inv`, `CapturesAtModel`, `CallbackModel`, and `h_miss`. -/
 theorem Matcher.try_captures_iter_at_default_missing_group0_panic {M F C E E2 : Type}
     (inst : Matcher M C E)
     (fnInst : FnMut F C (core.result.Result Bool E2))
-    (self : M) (haystack : Slice U8) (pos : Usize) (caps caps1 : C) (matched : F)
-    (h_pos : pos.val ≤ haystack.val.length)
-    (h_cap : inst.captures_at self haystack pos caps = ok (.Ok true, caps1))
-    (h_no_g0 : inst.CapturesInst.get caps1 0#usize = ok none) :
+    (CapInv : C → Prop) (InvF : F → Prop)
+    (self : M) (haystack : Slice U8) (pos : Usize) (caps : C) (matched : F)
+    (capFn : Nat → C → core.result.Result Bool E × C)
+    (firstMatchFn : C → Option Match)
+    (cbFn : F → C → core.result.Result Bool E2 × F)
+    (h_core : GrepMatcherCoreContract)
+    (h_len : haystack.val.length < Usize.max)
+    (h_cap_inv : CapInv caps)
+    (h_inv : InvF matched)
+    (h_cap : CapturesAtModel inst self haystack CapInv capFn firstMatchFn)
+    (h_cb : CallbackModel fnInst InvF
+      (fun c => CapInv c ∧ ∃ m, firstMatchFn c = some m ∧ MatchInBounds m haystack.val.length)
+      cbFn)
+    (h_miss : tryCapturesIterOutcome haystack.val.length capFn firstMatchFn cbFn
+      caps matched pos.val none = .MissingGroup0) :
     Matcher.try_captures_iter_at.default inst fnInst self haystack pos caps matched =
       fail .panic := by
   sorry
 
 /-- **Spec theorem for `grep_matcher::Matcher::try_captures_iter` (default)**
 
-Iterates captures starting from offset `0` via `try_captures_iter_at`.
+Delegates to `try_captures_iter_at` with initial search cursor `0`.
 Claim: `conditional` on `h_iter_at`. -/
 @[step]
 theorem Matcher.try_captures_iter_default_spec {M F C E E2 : Type}
     (inst : Matcher M C E)
     (fnInst : FnMut F C (core.result.Result Bool E2))
     (self : M) (haystack : Slice U8) (caps : C) (matched : F)
-    (P : core.result.Result (core.result.Result Unit E2) E × C → Prop)
+    (P : core.result.Result (core.result.Result Unit E2) E → C → Prop)
     (h_iter_at :
-      inst.try_captures_iter_at fnInst self haystack 0#usize caps matched ⦃ r => P r ⦄) :
-    Matcher.try_captures_iter.default inst fnInst self haystack caps matched ⦃ r => P r ⦄ := by
+      inst.try_captures_iter_at fnInst self haystack 0#usize caps matched ⦃
+        ((r, c) : core.result.Result (core.result.Result Unit E2) E × C) => P r c ⦄) :
+    Matcher.try_captures_iter.default inst fnInst self haystack caps matched ⦃
+      ((r, c) : core.result.Result (core.result.Result Unit E2) E × C) => P r c ⦄ := by
   sorry
 
 /-- **Spec theorem for `grep_matcher::Matcher::find_iter_at` (default)**
 
 `opaque-passthrough`: forwards directly to the opaque extraction declaration
 `Matcher.find_iter_at.default` (`opaque-014-grep_matcher-matcher-find_iter_at`),
-assuming `MatcherFindIterAtContract`; no additional translated glue exists.
-Claim: `conditional` on `MatcherFindIterAtContract`, `h_len`, `FindAtModel`,
-and `CallbackModel`. -/
+assuming `MatcherFindIterAtContract` (conditioned on `TryFindIterAtDispatchModel`
+so overriding `try_find_iter_at` implementations are respected); no additional
+translated glue exists. Returning implementation witness:
+`matcherFindIterAtModel_witness`.
+Claim: `conditional` on `MatcherFindIterAtContract`, `h_len`, `h_inv`,
+`TryFindIterAtDispatchModel`, and `CallbackModel`. -/
 @[step]
 theorem Matcher.find_iter_at_default_spec {M F C E : Type}
     (inst : Matcher M C E) (fnInst : FnMut F Match Bool)
+    (InvF : F → Prop)
     (self : M) (haystack : Slice U8) (pos : Usize) (matched : F)
     (findFn : Nat → core.result.Result (Option Match) E)
     (cbFn : F → Match → Bool × F)
     (h_opaque : MatcherFindIterAtContract)
     (h_len : haystack.val.length < Usize.max)
-    (h_find : FindAtModel inst self haystack findFn)
-    (h_cb : CallbackModel fnInst cbFn) :
+    (h_inv : InvF matched)
+    (h_disp : TryFindIterAtDispatchModel inst self haystack pos findFn)
+    (h_cb : CallbackModel fnInst InvF (fun m => MatchInBounds m haystack.val.length) cbFn) :
     Matcher.find_iter_at.default inst fnInst self haystack pos matched ⦃
       (res : core.result.Result Unit E) =>
-      res = findIterSpec haystack.val.length findFn cbFn matched pos.val none ⦄ := by
+      match res with
+      | .Ok () => findIterSpec haystack.val.length findFn cbFn matched pos.val none = .Ok ()
+      | .Err e => findIterSpec haystack.val.length findFn cbFn matched pos.val none = .Err e ⦄ := by
   sorry
 
 /-- **Spec theorem for `grep_matcher::Matcher::find_iter` (default)**
 
-Iterates matches starting from offset `0` via `find_iter_at` (inherits
+Delegates to `find_iter_at` with initial search cursor `0` (inherits
 `opaque-014-grep_matcher-matcher-find_iter_at` when `inst.find_iter_at` uses
 the trait default).
 Claim: `conditional` on `h_iter_at`. -/
@@ -797,8 +917,10 @@ theorem Matcher.find_iter_default_spec {M F C E : Type}
     (inst : Matcher M C E) (fnInst : FnMut F Match Bool)
     (self : M) (haystack : Slice U8) (matched : F)
     (P : core.result.Result Unit E → Prop)
-    (h_iter_at : inst.find_iter_at fnInst self haystack 0#usize matched ⦃ r => P r ⦄) :
-    Matcher.find_iter.default inst fnInst self haystack matched ⦃ r => P r ⦄ := by
+    (h_iter_at : inst.find_iter_at fnInst self haystack 0#usize matched ⦃
+      (r : core.result.Result Unit E) => P r ⦄) :
+    Matcher.find_iter.default inst fnInst self haystack matched ⦃
+      (r : core.result.Result Unit E) => P r ⦄ := by
   sorry
 
 /-- **Spec theorem for `grep_matcher::Matcher::captures_iter_at` (default)**
@@ -806,29 +928,41 @@ theorem Matcher.find_iter_default_spec {M F C E : Type}
 `opaque-passthrough`: forwards directly to the opaque extraction declaration
 `Matcher.captures_iter_at.default`
 (`opaque-015-grep_matcher-matcher-captures_iter_at`), assuming
-`MatcherCapturesIterAtContract`; no additional translated glue exists.
-Claim: `conditional` on `MatcherCapturesIterAtContract`, `h_len`,
-`CapturesAtModel`, and `CallbackModel`. -/
+`MatcherCapturesIterAtContract` (conditioned on `TryCapturesIterAtDispatchModel`
+so overriding `try_captures_iter_at` implementations are respected); no
+additional translated glue exists. Returning implementation witness:
+`matcherCapturesIterAtModel_witness`.
+Claim: `conditional` on `MatcherCapturesIterAtContract`, `h_len`, `h_cap_inv`,
+`h_inv`, `TryCapturesIterAtDispatchModel`, `CallbackModel`, and `h_exp`. -/
 @[step]
 theorem Matcher.captures_iter_at_default_spec {M F C E : Type}
     (inst : Matcher M C E) (fnInst : FnMut F C Bool)
+    (CapInv : C → Prop) (InvF : F → Prop)
     (self : M) (haystack : Slice U8) (pos : Usize) (caps : C) (matched : F)
     (capFn : Nat → C → core.result.Result Bool E × C)
     (firstMatchFn : C → Option Match)
     (cbFn : F → C → Bool × F)
+    (expected : core.result.Result Unit E × C)
     (h_opaque : MatcherCapturesIterAtContract)
     (h_len : haystack.val.length < Usize.max)
-    (h_cap : CapturesAtModel inst self haystack capFn firstMatchFn)
-    (h_cb : CallbackModel fnInst cbFn) :
+    (h_cap_inv : CapInv caps)
+    (h_inv : InvF matched)
+    (h_disp : TryCapturesIterAtDispatchModel inst self haystack pos CapInv capFn firstMatchFn)
+    (h_cb : CallbackModel fnInst InvF
+      (fun c => CapInv c ∧ ∃ m, firstMatchFn c = some m ∧ MatchInBounds m haystack.val.length)
+      cbFn)
+    (h_exp : capturesIterSpec haystack.val.length capFn firstMatchFn cbFn
+      caps matched pos.val none = some expected) :
     Matcher.captures_iter_at.default inst fnInst self haystack pos caps matched ⦃
-      (res : core.result.Result Unit E × C) =>
-      res = capturesIterSpec haystack.val.length capFn firstMatchFn cbFn
-        caps matched pos.val none ⦄ := by
+      ((res, caps') : core.result.Result Unit E × C) =>
+      match res with
+      | .Ok () => expected = (.Ok (), caps')
+      | .Err e => expected = (.Err e, caps') ⦄ := by
   sorry
 
 /-- **Spec theorem for `grep_matcher::Matcher::captures_iter` (default)**
 
-Iterates captures starting from offset `0` via `captures_iter_at` (inherits
+Delegates to `captures_iter_at` with initial search cursor `0` (inherits
 `opaque-015-grep_matcher-matcher-captures_iter_at` when `inst.captures_iter_at`
 uses the trait default).
 Claim: `conditional` on `h_iter_at`. -/
@@ -836,84 +970,12 @@ Claim: `conditional` on `h_iter_at`. -/
 theorem Matcher.captures_iter_default_spec {M F C E : Type}
     (inst : Matcher M C E) (fnInst : FnMut F C Bool)
     (self : M) (haystack : Slice U8) (caps : C) (matched : F)
-    (P : core.result.Result Unit E × C → Prop)
+    (P : core.result.Result Unit E → C → Prop)
     (h_iter_at :
-      inst.captures_iter_at fnInst self haystack 0#usize caps matched ⦃ r => P r ⦄) :
-    Matcher.captures_iter.default inst fnInst self haystack caps matched ⦃ r => P r ⦄ := by
-  sorry
-
-/-- **Spec theorem for `grep_matcher::Matcher::replace` (default)**
-
-`opaque-passthrough`: forwards directly to the opaque extraction declaration
-`Matcher.replace.default` (`opaque-012-grep_matcher-matcher-replace`), assuming
-`MatcherReplaceContract`; no additional translated glue exists. Joint returning
-witness: `matcherReplaceModels_witness`.
-Claim: `conditional` on `MatcherReplaceContract`, `h_len`, `FindAtModel`,
-`ReplaceAppendModel`, and output capacity `h_cap`. -/
-@[step]
-theorem Matcher.replace_default_spec {M F C E : Type}
-    (inst : Matcher M C E) (fnInst : FnMut F (Match × Vec U8) Bool)
-    (self : M) (haystack : Slice U8) (dst : Vec U8) (append : F)
-    (findFn : Nat → core.result.Result (Option Match) E)
-    (appendFn : F → Match → List U8 → Bool × List U8 × F)
-    (h_opaque : MatcherReplaceContract)
-    (h_len : haystack.val.length < Usize.max)
-    (h_find : FindAtModel inst self haystack findFn)
-    (h_app : ReplaceAppendModel fnInst appendFn)
-    (h_cap : (replaceLoopSpec haystack.val findFn appendFn append
-      dst.val 0 0 none).2.length ≤ Usize.max) :
-    Matcher.replace.default inst fnInst self haystack dst append ⦃
-      (res : core.result.Result Unit E × Vec U8) =>
-      let expected := replaceLoopSpec haystack.val findFn appendFn append dst.val 0 0 none
-      res.1 = expected.1 ∧ res.2.val = expected.2 ⦄ := by
-  sorry
-
-/-- **Spec theorem for `grep_matcher::Matcher::replace_with_captures_at` (default)**
-
-`opaque-passthrough`: forwards directly to the opaque extraction declaration
-`Matcher.replace_with_captures_at.default`
-(`opaque-013-grep_matcher-matcher-replace_with_captures_at`), assuming
-`MatcherReplaceWithCapturesAtContract`; no additional translated glue exists.
-Joint returning witness: `matcherReplaceModels_witness`.
-Claim: `conditional` on `MatcherReplaceWithCapturesAtContract`, `h_len`,
-`h_pos`, `CapturesAtModel`, `ReplaceAppendModel`, and output capacity `h_cap`. -/
-@[step]
-theorem Matcher.replace_with_captures_at_default_spec {M F C E : Type}
-    (inst : Matcher M C E) (fnInst : FnMut F (C × Vec U8) Bool)
-    (self : M) (haystack : Slice U8) (pos : Usize) (caps : C) (dst : Vec U8) (append : F)
-    (capFn : Nat → C → core.result.Result Bool E × C)
-    (firstMatchFn : C → Option Match)
-    (appendFn : F → C → List U8 → Bool × List U8 × F)
-    (h_opaque : MatcherReplaceWithCapturesAtContract)
-    (h_len : haystack.val.length < Usize.max)
-    (h_pos : pos.val ≤ haystack.val.length)
-    (h_cap_model : CapturesAtModel inst self haystack capFn firstMatchFn)
-    (h_app : ReplaceAppendModel fnInst appendFn)
-    (h_cap : (replaceWithCapturesLoopSpec haystack.val capFn firstMatchFn appendFn
-      caps append dst.val pos.val pos.val none).2.2.length ≤ Usize.max) :
-    Matcher.replace_with_captures_at.default inst fnInst self haystack pos caps dst append ⦃
-      (res : core.result.Result Unit E × C × Vec U8) =>
-      let expected := replaceWithCapturesLoopSpec haystack.val capFn firstMatchFn appendFn
-        caps append dst.val pos.val pos.val none
-      res.1 = expected.1 ∧ res.2.1 = expected.2.1 ∧ res.2.2.val = expected.2.2 ⦄ := by
-  sorry
-
-/-- **Spec theorem for `grep_matcher::Matcher::replace_with_captures` (default)**
-
-Replaces matches with captures starting from offset `0` via
-`replace_with_captures_at` (inherits
-`opaque-013-grep_matcher-matcher-replace_with_captures_at` when
-`inst.replace_with_captures_at` uses the trait default).
-Claim: `conditional` on `h_rep_at`. -/
-@[step]
-theorem Matcher.replace_with_captures_default_spec {M F C E : Type}
-    (inst : Matcher M C E) (fnInst : FnMut F (C × Vec U8) Bool)
-    (self : M) (haystack : Slice U8) (caps : C) (dst : Vec U8) (append : F)
-    (P : core.result.Result Unit E × C × Vec U8 → Prop)
-    (h_rep_at :
-      inst.replace_with_captures_at fnInst self haystack 0#usize caps dst append ⦃ r => P r ⦄) :
-    Matcher.replace_with_captures.default inst fnInst self haystack caps dst append ⦃
-      r => P r ⦄ := by
+      inst.captures_iter_at fnInst self haystack 0#usize caps matched ⦃
+        ((r, c) : core.result.Result Unit E × C) => P r c ⦄) :
+    Matcher.captures_iter.default inst fnInst self haystack caps matched ⦃
+      ((r, c) : core.result.Result Unit E × C) => P r c ⦄ := by
   sorry
 
 end grep_matcher
