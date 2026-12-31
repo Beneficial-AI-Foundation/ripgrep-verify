@@ -236,4 +236,464 @@ recall Searcher.search_slice_by_line_spec (env : GsEnv) {M S C ME SE : Type _}
           validDirectSearchTrace env self slice evs res ∧
           sinkReplayValid sInst self write_to evs res ⦄
 
+-- === Axiom guards (verified by Lean kernel via #guard_msgs) ===
+
+/--
+info: 'grep_searcher.searcher.BinaryDetection.none_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms BinaryDetection.none_spec
+
+/--
+info: 'grep_searcher.searcher.BinaryDetection.default_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms BinaryDetection.default_spec
+
+/--
+info: 'grep_searcher.searcher.BinaryDetection.quit_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms BinaryDetection.quit_spec
+
+/--
+info: 'grep_searcher.searcher.BinaryDetection.convert_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms BinaryDetection.convert_spec
+
+/--
+info: 'grep_searcher.searcher.BinaryDetection.quit_byte_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms BinaryDetection.quit_byte_spec
+
+/--
+info: 'grep_searcher.searcher.BinaryDetection.convert_byte_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms BinaryDetection.convert_byte_spec
+
+/--
+info: 'grep_searcher.searcher.SearcherBuilder.new_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs.Encoding,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ ByteSet,
+ LineTerminator,
+ Match,
+ core.cell.RefCell,
+ LineTerminator.as_byte,
+ LineTerminator.as_bytes,
+ Encoding,
+ core.io.error.Error,
+ core.str.error.Utf8Error,
+ LineTerminator.Insts.CoreDefaultDefault.default]
+-/
+#guard_msgs in
+#print axioms SearcherBuilder.new_spec
+
+/--
+info: 'grep_searcher.searcher.SearcherBuilder.default_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs.Encoding,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ ByteSet,
+ LineTerminator,
+ Match,
+ core.cell.RefCell,
+ LineTerminator.as_byte,
+ LineTerminator.as_bytes,
+ Encoding,
+ core.io.error.Error,
+ core.str.error.Utf8Error,
+ LineTerminator.Insts.CoreDefaultDefault.default]
+-/
+#guard_msgs in
+#print axioms SearcherBuilder.default_spec
+
+/--
+info: 'grep_searcher.searcher.SearcherBuilder.line_terminator_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator,
+ Encoding]
+-/
+#guard_msgs in
+#print axioms SearcherBuilder.line_terminator_spec
+
+/--
+info: 'grep_searcher.searcher.SearcherBuilder.invert_match_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator,
+ Encoding]
+-/
+#guard_msgs in
+#print axioms SearcherBuilder.invert_match_spec
+
+/--
+info: 'grep_searcher.searcher.SearcherBuilder.line_number_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator,
+ Encoding]
+-/
+#guard_msgs in
+#print axioms SearcherBuilder.line_number_spec
+
+/--
+info: 'grep_searcher.searcher.SearcherBuilder.multi_line_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator,
+ Encoding]
+-/
+#guard_msgs in
+#print axioms SearcherBuilder.multi_line_spec
+
+/--
+info: 'grep_searcher.searcher.SearcherBuilder.after_context_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator,
+ Encoding]
+-/
+#guard_msgs in
+#print axioms SearcherBuilder.after_context_spec
+
+/--
+info: 'grep_searcher.searcher.SearcherBuilder.before_context_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator,
+ Encoding]
+-/
+#guard_msgs in
+#print axioms SearcherBuilder.before_context_spec
+
+/--
+info: 'grep_searcher.searcher.SearcherBuilder.passthru_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator,
+ Encoding]
+-/
+#guard_msgs in
+#print axioms SearcherBuilder.passthru_spec
+
+/--
+info: 'grep_searcher.searcher.SearcherBuilder.heap_limit_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator,
+ Encoding]
+-/
+#guard_msgs in
+#print axioms SearcherBuilder.heap_limit_spec
+
+/--
+info: 'grep_searcher.searcher.SearcherBuilder.memory_map_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator,
+ Encoding]
+-/
+#guard_msgs in
+#print axioms SearcherBuilder.memory_map_spec
+
+/--
+info: 'grep_searcher.searcher.SearcherBuilder.binary_detection_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator,
+ Encoding]
+-/
+#guard_msgs in
+#print axioms SearcherBuilder.binary_detection_spec
+
+/--
+info: 'grep_searcher.searcher.SearcherBuilder.encoding_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator,
+ Encoding]
+-/
+#guard_msgs in
+#print axioms SearcherBuilder.encoding_spec
+
+/--
+info: 'grep_searcher.searcher.SearcherBuilder.bom_sniffing_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator,
+ Encoding]
+-/
+#guard_msgs in
+#print axioms SearcherBuilder.bom_sniffing_spec
+
+/--
+info: 'grep_searcher.searcher.SearcherBuilder.stop_on_nonmatch_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator,
+ Encoding]
+-/
+#guard_msgs in
+#print axioms SearcherBuilder.stop_on_nonmatch_spec
+
+/--
+info: 'grep_searcher.searcher.SearcherBuilder.max_matches_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator,
+ Encoding]
+-/
+#guard_msgs in
+#print axioms SearcherBuilder.max_matches_spec
+
+/--
+info: 'grep_searcher.searcher.SearcherBuilder.max_bytes_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ LineTerminator,
+ Encoding]
+-/
+#guard_msgs in
+#print axioms SearcherBuilder.max_bytes_spec
+
+/--
+info: 'grep_searcher.searcher.SearcherBuilder.build_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs.Encoding,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ ByteSet,
+ LineTerminator,
+ Match,
+ core.cell.RefCell,
+ encoding_rs_io.DecodeReaderBytesBuilder.bom_override,
+ encoding_rs_io.DecodeReaderBytesBuilder.bom_sniffing,
+ encoding_rs_io.DecodeReaderBytesBuilder.new,
+ encoding_rs_io.DecodeReaderBytesBuilder.strip_bom,
+ encoding_rs_io.DecodeReaderBytesBuilder.utf8_passthru,
+ ByteSet.contains,
+ LineTerminator.as_byte,
+ LineTerminator.as_bytes,
+ Match.end,
+ Match.is_empty,
+ Match.new,
+ Match.offset,
+ Match.start,
+ Match.with_end,
+ Match.zero,
+ Encoding,
+ core.cell.RefCell.new,
+ core.io.error.Error,
+ core.option.Option.as_ref,
+ core.option.Option.map_or,
+ core.str.converts.from_utf8,
+ core.str.error.Utf8Error,
+ Encoding.apply_to,
+ LineTerminator.Insts.CoreCloneClone.clone,
+ LineTerminator.Insts.CoreCmpPartialEqLineTerminator.eq,
+ LineTerminator.Insts.CoreDefaultDefault.default,
+ core.option.Option.Insts.CoreCloneClone.clone,
+ core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+ Encoding.Insts.CoreCloneClone.clone,
+ core.ops.range.Range.Insts.CoreCloneClone.clone]
+-/
+#guard_msgs in
+#print axioms SearcherBuilder.build_spec
+
+/--
+info: 'grep_searcher.searcher.Searcher.new_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs.Encoding,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ ByteSet,
+ LineTerminator,
+ Match,
+ core.cell.RefCell,
+ encoding_rs_io.DecodeReaderBytesBuilder.bom_override,
+ encoding_rs_io.DecodeReaderBytesBuilder.bom_sniffing,
+ encoding_rs_io.DecodeReaderBytesBuilder.new,
+ encoding_rs_io.DecodeReaderBytesBuilder.strip_bom,
+ encoding_rs_io.DecodeReaderBytesBuilder.utf8_passthru,
+ ByteSet.contains,
+ LineTerminator.as_byte,
+ LineTerminator.as_bytes,
+ Match.end,
+ Match.is_empty,
+ Match.new,
+ Match.offset,
+ Match.start,
+ Match.with_end,
+ Match.zero,
+ Encoding,
+ core.cell.RefCell.new,
+ core.io.error.Error,
+ core.option.Option.as_ref,
+ core.option.Option.map_or,
+ core.str.converts.from_utf8,
+ core.str.error.Utf8Error,
+ Encoding.apply_to,
+ LineTerminator.Insts.CoreCloneClone.clone,
+ LineTerminator.Insts.CoreCmpPartialEqLineTerminator.eq,
+ LineTerminator.Insts.CoreDefaultDefault.default,
+ core.option.Option.Insts.CoreCloneClone.clone,
+ core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+ Encoding.Insts.CoreCloneClone.clone,
+ core.ops.range.Range.Insts.CoreCloneClone.clone]
+-/
+#guard_msgs in
+#print axioms Searcher.new_spec
+
+/--
+info: 'grep_searcher.searcher.Searcher.line_terminator_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ LineTerminator,
+ core.cell.RefCell,
+ Encoding]
+-/
+#guard_msgs in
+#print axioms Searcher.line_terminator_spec
+
+/--
+info: 'grep_searcher.searcher.Searcher.binary_detection_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ LineTerminator,
+ core.cell.RefCell,
+ Encoding]
+-/
+#guard_msgs in
+#print axioms Searcher.binary_detection_spec
+
+/--
+info: 'grep_searcher.searcher.Searcher.invert_match_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ LineTerminator,
+ core.cell.RefCell,
+ Encoding]
+-/
+#guard_msgs in
+#print axioms Searcher.invert_match_spec
+
+/--
+info: 'grep_searcher.searcher.Searcher.line_number_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ LineTerminator,
+ core.cell.RefCell,
+ Encoding]
+-/
+#guard_msgs in
+#print axioms Searcher.line_number_spec
+
+/--
+info: 'grep_searcher.searcher.Searcher.multi_line_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ LineTerminator,
+ core.cell.RefCell,
+ Encoding]
+-/
+#guard_msgs in
+#print axioms Searcher.multi_line_spec
+
+/--
+info: 'grep_searcher.searcher.Searcher.stop_on_nonmatch_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ LineTerminator,
+ core.cell.RefCell,
+ Encoding]
+-/
+#guard_msgs in
+#print axioms Searcher.stop_on_nonmatch_spec
+
+/--
+info: 'grep_searcher.searcher.Searcher.max_matches_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ LineTerminator,
+ core.cell.RefCell,
+ Encoding]
+-/
+#guard_msgs in
+#print axioms Searcher.max_matches_spec
+
+/--
+info: 'grep_searcher.searcher.Searcher.after_context_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ LineTerminator,
+ core.cell.RefCell,
+ Encoding]
+-/
+#guard_msgs in
+#print axioms Searcher.after_context_spec
+
+/--
+info: 'grep_searcher.searcher.Searcher.before_context_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ LineTerminator,
+ core.cell.RefCell,
+ Encoding]
+-/
+#guard_msgs in
+#print axioms Searcher.before_context_spec
+
+/--
+info: 'grep_searcher.searcher.Searcher.passthru_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ LineTerminator,
+ core.cell.RefCell,
+ Encoding]
+-/
+#guard_msgs in
+#print axioms Searcher.passthru_spec
+
+/--
+info: 'grep_searcher.searcher.Searcher.multi_line_with_matcher_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ encoding_rs.Encoding,
+ encoding_rs_io.DecodeReaderBytesBuilder,
+ ByteSet,
+ LineTerminator,
+ Match,
+ core.cell.RefCell,
+ ByteSet.contains,
+ LineTerminator.as_byte,
+ LineTerminator.as_bytes,
+ Encoding,
+ core.io.error.Error,
+ core.str.error.Utf8Error,
+ LineTerminator.Insts.CoreCloneClone.clone,
+ LineTerminator.Insts.CoreCmpPartialEqLineTerminator.eq]
+-/
+#guard_msgs in
+#print axioms Searcher.multi_line_with_matcher_spec
+
+-- === End axiom guards ===
+
 end Specs.GrepSearcher.Searcher
