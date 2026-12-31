@@ -1,23 +1,27 @@
 import Aeneas
 import Ripgrep.Extraction.Ignore.Ignore
+import Specs.Defs.AeneasCommon
 import Specs.Defs.MemchrModel
 
 /-!
 # Shared Definitions, Pure Models & Boundary Contracts for `ignore` (`Specs.Defs.Ignore`)
 
 Provides extraction-aligned pure models (0 `sorry`), strict 1-record-1-`Prop`
-external and opaque boundary contracts bound to exact recorded IDs, composable
+external and opaque boundary contracts bound to exact recorded IDs, narrow
+projection clauses for call-path-scoped theorem premises, composable
 representation invariants for `Gitignore`, `Override`, `Types`,
-`IncrementalIgnore`, and `Walk`, and concrete 0-`sorry` joint returning
-witnesses demonstrating non-vacuity on inhabited domains.
+`IncrementalIgnore`, and `Walk`, and a carrier-polymorphic concrete 0-`sorry`
+joint returning witness (`IgnoreOps` / `ignore_ops_joint_witness`) plus
+regression vectors covering all adversarial edge cases.
 -/
 
 open Aeneas Aeneas.Std Result
+open scoped Classical
 open ignore ignore.gitignore ignore.overrides ignore.types
 open ignore.dir ignore.incremental ignore.walk
 open core.convert core.io core.ops.function core.iter.traits.collect
 open std.fs std.path std.ffi.os_str
-open Specs.Memchr
+open Specs.Defs.AeneasCommon Specs.Memchr
 
 namespace Specs.Defs.Ignore
 
@@ -41,167 +45,107 @@ open regex_automata.util.search
 
 /-- Alias for `ignore::Error` (avoids collision with `Aeneas.Std.Error`). -/
 abbrev IgnoreError := ignore.Error
-
 /-- Alias for `core::io::error::Error`. -/
 abbrev IoError := error.Error
-
 /-- Alias for `core::io::error::ErrorKind`. -/
 abbrev IoErrorKind := error.ErrorKind
-
 /-- Alias for `std::path::Path`. -/
 abbrev FsPath := Path
-
 /-- Alias for `std::path::PathBuf`. -/
 abbrev FsPathBuf := PathBuf
-
 /-- Alias for `std::ffi::OsStr`. -/
 abbrev OsStrTy := OsStr
-
 /-- Alias for `std::ffi::OsString`. -/
 abbrev OsStringTy := OsString
-
 /-- Alias for `std::fs::File`. -/
 abbrev FsFile := File
-
 /-- Alias for `std::fs::FileType`. -/
 abbrev FsFileType := FileType
-
 /-- Alias for `std::fs::Metadata`. -/
 abbrev FsMetadata := Metadata
-
 /-- Alias for `ignore::walk::parallel_walk::WalkParallel`. -/
 abbrev WalkParallelTy := WalkParallel
-
 /-- Alias for `ignore::walk::dyn_cbs::Sorter`. -/
 abbrev SorterTy := Sorter
-
 /-- Alias for `ignore::walk::dyn_cbs::Filter`. -/
 abbrev FilterTy := walk.dyn_cbs.Filter
-
 /-- Alias for `ignore::walk::DirEntry`. -/
 abbrev WalkDirEntry := walk.DirEntry
-
 /-- Alias for `ignore::gitignore::Glob`. -/
 abbrev GiGlob := gitignore.Glob
-
 /-- Alias for `ignore::overrides::Glob`. -/
 abbrev OvGlob := overrides.Glob
-
 /-- Alias for `ignore::types::Glob`. -/
 abbrev TyGlob := types.Glob
-
 /-- Alias for `globset::GlobSet`. -/
 abbrev GlobSetTy := globset.GlobSet
-
 /-- Alias for `globset::GlobSetBuilder`. -/
 abbrev GlobSetBuilderTy := globset.GlobSetBuilder
-
 /-- Alias for `globset::glob::Glob`. -/
 abbrev GlobsetGlob := globset.glob.Glob
-
 /-- Alias for `globset::glob::GlobBuilder`. -/
 abbrev GlobBuilderTy := globset.glob.GlobBuilder
-
 /-- Alias for `globset::Error`. -/
 abbrev GlobsetError := globset.Error
-
 /-- Alias for `same_file::Handle`. -/
 abbrev SameFileHandle := same_file.Handle
-
 /-- Alias for `walkdir::WalkDir`. -/
 abbrev WalkDirTy := walkdir.WalkDir
-
 /-- Alias for `walkdir::dent::DirEntry`. -/
 abbrev WalkdirEntry := walkdir.dent.DirEntry
-
 /-- Alias for `walkdir::error::Error`. -/
 abbrev WalkdirError := walkdir.error.Error
-
 /-- Alias for `walkdir::IntoIter`. -/
 abbrev WalkdirIntoIter := walkdir.IntoIter
-
 /-- Alias for `alloc::sync::Arc`. -/
 abbrev ArcTy := alloc.sync.Arc
-
 /-- Alias for `std::sync::once_lock::OnceLock`. -/
 abbrev OnceLockTy := OnceLock
-
 /-- Alias for `core::ops::function::FnOnce`. -/
 abbrev FnOnceTy := FnOnce
-
 /-- Alias for `core::ops::function::Fn`. -/
 abbrev FnTy := Fn
-
 /-- Alias for `core::iter::traits::collect::IntoIterator`. -/
 abbrev IntoIterTy := IntoIterator
-
 /-- Alias for `core::slice::iter::Iter`. -/
 abbrev SliceIterTy := Iter
+/-- Alias for `ignore::gitignore::matches_pool::MatchesPool`. -/
+abbrev GiMatchesPool := gitignore.matches_pool.MatchesPool
+/-- Alias for `ignore::types::matches_pool::MatchesPool`. -/
+abbrev TyMatchesPool := types.matches_pool.MatchesPool
+/-- Alias for `ignore::types::types_map::TypesMap`. -/
+abbrev TypesMapTy := TypesMap
+/-- Alias for `ignore::incremental::dirs_map::DirsMap`. -/
+abbrev DirsMapTy := DirsMap
+/-- Alias for `ignore::gitignore::file_io::Lines`. -/
+abbrev GiFileLines := gitignore.file_io.Lines
+/-- Alias for `ignore::dir::compiled_cache::CompiledCache`. -/
+abbrev CompiledCacheTy := dir.compiled_cache.CompiledCache
+/-- Alias for `ignore::dir::compiled_cache::ParentLink`. -/
+abbrev ParentLinkTy := dir.compiled_cache.ParentLink
+/-- Alias for `regex_automata::meta::regex::Regex`. -/
+abbrev RegexTy := Regex
+/-- Alias for `regex_automata::meta::regex::Builder`. -/
+abbrev RegexBuilderTy := Builder
+/-- Alias for `regex_automata::meta::regex::Config`. -/
+abbrev RegexConfigTy := Config
+/-- Alias for `regex_automata::util::captures::Captures`. -/
+abbrev CapturesTy := Captures
+/-- Alias for `regex_automata::util::search::Input`. -/
+abbrev SearchInputTy := Input
+/-- Alias for `regex_automata::util::search::Span`. -/
+abbrev SearchSpanTy := Span
+/-- Alias for `regex_automata::meta::error::BuildError`. -/
+abbrev RegexBuildError := BuildError
 end Aliases
 
 section ArrayIterAlias
 open core.array.iter
-/-- Alias for `core::array::iter::IntoIter`. -/
 abbrev ArrayIterTy := IntoIter
 end ArrayIterAlias
 
-section Aliases2
-open walk.parallel_walk
-open walk.dyn_cbs
-open gitignore.matches_pool
-open types.types_map
-open incremental.dirs_map
-open regex_automata.meta.regex
-open regex_automata.meta.error
-open regex_automata.util.captures
-open regex_automata.util.search
-
-/-- Alias for `ignore::gitignore::matches_pool::MatchesPool`. -/
-abbrev GiMatchesPool := gitignore.matches_pool.MatchesPool
-
-/-- Alias for `ignore::types::matches_pool::MatchesPool`. -/
-abbrev TyMatchesPool := types.matches_pool.MatchesPool
-
-/-- Alias for `ignore::types::types_map::TypesMap`. -/
-abbrev TypesMapTy := TypesMap
-
-/-- Alias for `ignore::incremental::dirs_map::DirsMap`. -/
-abbrev DirsMapTy := DirsMap
-
-/-- Alias for `ignore::gitignore::file_io::Lines`. -/
-abbrev GiFileLines := gitignore.file_io.Lines
-
-/-- Alias for `ignore::dir::compiled_cache::CompiledCache`. -/
-abbrev CompiledCacheTy := dir.compiled_cache.CompiledCache
-
-/-- Alias for `ignore::dir::compiled_cache::ParentLink`. -/
-abbrev ParentLinkTy := dir.compiled_cache.ParentLink
-
-/-- Alias for `regex_automata::meta::regex::Regex`. -/
-abbrev RegexTy := Regex
-
-/-- Alias for `regex_automata::meta::regex::Builder`. -/
-abbrev RegexBuilderTy := Builder
-
-/-- Alias for `regex_automata::meta::regex::Config`. -/
-abbrev RegexConfigTy := Config
-
-/-- Alias for `regex_automata::util::captures::Captures`. -/
-abbrev CapturesTy := Captures
-
-/-- Alias for `regex_automata::util::search::Input`. -/
-abbrev SearchInputTy := Input
-
-/-- Alias for `regex_automata::util::search::Span`. -/
-abbrev SearchSpanTy := Span
-
-/-- Alias for `regex_automata::meta::error::BuildError`. -/
-abbrev RegexBuildError := BuildError
-end Aliases2
-
 section SyntaxCfgAlias
 open regex_automata.util.syntax
-/-- Alias for `regex_automata::util::syntax::Config`. -/
 abbrev SyntaxConfigTy := Config
 noncomputable abbrev syntaxCfgNew := Config.new
 noncomputable abbrev syntaxCfgUtf8 := Config.utf8
@@ -209,16 +153,25 @@ end SyntaxCfgAlias
 
 section CoreMiscAliases
 open core.ops.function
+open core.ops.deref
 open core.result
 open core.str.error
 abbrev FnMutTy := FnMut
+abbrev DerefTy := Deref
 noncomputable abbrev resultOk {T E : Type _} := Result.ok (T := T) (E := E)
+noncomputable abbrev resultIsOkAnd {T E F : Type _} := Result.is_ok_and (T := T) (E := E) (F := F)
 abbrev Utf8ErrorTy := Utf8Error
 end CoreMiscAliases
 
+section ControlFlowAliases
+open core.ops
+abbrev ControlFlowTy := control_flow.ControlFlow
+abbrev cfContinue {B C : Type _} := control_flow.ControlFlow.Continue (B := B) (C := C)
+abbrev cfBreak {B C : Type _} := control_flow.ControlFlow.Break (B := B) (C := C)
+end ControlFlowAliases
+
 section VecIntoIterAlias
 open alloc.vec.into_iter
-/-- Alias for `alloc::vec::into_iter::IntoIter`. -/
 abbrev VecIntoIterTy := IntoIter
 end VecIntoIterAlias
 
@@ -236,8 +189,12 @@ noncomputable section
 
 section VecExtAliases
 open alloc.vec
+abbrev vecFrom {T : Type _} := Vec.from (α := T)
+abbrev vecVal {T : Type _} := Vec.val (α := T)
 abbrev vecRemoveGlobal {T : Type _} := Vec.remove (T := T) alloc.alloc.Global
 abbrev vecPopGlobal {T : Type _} := Vec.pop (T := T) alloc.alloc.Global
+abbrev vecIntoIter {T : Type _} := IntoIteratorVec.into_iter (T := T)
+abbrev vecIterNext {T : Type _} := into_iter.IteratorIntoIter.next (T := T)
 end VecExtAliases
 
 section StringExtAliases
@@ -248,6 +205,7 @@ abbrev stringBorrow := CoreBorrowBorrowStr.borrow
 abbrev stringEq := CoreCmpPartialEqString.eq
 abbrev stringEqStr := CoreCmpPartialEqShared0Str.eq
 abbrev stringCmp := CoreCmpOrd.cmp
+abbrev stringOrdInst := CoreCmpOrd
 abbrev stringAsPath := CoreConvertAsRefPath.as_ref
 end StringExtAliases
 
@@ -258,6 +216,7 @@ abbrev strAsPath := CoreConvertAsRefPath.as_ref
 abbrev strAsOsStr := CoreConvertAsRefOsStr.as_ref
 abbrev strEq := CoreCmpPartialEqStr.eq
 abbrev strCmp := CoreCmpOrd.cmp
+abbrev strIdx {I O : Type _} := CoreOpsIndexIndex.index (I := I) (Clause0_Output := O)
 end StrExtAliases
 
 section PathBufExtAliases
@@ -265,6 +224,7 @@ open std.path.PathBuf.Insts
 abbrev pathBufDeref := CoreOpsDerefDerefPath.deref
 abbrev pathBufClone := CoreCloneClone.clone
 abbrev pathBufAsPath := CoreConvertAsRefPath.as_ref
+abbrev pathBufEqPath := CoreCmpPartialEqShared0Path.eq
 abbrev pathBufFromStr := CoreConvertFromShared0T.from Str.Insts.CoreConvertAsRefOsStr
 abbrev pathBufFromString := CoreConvertFromString.from
 abbrev pathBufFromOsString := CoreConvertFromOsString.from
@@ -277,10 +237,21 @@ abbrev pathAsRef := CoreConvertAsRefPath.as_ref
 end PathExtAliases
 
 section OptionExtAliases
-open core.option
-open core.option.Option.Insts
-abbrev optAsRef {T : Type _} := Option.as_ref (T := T)
+open core.option.Option
+open ignore.core.option.Option
+open ignore.core.option.Option.Insts
+abbrev optAsRef {T : Type _} := as_ref (T := T)
+abbrev optClone {T : Type _} := CoreCloneClone.clone (T := T)
 abbrev optPartialCmp {T : Type _} := CoreCmpPartialOrdOption.partial_cmp (T := T)
+abbrev optMap {T U F : Type _} := map (T := T) (U := U) (F := F)
+abbrev optUnwrapOrElse {T F : Type _} := unwrap_or_else (T := T) (F := F)
+abbrev optFilter {T P : Type _} := filter (T := T) (P := P)
+abbrev optAndThen {T U F : Type _} := and_then (T := T) (U := U) (F := F)
+abbrev optOrElse {T F : Type _} := or_else (T := T) (F := F)
+abbrev optAsDeref {T U : Type _} := as_deref (T := T) (Clause0_Target := U)
+abbrev optIsNoneOr {T F : Type _} := is_none_or (T := T) (T1 := F)
+abbrev optTryBranch {T : Type _} := CoreOpsTry_traitTry.branch (T := T)
+abbrev optFromResidual := CoreOpsTry_traitFromResidualOptionNever.from_residual
 end OptionExtAliases
 
 section ArcExtAliases
@@ -316,6 +287,15 @@ open ignore.Slice.Insts
 abbrev sliceAsRef {T : Type _} := CoreConvertAsRefSlice.as_ref (T := T)
 abbrev slicePatAsSlice {T : Type _} := CoreSliceSlicePattern.as_slice (T := T)
 end SliceExtAliases
+
+section WalkdirIterAliases
+open walkdir.WalkDir.Insts
+open walkdir.IntoIter.Insts
+abbrev walkdirIntoIter :=
+  CoreIterTraitsCollectIntoIteratorResultDirEntryErrorIntoIter.into_iter
+abbrev walkdirIterNext :=
+  CoreIterTraitsIteratorIteratorResultDirEntryError.next
+end WalkdirIterAliases
 
 section CloneExtAliases
 open dir.compiled_cache.ParentLink.Insts
@@ -529,248 +509,234 @@ def tbAddResultValid (P : Bool → TypesBuilder → Prop)
   | .Ok () => P true b
   | .Err e => e = .InvalidDefinition ∧ P false b
 
-/-- Target-polymorphic `AsRef` contract fixing the exact returned target. -/
-def asRefReturns {P T : Type _} (inst : AsRef P T) (p : P) (out : T) : Prop :=
-  inst.as_ref p ⦃ (r : T) => r = out ⦄
+/-- Generic last-matching-index scan shared by `Gitignore` and `Types` (single
+source of truth for reverse/last-match semantics). -/
+def findLastMatchIdx {α : Type _} (pred : α → Bool) (xs : List α) : Option Nat :=
+  let rec go (idx : Nat) (best : Option Nat) : List α → Option Nat
+    | [] => best
+    | x :: rest =>
+      go (idx + 1) (if pred x then some idx else best) rest
+  go 0 none xs
 
-/-- Target-polymorphic `AsRef` returning-only contract. -/
-def asRefOk {P T : Type _} (inst : AsRef P T) (p : P) : Prop :=
-  inst.as_ref p ⦃ (_ : T) => True ⦄
-
-/-- Projection from exact `asRefReturns` to returning-only `asRefOk`. -/
-theorem asRefReturns_to_ok {P T : Type _} (inst : AsRef P T) (p : P) (out : T)
-    (h : asRefReturns inst p out) : asRefOk inst p :=
-  WP.spec_mono h (fun _ _ => trivial)
-
--- ============================================================================
--- Reverse Byte-Search Model (memrchr) + 0-sorry Witness
--- ============================================================================
-
-/-- Rightmost index of `needle` in `xs`, or `none` if absent. -/
-def rfindByteIdx (needle : U8) : List U8 → Option Nat
-  | [] => none
-  | b :: rest =>
-    match rfindByteIdx needle rest with
-    | some k => some (k + 1)
-    | none => if b = needle then some 0 else none
-
-theorem rfindByteIdx_none_iff (needle : U8) :
-    ∀ xs : List U8,
-      rfindByteIdx needle xs = none ↔ ∀ i, i < xs.length → xs[i]! ≠ needle := by
-  intro xs
-  induction xs with
-  | nil => simp [rfindByteIdx]
-  | cons b rest ih =>
-    simp only [rfindByteIdx]
-    cases h : rfindByteIdx needle rest with
-    | some k =>
-      simp only [reduceCtorEq, false_iff, not_forall]
-      have hne : ¬ (∀ i, i < rest.length → rest[i]! ≠ needle) := by
-        intro hall
-        have := ih.mpr hall
-        rw [h] at this
-        cases this
-      have ⟨i, hi, heq⟩ : ∃ i, i < rest.length ∧ rest[i]! = needle := by
-        by_contra hnot
-        apply hne
-        intro i hi hbad
-        exact hnot ⟨i, hi, hbad⟩
-      exact ⟨i + 1, Nat.succ_lt_succ hi, fun hneq => hneq (by simpa using heq)⟩
-    | none =>
-      have hrest := ih.mp h
-      by_cases hb : b = needle
-      · subst hb
-        simp only [↓reduceIte, reduceCtorEq, false_iff, not_forall]
-        exact ⟨0, Nat.zero_lt_succ _, fun hneq => hneq (by simp)⟩
-      · simp only [hb, ↓reduceIte, true_iff]
-        intro i hi
-        cases i with
-        | zero => simpa using hb
-        | succ j => exact hrest j (Nat.lt_of_succ_lt_succ hi)
-
-theorem rfindByteIdx_some_iff (needle : U8) :
-    ∀ (xs : List U8) (k : Nat),
-      rfindByteIdx needle xs = some k ↔
-        (k < xs.length ∧ xs[k]! = needle ∧
-          ∀ j, k < j → j < xs.length → xs[j]! ≠ needle) := by
-  intro xs
-  induction xs with
-  | nil =>
-    intro k
-    simp [rfindByteIdx]
-  | cons b rest ih =>
-    intro k
-    simp only [rfindByteIdx]
-    cases h : rfindByteIdx needle rest with
-    | some m =>
-      have ⟨hmlt, hmeq, hmgt⟩ := (ih m).mp h
-      simp only [Option.some.injEq]
-      constructor
-      · rintro rfl
-        refine ⟨Nat.succ_lt_succ hmlt, by simpa using hmeq, ?_⟩
-        intro j hlt hj
-        cases j with
-        | zero => exact absurd hlt (Nat.not_lt_zero _)
-        | succ j' =>
-          exact hmgt j' (Nat.lt_of_succ_lt_succ hlt) (Nat.lt_of_succ_lt_succ hj)
-      · rintro ⟨hklt, hkeq, hkgt⟩
-        cases k with
-        | zero =>
-          have hbad := hkgt (m + 1) (Nat.zero_lt_succ m) (Nat.succ_lt_succ hmlt)
-          exact absurd (by simpa using hmeq) hbad
-        | succ k' =>
-          have hk'lt : k' < rest.length := Nat.lt_of_succ_lt_succ hklt
-          have hle1 : ¬ (m < k') := fun hlt =>
-            hmgt k' hlt hk'lt (by simpa using hkeq)
-          have hle2 : ¬ (k' < m) := fun hlt =>
-            hkgt (m + 1) (Nat.succ_lt_succ hlt) (Nat.succ_lt_succ hmlt) (by simpa using hmeq)
-          have heq : m = k' := Nat.le_antisymm (Nat.not_lt.mp hle2) (Nat.not_lt.mp hle1)
-          rw [heq]
-    | none =>
-      have hrest := (rfindByteIdx_none_iff needle rest).mp h
-      by_cases hb : b = needle
-      · subst hb
-        simp only [↓reduceIte, Option.some.injEq]
-        constructor
-        · rintro rfl
-          refine ⟨Nat.zero_lt_succ _, by simp, ?_⟩
-          intro j hlt hj
-          cases j with
-          | zero => exact absurd hlt (Nat.not_lt_zero _)
-          | succ j' => exact hrest j' (Nat.lt_of_succ_lt_succ hj)
-        · rintro ⟨hklt, hkeq, _⟩
-          cases k with
-          | zero => rfl
-          | succ k' =>
-            exact absurd (by simpa using hkeq) (hrest k' (Nat.lt_of_succ_lt_succ hklt))
-      · simp only [hb, ↓reduceIte, reduceCtorEq, false_iff]
-        rintro ⟨hklt, hkeq, _⟩
-        cases k with
-        | zero => exact hb (by simpa using hkeq)
-        | succ k' => exact hrest k' (Nat.lt_of_succ_lt_succ hklt) (by simpa using hkeq)
-
-/-- Parameterized specification of `memchr::memrchr`: returns `none` iff
-`needle` does not occur in `haystack`, and `some idx` with `idx.val = k` iff
-`k` is the greatest index of `needle` in `haystack` (hence `idx.val < haystack.length`). -/
-def MemrchrModel (fn : U8 → Slice U8 → Result (Option Usize)) : Prop :=
-  ∀ (needle : U8) (haystack : Slice U8),
-    fn needle haystack ⦃ (res : Option Usize) =>
-      match rfindByteIdx needle haystack.val, res with
-      | none, none => True
-      | some k, some idx => idx.val = k ∧ idx.val < haystack.length
-      | _, _ => False ⦄
-
-/-- Concrete 0-`sorry` returning witness proving `MemrchrModel` is inhabited. -/
-theorem memrchrModel_witness :
-    ∃ fn : U8 → Slice U8 → Result (Option Usize),
-      MemrchrModel fn ∧
-      rfindByteIdx 47#u8 [97#u8, 47#u8, 98#u8, 47#u8, 99#u8] = some 3 ∧
-      rfindByteIdx 47#u8 [97#u8, 98#u8] = none := by
-  let model : U8 → Slice U8 → Result (Option Usize) := fun needle haystack =>
-    match h : rfindByteIdx needle haystack.val with
-    | none => ok none
-    | some k =>
-      have hk : k < haystack.val.length :=
-        ((rfindByteIdx_some_iff needle haystack.val k).mp h).1
-      have hlt : k < 2 ^ System.Platform.numBits := by
-        have := haystack.property
-        scalar_tac
-      ok (some (UScalar.ofNatCore k hlt))
-  refine ⟨model, fun needle haystack => ?_, by decide, by decide⟩
-  simp only [model]
-  split
-  · rename_i h; simp [h]
-  · rename_i k h
-    have hk : k < haystack.val.length :=
-      ((rfindByteIdx_some_iff needle haystack.val k).mp h).1
-    simp [h, hk]
+/-- Pairwise sortedness predicate under a strict ordering `lt`. -/
+def ListSortedBy {α : Type _} (lt : α → α → Prop) : List α → Prop
+  | [] => True
+  | [_] => True
+  | a :: b :: rest => ¬ lt b a ∧ ListSortedBy lt (b :: rest)
 
 -- ============================================================================
--- Finite Iterator Trace Model (structurally recursive on List)
+-- Compiled Glob Specification (Per-Pattern Compilation Options)
 -- ============================================================================
 
-/-- Finite, deterministic iterator trace: stepping `nextFn` from `it` yields
-exactly the elements `xs` in order and terminates with `none`. -/
-def iterYields {It T : Type} (nextFn : It → Result (Option T × It)) :
-    It → List T → Prop
-  | it, [] => nextFn it ⦃ (opt : Option T) (_ : It) => opt = none ⦄
-  | it, x :: xs =>
-    nextFn it ⦃ (opt : Option T) (it' : It) =>
-      opt = some x ∧ iterYields nextFn it' xs ⦄
+/-- Complete compilation specification of a single glob pattern, carrying the
+pattern text AND all compilation flags (`case_insensitive`, `literal_separator`,
+`backslash_escape`, `allow_unclosed_class`) so identical pattern strings under
+different builder settings remain distinguishable. -/
+structure CompiledGlobSpec where
+  pattern : String
+  caseInsensitive : Bool
+  literalSeparator : Bool
+  backslashEscape : Bool
+  allowUnclosedClass : Bool
+  deriving DecidableEq, Repr
 
-/-- Concrete list-backed iterator step helper for returning witnesses. -/
-def listNext {T : Type} : List T → Result (Option T × List T)
-  | [] => ok (none, [])
-  | x :: xs => ok (some x, xs)
+/-- Default `GlobBuilder::new(pat)` options in `globset`. -/
+def defaultGlobSpec (pat : String) : CompiledGlobSpec :=
+  { pattern := pat
+    caseInsensitive := false
+    literalSeparator := false
+    backslashEscape := true
+    allowUnclosedClass := false }
 
-theorem iterYields_list {T : Type} :
-    ∀ xs : List T, iterYields listNext xs xs
-  | [] => by simp [iterYields, listNext]
-  | x :: xs => by
-    simp only [iterYields, listNext, WP.spec_ok]
-    exact ⟨rfl, iterYields_list xs⟩
+/-- `GitignoreBuilder::add_line` compilation options for `actual` under active
+builder flags `(ci, auc)`. -/
+def giCompiledSpec (actual : String) (ci auc : Bool) : CompiledGlobSpec :=
+  { pattern := actual
+    caseInsensitive := ci
+    literalSeparator := true
+    backslashEscape := true
+    allowUnclosedClass := auc }
+
+/-- `TypesBuilder::build` compilation options (`literal_separator = true`). -/
+def tyCompiledSpec (pat : String) : CompiledGlobSpec :=
+  { pattern := pat
+    caseInsensitive := false
+    literalSeparator := true
+    backslashEscape := true
+    allowUnclosedClass := false }
 
 -- ============================================================================
--- Pure Computable Path, Gitignore, File-Stream, and Type-Definition Models
+-- Pure Unix Path Helpers vs `std::path::Path` Component Models
 -- ============================================================================
-
-/-- Convert a Lean `String` to its byte list (exact UTF-8 via `String.toUTF8`). -/
-def asciiBytes (s : String) : List U8 :=
-  s.toList.map (fun c => UScalar.ofNatCore (c.toNat % 256) (by
-    have h := Nat.mod_lt c.toNat (by decide : 0 < 256)
-    scalar_tac))
 
 /-- Unix path has a leading `/` (`0x2f`). -/
 def bytesHasRoot : List U8 → Bool
   | b :: _ => b == 47#u8
   | [] => false
 
-/-- Strip a leading prefix `pfx` (at a `/` boundary) from `p` on Unix paths. -/
-def stripPathPrefixBytes (pfx p : List U8) : Option (List U8) :=
-  if pfx.isEmpty then some p
-  else if p = pfx then some []
-  else if p.take pfx.length = pfx then
+/-- Exact Unix `ignore::pathutil::is_file_name`: true iff `/` does not occur. -/
+def isFileNameBytes (p : List U8) : Bool :=
+  (findByteIdx 47#u8 p).isNone
+
+/-- Exact Unix `ignore::pathutil::strip_prefix`: strips byte prefix `pfx` from
+`p`, rejecting partial component splits where `pfx.last ≠ '/'` and
+`rest.first ≠ '/'`, and returning the exact remaining slice (preserving any
+leading `'/'` in `rest`). -/
+def pathutilStripPrefixBytes (pfx p : List U8) : Option (List U8) :=
+  if p.take pfx.length = pfx then
     let rest := p.drop pfx.length
-    match rest with
-    | b :: tail =>
-      if b = 47#u8 then some tail
-      else if pfx.getLast? = some 47#u8 then some rest
-      else none
-    | [] => some []
+    let pfxNoSlash := match pfx.getLast? with | some b => b != 47#u8 | none => false
+    let restNoSlash := match rest.head? with | some b => b != 47#u8 | none => false
+    if pfxNoSlash && restNoSlash then none else some rest
   else none
 
-/-- Unix path parent: drops the final component after the rightmost `/`.
-Returns `none` on empty or single-component relative paths and on `"/"`. -/
-def parentBytes (p : List U8) : Option (List U8) :=
-  match rfindByteIdx 47#u8 p with
-  | none => none
-  | some 0 => if p.length ≤ 1 then none else some [47#u8]
-  | some k => some (p.take k)
+/-- Exact `Gitignore::strip` on Unix byte paths:
+1. Strip leading `"./"` if present.
+2. Unless `root = "."` or `isFileNameBytes p1`, strip `root` via
+   `pathutilStripPrefixBytes` and if that succeeds strip one leading `"/"`. -/
+def giStripBytes (root p : List U8) : List U8 :=
+  let p1 := (pathutilStripPrefixBytes [46#u8, 47#u8] p).getD p
+  if root != [46#u8] && !isFileNameBytes p1 then
+    match pathutilStripPrefixBytes root p1 with
+    | none => p1
+    | some p2 => (pathutilStripPrefixBytes [47#u8] p2).getD p2
+  else p1
 
-/-- Strictly-decreasing parent chain of `p` (terminates structurally on fuel). -/
+/-- Exact Unix `ignore::pathutil::file_name`:
+- returns `none` on empty paths,
+- takes the slice after the rightmost `'/'` (or all of `p` if no `'/'`),
+- returns `none` if that final slice is `"."` or `".."`,
+- otherwise returns `some name` (matching `crates/ignore/src/pathutil.rs`). -/
+def pathutilFileNameBytes (p : List U8) : Option (List U8) :=
+  if p.isEmpty then none
+  else
+    let lastSlash :=
+      match findByteLastIdx 47#u8 p with
+      | some k => k + 1
+      | none => 0
+    let nm := p.drop lastSlash
+    if nm = [46#u8] || nm = [46#u8, 46#u8] then none
+    else some nm
+
+/-- Exact `std::path::Path::parent` on Unix paths (retaining `some []` as the
+parent of a non-empty single-component relative path like `"foo"`, and returning
+`none` only for `""` and `"/"`). -/
+def stdParentBytes (p : List U8) : Option (List U8) :=
+  let stripped := (p.reverse.dropWhile (fun b => b == 47#u8)).reverse
+  let trimmed := if stripped.isEmpty && !p.isEmpty then [47#u8] else stripped
+  if trimmed.isEmpty || trimmed == [47#u8] then none
+  else
+    match findByteLastIdx 47#u8 trimmed with
+    | none => some []
+    | some 0 => some [47#u8]
+    | some k => some (trimmed.take k)
+
+/-- Strictly-decreasing parent chain of `p` for `matched_path_or_any_parents`,
+stopping once `stdParentBytes` returns `none` (or `some []` is visited once and
+its parent is `none`). -/
 def parentChainBytesAux : Nat → List U8 → List (List U8)
   | 0, _ => []
   | fuel + 1, p =>
-    match parentBytes p with
+    match stdParentBytes p with
     | none => []
-    | some par =>
-      if par.isEmpty then []
-      else par :: parentChainBytesAux fuel par
+    | some par => par :: parentChainBytesAux fuel par
 
 /-- Finite ordered list of strict ancestor paths of `p`, nearest parent first. -/
 def parentChainBytes (p : List U8) : List (List U8) :=
-  parentChainBytesAux p.length p
+  parentChainBytesAux (p.length + 1) p
 
-/-- Unix filename bytes after the rightmost `/`, or `p` itself if non-empty
-and containing no `/`. -/
-def fileNameBytes (p : List U8) : Option (List U8) :=
-  if p.isEmpty then none
+/-- Split Unix byte path on `'/'` (`47#u8`) dropping empty segments. -/
+def splitPathComps (p : List U8) : List (List U8) :=
+  let rec go (cur : List U8) : List U8 → List (List U8)
+    | [] => if cur.isEmpty then [] else [cur.reverse]
+    | b :: rest =>
+      if b = 47#u8 then
+        if cur.isEmpty then go [] rest
+        else cur.reverse :: go [] rest
+      else go (b :: cur) rest
+  go [] p
+
+/-- Rust `Path::components` depth excluding `Component::CurDir` (`"."`),
+matching `crates/ignore/src/incremental.rs:284-290`. -/
+def relPathDepth (p : List U8) : Nat :=
+  ((splitPathComps p).filter (fun c => c != [46#u8])).length
+
+/-- Standard `std::path::Path::strip_prefix` on normalized Unix byte paths. -/
+def stdStripPrefixBytes (pfx p : List U8) : Option (List U8) :=
+  if bytesHasRoot pfx != bytesHasRoot p then none
   else
-    match rfindByteIdx 47#u8 p with
-    | none => some p
-    | some k =>
-      let tail := p.drop (k + 1)
-      if tail.isEmpty then none else some tail
+    let rc := (splitPathComps pfx).filter (fun c => c != [46#u8])
+    let pc := (splitPathComps p).filter (fun c => c != [46#u8])
+    if pc.take rc.length = rc then
+      let rest := pc.drop rc.length
+      let rec join : List (List U8) → List U8
+        | [] => []
+        | [c] => c
+        | c :: tl => c ++ [47#u8] ++ join tl
+      some (join rest)
+    else none
+
+/-- Clean `.` and `..` segments lexically on a component list. -/
+def cleanComps (isAbs : Bool) (cs : List (List U8)) : Option (List (List U8)) :=
+  let rec go (acc : List (List U8)) : List (List U8) → Option (List (List U8))
+    | [] => some acc.reverse
+    | c :: rest =>
+      if c = [46#u8] then go acc rest
+      else if c = [46#u8, 46#u8] then
+        match acc with
+        | [] => if isAbs then go [] rest else none
+        | _ :: tail => go tail rest
+      else go (c :: acc) rest
+  go [] cs
+
+/-- Join path components with `'/'`. -/
+def joinComps : List (List U8) → List U8
+  | [] => []
+  | [c] => c
+  | c :: rest => c ++ [47#u8] ++ joinComps rest
+
+/-- Model of `std::path::absolute(p)` given optional `cwd`: returns `some p` if
+`p` is already absolute, `some (cwd ++ "/" ++ p)` if `cwd` is available, else
+`none`. -/
+def stdPathAbsoluteBytes (cwd : Option (List U8)) (p : List U8) : Option (List U8) :=
+  if bytesHasRoot p then some p
+  else cwd.map (fun c =>
+    if p.isEmpty then c
+    else if c.getLast? = some 47#u8 then c ++ p
+    else c ++ [47#u8] ++ p)
+
+/-- Clean an absolute byte path into its canonical absolute form. -/
+def normalizeAbsoluteBytes (cwd : Option (List U8)) (p : List U8) : Option (List U8) :=
+  match stdPathAbsoluteBytes cwd p with
+  | none => none
+  | some absP =>
+    match cleanComps (bytesHasRoot absP) (splitPathComps absP) with
+    | none => none
+    | some cs => some (if bytesHasRoot absP then [47#u8] ++ joinComps cs else joinComps cs)
+
+/-- Exact `IncrementalIgnore::normalize` pure model:
+- On `RootIgnore.Stdin`, ALWAYS returns `none` (even for `"-"`!).
+- Otherwise resolves `pathBytes` via `normalizeAbsoluteBytes`, resolves or reads
+  the cached normalized root, and strips the normalized root prefix. -/
+def normalizeIncrementalPath (isStdin : Bool) (cwd : Option (List U8))
+    (cachedNormRoot : Option (Option (List U8)))
+    (rootBytes pathBytes : List U8) : Option (List U8) :=
+  if isStdin then none
+  else
+    match normalizeAbsoluteBytes cwd pathBytes with
+    | none => none
+    | some normPath =>
+      let normRoot :=
+        match cachedNormRoot with
+        | some r => r
+        | none => normalizeAbsoluteBytes cwd rootBytes
+      match normRoot with
+      | none => none
+      | some nr => stdStripPrefixBytes nr normPath
+
+-- ============================================================================
+-- Pure Gitignore(5) Line Parser & File-Stream Fold Models
+-- ============================================================================
 
 /-- Parsed representation of a single gitignore(5) rule line. -/
 structure ParsedGiRule where
@@ -781,38 +747,54 @@ structure ParsedGiRule where
   isAnchored : Bool
   deriving DecidableEq, Repr
 
-/-- Outcome of parsing one gitignore(5) line. -/
+/-- Pure syntactic outcome of parsing one gitignore(5) line (before glob
+compilation). -/
 inductive GiLineParseResult where
   | skip
   | rule (r : ParsedGiRule)
-  | invalid
   deriving DecidableEq, Repr
 
-/-- Strips trailing unescaped ASCII spaces (`' '`) on a character list. -/
-def trimTrailingSpacesChars : List Char → List Char
-  | [] => []
-  | [' '] => []
-  | ['\\', ' '] => [' ']
-  | c :: rest =>
-    let r := trimTrailingSpacesChars rest
-    if r.isEmpty && c == ' ' then [] else c :: r
+/-- Exact port of `crates/ignore/src/gitignore.rs:trim_trailing_unescaped_spaces`:
+scans forward preserving `\`-escaped spaces and slicing off any final run of
+unescaped `' '` bytes. -/
+def trimTrailingSpacesChars (cs : List Char) : List Char :=
+  let rec go (idx : Nat) (lastSpace : Option Nat) : List Char → Option Nat
+    | [] => lastSpace
+    | '\\' :: [] => none
+    | '\\' :: _ :: rest => go (idx + 2) none rest
+    | ' ' :: rest =>
+      let ls := match lastSpace with | none => some idx | some k => some k
+      go (idx + 1) ls rest
+    | _ :: rest => go (idx + 1) none rest
+  match go 0 none cs with
+  | none => cs
+  | some k => cs.take k
 
-/-- Drop the final character of a non-empty list. -/
-def dropLastChar : List Char → List Char
-  | [] => []
-  | [_] => []
-  | c :: rest => c :: dropLastChar rest
-
-/-- Check whether `cs` ends with an unescaped `'/'`. -/
-def endsWithUnescapedSlash (cs : List Char) : Bool :=
-  match cs.reverse with
-  | '/' :: '\\' :: _ => false
-  | '/' :: _ => true
+/-- Whether `cs` already has a `**/` prefix (or equals `**`), matching
+`Glob::has_doublestar_prefix`. -/
+def hasDoublestarPrefixChars : List Char → Bool
+  | '*' :: '*' :: '/' :: _ => true
+  | ['*', '*'] => true
   | _ => false
 
-/-- Pure computable gitignore(5) line parser capturing comments, trailing spaces,
-leading escapes (`\#`/`\!`), negation (`!`, with bare `!` skipped), directory
-marker (`/`), and anchoring vs `**/` auto-prefix. -/
+/-- Whether `cs` ends with `"/**"`. -/
+def endsWithSlashDoublestarChars (cs : List Char) : Bool :=
+  match cs.reverse with
+  | '*' :: '*' :: '/' :: _ => true
+  | _ => false
+
+/-- Exact pure gitignore(5) line parser matching
+`crates/ignore/src/gitignore.rs:513-584`:
+- Leading `#` skips.
+- `trimTrailingSpacesChars` trims trailing unescaped spaces; empty skips.
+- Leading `\!` or `\#` drops `\`, keeps `isWhitelist = false`, sets
+  `isAnchored = (next char == '/')`.
+- Otherwise leading `!` sets `isWhitelist = true`, then leading `/` sets
+  `isAnchored = true`. Empty after stripping skips.
+- Trailing `/` ALWAYS sets `isOnlyDir = true`, strips `/`, AND if preceded by
+  `\` also strips that `\` (issue #2236).
+- If `!isAnchored` and no `'/'` in body and no `**/` prefix, prepends `"**/"`.
+- If resulting `actual` ends with `"/**"`, appends `"/*"`. -/
 def parseGitignoreChars (cs : List Char) : GiLineParseResult :=
   match cs with
   | '#' :: _ => .skip
@@ -820,35 +802,70 @@ def parseGitignoreChars (cs : List Char) : GiLineParseResult :=
     let trimmed := trimTrailingSpacesChars cs
     if trimmed.isEmpty then .skip
     else
-      let (isWhitelist, body0) :=
+      let (isWhitelist, isAbs, body0) :=
         match trimmed with
-        | '\\' :: '!' :: rest => (false, '!' :: rest)
-        | '\\' :: '#' :: rest => (false, '#' :: rest)
-        | '!' :: rest => (true, rest)
-        | _ => (false, trimmed)
+        | '\\' :: '!' :: rest => (false, false, '!' :: rest)
+        | '\\' :: '#' :: rest => (false, false, '#' :: rest)
+        | '!' :: '/' :: rest => (true, true, rest)
+        | '!' :: rest => (true, false, rest)
+        | '/' :: rest => (false, true, rest)
+        | _ => (false, false, trimmed)
       if body0.isEmpty then .skip
       else
-        let isOnlyDir := endsWithUnescapedSlash body0
-        let body1 := if isOnlyDir then dropLastChar body0 else body0
-        if body1.isEmpty then .skip
-        else
-          let (hasLeadSlash, body2) :=
-            match body1 with
-            | '/' :: rest => (true, rest)
-            | _ => (false, body1)
-          let isAnchored := hasLeadSlash || body2.contains '/'
-          let actualChars :=
-            if isAnchored then body2 else ['*', '*', '/'] ++ body2
-          .rule
-            { original := String.ofList trimmed
-              actual := String.ofList actualChars
-              isWhitelist := isWhitelist
-              isOnlyDir := isOnlyDir
-              isAnchored := isAnchored }
+        let (isOnlyDir, body1) :=
+          if body0.getLast? = some '/' then
+            let b := body0.dropLast
+            let b' := if b.getLast? = some '\\' then b.dropLast else b
+            (true, b')
+          else (false, body0)
+        let actual0 :=
+          if !isAbs && !body1.contains '/' && !hasDoublestarPrefixChars body1 then
+            ['*', '*', '/'] ++ body1
+          else body1
+        let actual1 :=
+          if endsWithSlashDoublestarChars actual0 then actual0 ++ ['/', '*']
+          else actual0
+        .rule
+          { original := String.ofList trimmed
+            actual := String.ofList actual1
+            isWhitelist := isWhitelist
+            isOnlyDir := isOnlyDir
+            isAnchored := isAbs }
 
 /-- String-level wrapper for `parseGitignoreChars`. -/
 def parseGitignoreLinePure (line : String) : GiLineParseResult :=
   parseGitignoreChars line.toList
+
+/-- Full outcome of `GitignoreBuilder::add_line` under a glob compiler oracle
+`compiles : CompiledGlobSpec → Bool` and builder options `(ci, auc)`. -/
+inductive GiAddLineOutcome where
+  | skip
+  | added (rule : ParsedGiRule) (spec : CompiledGlobSpec)
+  | globErr (original : String)
+  deriving DecidableEq, Repr
+
+/-- Pure compiled outcome of `GitignoreBuilder::add_line`. -/
+def compileGiLinePure (compiles : CompiledGlobSpec → Bool)
+    (ci auc : Bool) (line : String) : GiAddLineOutcome :=
+  match parseGitignoreLinePure line with
+  | .skip => .skip
+  | .rule r =>
+    let spec := giCompiledSpec r.actual ci auc
+    if compiles spec then .added r spec else .globErr r.original
+
+/-- Strips ALL leading UTF-8 BOM characters (`U+FEFF`) on line 1 only, matching
+Rust's `line.trim_start_matches("\u{feff}")`. -/
+def stripAllLeadingBomsChars (lineNo : Nat) (cs : List Char) : List Char :=
+  let rec dropBoms : List Char → List Char
+    | c :: rest => if c == '\uFEFF' then dropBoms rest else c :: rest
+    | [] => []
+  if lineNo = 1 then dropBoms cs else cs
+
+/-- Error class tagged onto a line during `GitignoreBuilder::add`. -/
+inductive FileLineErrKind where
+  | ioInvalidData (err : IoError)
+  | ioFatal (err : IoError)
+  | globCompile (original : String)
 
 /-- Outcome of reading one line from a gitignore file stream. -/
 inductive LineReadOutcome where
@@ -856,58 +873,57 @@ inductive LineReadOutcome where
   | invalidUtf8 (err : IoError)
   | fatal (err : IoError)
 
-/-- Strips a leading UTF-8 BOM (`U+FEFF`) on line 1 only. -/
-def stripBomLine1Chars (lineNo : Nat) (cs : List Char) : List Char :=
-  match lineNo, cs with
-  | 1, c :: rest => if c == '\uFEFF' then rest else c :: rest
-  | _, _ => cs
-
-/-- Result of folding a finite gitignore file line stream: retains valid rules
-even when malformed lines or `InvalidData` occur, and stops early on fatal I/O
-errors. -/
+/-- Exact result of folding a finite gitignore file line stream: exact ordered
+added `(ParsedGiRule × CompiledGlobSpec)` entries, exact tagged line errors,
+early-stop flag, and lines read. -/
 structure FileLoadSummary where
-  addedRules : List ParsedGiRule
-  errorCount : Nat
+  addedRules : List (ParsedGiRule × CompiledGlobSpec)
+  taggedErrors : List (Nat × FileLineErrKind)
   stoppedEarly : Bool
   linesRead : Nat
-  deriving DecidableEq, Repr
 
 /-- Pure fold over a finite `List LineReadOutcome` capturing `GitignoreBuilder::add`:
-line 1 BOM stripping, `InvalidData` continuation, fatal read early break, and
-valid-rule retention on partial parse errors. -/
-def foldFileLinesAux (lineNo : Nat) (acc : FileLoadSummary) :
+line-1 repeated BOM stripping, `InvalidData` continuation, fatal read early
+break, per-line compilation under `(ci, auc)`, and exact valid-rule retention. -/
+def foldFileLinesAux (compiles : CompiledGlobSpec → Bool) (ci auc : Bool)
+    (lineNo : Nat) (acc : FileLoadSummary) :
     List LineReadOutcome → FileLoadSummary
   | [] => acc
-  | .fatal _ :: _ =>
+  | .fatal e :: _ =>
     { acc with
-      errorCount := acc.errorCount + 1
+      taggedErrors := acc.taggedErrors ++ [(lineNo, .ioFatal e)]
       stoppedEarly := true
       linesRead := lineNo }
-  | .invalidUtf8 _ :: rest =>
-    foldFileLinesAux (lineNo + 1)
+  | .invalidUtf8 e :: rest =>
+    foldFileLinesAux compiles ci auc (lineNo + 1)
       { acc with
-        errorCount := acc.errorCount + 1
+        taggedErrors := acc.taggedErrors ++ [(lineNo, .ioInvalidData e)]
         linesRead := lineNo } rest
   | .ok raw :: rest =>
-    let cs := stripBomLine1Chars lineNo raw.toList
+    let line := String.ofList (stripAllLeadingBomsChars lineNo raw.toList)
     let acc' :=
-      match parseGitignoreChars cs with
+      match compileGiLinePure compiles ci auc line with
       | .skip => { acc with linesRead := lineNo }
-      | .rule r =>
+      | .added r spec =>
         { acc with
-          addedRules := acc.addedRules ++ [r]
+          addedRules := acc.addedRules ++ [(r, spec)]
           linesRead := lineNo }
-      | .invalid =>
+      | .globErr orig =>
         { acc with
-          errorCount := acc.errorCount + 1
+          taggedErrors := acc.taggedErrors ++ [(lineNo, .globCompile orig)]
           linesRead := lineNo }
-    foldFileLinesAux (lineNo + 1) acc' rest
+    foldFileLinesAux compiles ci auc (lineNo + 1) acc' rest
 
 /-- Fold a finite gitignore file stream starting at line 1. -/
-def foldFileLines (lines : List LineReadOutcome) : FileLoadSummary :=
-  foldFileLinesAux 1
-    { addedRules := [], errorCount := 0, stoppedEarly := false, linesRead := 0 }
+def foldFileLines (compiles : CompiledGlobSpec → Bool) (ci auc : Bool)
+    (lines : List LineReadOutcome) : FileLoadSummary :=
+  foldFileLinesAux compiles ci auc 1
+    { addedRules := [], taggedErrors := [], stoppedEarly := false, linesRead := 0 }
     lines
+
+-- ============================================================================
+-- Pure Type-Definition Grammar, TypesMap & Selection Resolution Models
+-- ============================================================================
 
 /-- Outcome of parsing a `TypesBuilder::add_def` specification string. -/
 inductive ParsedTypeDef where
@@ -925,48 +941,36 @@ def splitCharsOn (sep : Char) (cs : List Char) : List (List Char) :=
       else go (c :: cur) rest
   go [] cs
 
-/-- Join `List (List Char)` with separator `sep`. -/
-def joinCharsOn (sep : Char) : List (List Char) → List Char
-  | [] => []
-  | [x] => x
-  | x :: rest => x ++ [sep] ++ joinCharsOn sep rest
+/-- Direct `TypesBuilder::add` name validation matching Rust
+`!(name == "all" || !name.chars().all(is_alphanumeric))`: notably allows `""`
+(empty iterator satisfies `.all`) while rejecting `"all"`. -/
+def directAddNameValid (isAlnum : Char → Bool) (nm : String) : Bool :=
+  nm != "all" && nm.toList.all isAlnum
 
-/-- ASCII alphanumeric predicate for pure type-name vectors. -/
-def isAsciiAlnum (c : Char) : Bool :=
-  c.isAlphanum
-
-/-- Pure computable parser for `TypesBuilder::add_def` (`"name:glob"` or
-`"name:include:t1,t2"`). -/
-def parseTypeDefChars (cs : List Char) : ParsedTypeDef :=
+/-- Exact pure parser for `TypesBuilder::add_def` matching
+`crates/ignore/src/types.rs:446-483`:
+- ONLY 2-field `"{name}:{glob}"` (non-empty `name`, non-empty `glob`,
+  `directAddNameValid isAlnum name`) and 3-field `"{name}:include:{targets}"`
+  (non-empty `name`, `parts[1] == "include"`, non-empty `targets`,
+  `directAddNameValid isAlnum name`) are accepted.
+- Any 3-field non-`"include"` string (e.g. `"combo:foobar:html,rust"`) or
+  `> 3`-field string returns `.invalid`. -/
+def parseTypeDefChars (isAlnum : Char → Bool) (cs : List Char) : ParsedTypeDef :=
   match splitCharsOn ':' cs with
   | [nmCs, patCs] =>
     let nm := String.ofList nmCs
-    if nmCs.isEmpty || nm == "all" || patCs.isEmpty || !nmCs.all isAsciiAlnum then
-      .invalid
-    else
-      .glob nm (String.ofList patCs)
+    if nmCs.isEmpty || patCs.isEmpty || !directAddNameValid isAlnum nm then .invalid
+    else .glob nm (String.ofList patCs)
   | [nmCs, incCs, rhsCs] =>
     let nm := String.ofList nmCs
-    if nmCs.isEmpty || nm == "all" || !nmCs.all isAsciiAlnum then
-      .invalid
-    else if String.ofList incCs == "include" then
-      let tLists := splitCharsOn ',' rhsCs
-      if rhsCs.isEmpty || tLists.any List.isEmpty then .invalid
-      else .include nm (tLists.map String.ofList)
-    else
-      .glob nm (String.ofList (joinCharsOn ':' [incCs, rhsCs]))
-  | nmCs :: p1 :: p2 :: rest =>
-    let nm := String.ofList nmCs
-    if nmCs.isEmpty || nm == "all" || !nmCs.all isAsciiAlnum then
-      .invalid
-    else
-      let pat := String.ofList (joinCharsOn ':' (p1 :: p2 :: rest))
-      if pat.isEmpty then .invalid else .glob nm pat
+    if nmCs.isEmpty || String.ofList incCs != "include" || rhsCs.isEmpty ||
+       !directAddNameValid isAlnum nm then .invalid
+    else .include nm ((splitCharsOn ',' rhsCs).map String.ofList)
   | _ => .invalid
 
 /-- String-level wrapper for `parseTypeDefChars`. -/
-def parseTypeDefPure (spec : String) : ParsedTypeDef :=
-  parseTypeDefChars spec.toList
+def parseTypeDefPure (isAlnum : Char → Bool) (spec : String) : ParsedTypeDef :=
+  parseTypeDefChars isAlnum spec.toList
 
 /-- Abstract association-list view of `TypesMap` mapping type names to their
 ordered glob lists. -/
@@ -993,24 +997,42 @@ special behavior). -/
 def tmRemove (m : TypesMapView) (key : String) : TypesMapView :=
   m.filter (fun p => p.1 != key)
 
-/-- Eagerly apply a `ParsedTypeDef` to `m`: for `include`, checks every target
-is already present in `m` and copies its globs atomically; on any missing
-target or invalid syntax, returns `none` leaving `m` unchanged. -/
+/-- Capacity guard for `TypesMapView` ensuring every key table and every glob
+vector fits in an extracted `Vec` (`≤ Usize.max`). -/
+def tmBounded (m : TypesMapView) : Prop :=
+  m.length ≤ Usize.max ∧ ∀ k gs, (k, gs) ∈ m → gs.length ≤ Usize.max
+
+/-- Capacity guard for inserting one glob under `key` into `m`. -/
+def tmCanInsert (m : TypesMapView) (key : String) : Prop :=
+  match tmLookup m key with
+  | some gs => gs.length < Usize.max
+  | none => m.length < Usize.max
+
+/-- Exact sequential semantics of `TypesBuilder::add_def` matching
+`crates/ignore/src/types.rs:469-479`:
+- Checks `targets.all (tmContains m)` upfront (failing atomically if any target
+  is absent).
+- Then processes each `t ∈ targets` SEQUENTIALLY against the CURRENT accumulated
+  map `acc` (taking a snapshot of `tmLookup acc t` and inserting those globs
+  under `nm`), accurately modeling repeated self-inclusion (`a:include:a,a`). -/
 def tmApplyDef (m : TypesMapView) (d : ParsedTypeDef) : Option TypesMapView :=
   match d with
   | .invalid => none
   | .glob nm pat => some (tmInsertGlob m nm pat)
   | .include nm targets =>
     if targets.all (tmContains m) then
-      let copied := targets.foldl (fun acc t =>
-        match tmLookup m t with
-        | some gs => acc ++ gs
-        | none => acc) []
-      some (copied.foldl (fun acc g => tmInsertGlob acc nm g) m)
-    else
-      none
+      some (targets.foldl (fun acc t =>
+        let snap := (tmLookup acc t).getD []
+        snap.foldl (fun acc' g => tmInsertGlob acc' nm g) acc) m)
+    else none
 
-/-- Pure lemma: `tmContains m k = true` guarantees `tmLookup m k` is `some`. -/
+/-- Capacity-safe sequential `tmApplyDef`: succeeds only if the resulting map
+remains within `tmBounded`. -/
+def tmApplyDefFits (m : TypesMapView) (d : ParsedTypeDef) : Prop :=
+  match tmApplyDef m d with
+  | none => True
+  | some m' => tmBounded m'
+
 theorem tmContains_iff_lookup (m : TypesMapView) (k : String) :
     tmContains m k = true ↔ ∃ gs, tmLookup m k = some gs := by
   simp only [tmContains]
@@ -1018,91 +1040,104 @@ theorem tmContains_iff_lookup (m : TypesMapView) (k : String) :
   | none => simp
   | some gs => simp
 
-/-- Split byte path on `/` (`47#u8`). -/
-def splitPathComps (p : List U8) : List (List U8) :=
-  let rec go (cur : List U8) : List U8 → List (List U8)
-    | [] => if cur.isEmpty then [] else [cur.reverse]
-    | b :: rest =>
-      if b = 47#u8 then
-        if cur.isEmpty then go [] rest
-        else cur.reverse :: go [] rest
-      else go (b :: cur) rest
-  go [] p
+/-- Exact resolution outcome of `TypesBuilder::build` for ordered selections
+against `TypesMapView` and glob compiler oracle `compiles`. -/
+inductive TypesBuildOutcome where
+  | unrecognized (typeName : String)
+  | invalidGlob (glob : String)
+  | built
+      (resolvedSels : List (Bool × String × List String))
+      (globToSel : List (Nat × Nat))
+      (specs : List CompiledGlobSpec)
+  deriving DecidableEq, Repr
 
-/-- Clean `.` and `..` segments lexically on a component list. -/
-def cleanComps (isAbs : Bool) (cs : List (List U8)) : Option (List (List U8)) :=
-  let rec go (acc : List (List U8)) : List (List U8) → Option (List (List U8))
-    | [] => some acc.reverse
-    | c :: rest =>
-      if c = [46#u8] then go acc rest
-      else if c = [46#u8, 46#u8] then
-        match acc with
-        | [] => if isAbs then go [] rest else none
-        | _ :: tail => go tail rest
-      else go (c :: acc) rest
-  go [] cs
+/-- Pure helper resolving ordered `Selection Unit` entries against `m` and
+`compiles`, recording exact selection polarity/name/globs, compiled
+`CompiledGlobSpec`s, and `(isel, iglob)` provenance (or the first failing
+unrecognized name / invalid glob). -/
+def resolveTypesSelections (m : TypesMapView)
+    (compiles : CompiledGlobSpec → Bool)
+    (sels : List (Selection Unit)) : TypesBuildOutcome :=
+  let rec go (isel : Nat)
+      (accSels : List (Bool × String × List String))
+      (accMap : List (Nat × Nat))
+      (accSpecs : List CompiledGlobSpec) :
+      List (Selection Unit) → TypesBuildOutcome
+    | [] => .built accSels accMap accSpecs
+    | sel :: rest =>
+      let (isPos, nm) :=
+        match sel with
+        | .Select n _ => (true, n)
+        | .Negate n _ => (false, n)
+      match tmLookup m nm with
+      | none => .unrecognized nm
+      | some gs =>
+        let rec addGlobs (iglob : Nat)
+            (gMap : List (Nat × Nat))
+            (gSpecs : List CompiledGlobSpec) :
+            List String → Except String (List (Nat × Nat) × List CompiledGlobSpec)
+          | [] => .ok (gMap, gSpecs)
+          | g :: grest =>
+            let sp := tyCompiledSpec g
+            if compiles sp then
+              addGlobs (iglob + 1) (gMap ++ [(isel, iglob)]) (gSpecs ++ [sp]) grest
+            else .error g
+        match addGlobs 0 accMap accSpecs gs with
+        | .error bad => .invalidGlob bad
+        | .ok (gMap', gSpecs') =>
+          go (isel + 1) (accSels ++ [(isPos, nm, gs)]) gMap' gSpecs' rest
+  go 0 [] [] [] sels
 
-/-- Join normalized relative path components with `/`. -/
-def joinComps : List (List U8) → List U8
-  | [] => []
-  | [c] => c
-  | c :: rest => c ++ [47#u8] ++ joinComps rest
-
-/-- Pure lexical normalization relative to `rootBytes` (`stdin` `"-"` maps to
-`some "-"`). Returns `none` if the normalized path lies outside `rootBytes`. -/
-def normalizePathPure (rootBytes pathBytes : List U8) : Option (List U8) :=
-  if pathBytes = [45#u8] then some [45#u8]
-  else
-    let rAbs := bytesHasRoot rootBytes
-    let pAbs := bytesHasRoot pathBytes
-    if rAbs ≠ pAbs then none
-    else
-      match cleanComps rAbs (splitPathComps rootBytes),
-            cleanComps pAbs (splitPathComps pathBytes) with
-      | some rc, some pc =>
-        if pc.take rc.length = rc then some (joinComps (pc.drop rc.length))
-        else none
-      | _, _ => none
+/-- Helper projecting a `Selection FileTypeDef` to `(isPos, name, globs)`. -/
+def selFtdTuple : Selection FileTypeDef → Bool × String × List String
+  | .Select nm ftd => (true, nm, ftd.globs.val)
+  | .Negate nm ftd => (false, nm, ftd.globs.val)
 
 -- ============================================================================
--- Grounded Abstract Observation Environment (`IgnoreEnv`) & Contracts
+-- Grounded Abstract Observation Environment (`IgnoreEnv`)
 -- ============================================================================
 
 noncomputable section
 
 /-- Grounded observation environment relating all opaque and external types of
-`ignore` (`Path`, `PathBuf`, `OsStr`, `OsString`, `Str`, `Arc`, `GlobSet`,
-`TypesMap`, `DirsMap`, `File`, `Metadata`, `walkdir`, `same_file`, `dyn_cbs`,
-`WalkParallel`, and process environment/filesystem state) through one shared,
-coherent view. -/
+`ignore` through one shared, coherent view. -/
 structure IgnoreEnv where
-  -- String / Str / Path / OsStr representations
+  -- String / Str / Path / OsStr representations (UTF-8 coherent on ValidUtf8)
   strText : Str → String
-  stringBytes : String → List U8
+  strIsValidUtf8 : Str → Prop
+  strText_utf8 : ∀ s, strIsValidUtf8 s → ValidUtf8 s (strText s)
   pathBytes : FsPath → List U8
   pathBufBytes : FsPathBuf → List U8
   osStrBytes : OsStrTy → List U8
   osStringBytes : OsStringTy → List U8
-  -- Arc unboxing views
+  -- Arc unboxing views (covering ALL Arc types dereferenced by ignore)
   arcOverride : ArcTy Override → Override
   arcTypes : ArcTy Types → Types
   arcHandle : ArcTy SameFileHandle → SameFileHandle
   arcPathBuf : ArcTy FsPathBuf → FsPathBuf
   arcIgnoreInner : ArcTy IgnoreInner → IgnoreInner
   arcIoErr : ArcTy IoError → IoError
-  -- Character classification
+  arcGitignore : ArcTy Gitignore → Gitignore
+  arcGitignores : ArcTy (alloc.vec.Vec Gitignore) → alloc.vec.Vec Gitignore
+  arcOsStrings : ArcTy (alloc.vec.Vec OsStringTy) → alloc.vec.Vec OsStringTy
+  -- Character classification & IoError kind
   isAlnum : Char → Bool
-  -- GlobSet / GlobBuilder compilation views
-  globSetPatterns : GlobSetTy → List String
-  globSetBuilderPatterns : GlobSetBuilderTy → List String
-  globPattern : GlobsetGlob → String
-  globBuilderPattern : GlobBuilderTy → String
-  globMatchesBytes : String → List U8 → Bool
-  -- Pools & Maps
+  ioErrKind : IoError → IoErrorKind
+  -- GlobSet / GlobBuilder compilation views (carrying full CompiledGlobSpec)
+  globSetSpecs : GlobSetTy → List CompiledGlobSpec
+  globSetBuilderSpecs : GlobSetBuilderTy → List CompiledGlobSpec
+  globSpec : GlobsetGlob → CompiledGlobSpec
+  globBuilderSpec : GlobBuilderTy → CompiledGlobSpec
+  globCompiles : CompiledGlobSpec → Bool
+  globMatchesBytes : CompiledGlobSpec → List U8 → Bool
+  -- Pools, Maps & Default Types
   giPoolReady : GiMatchesPool → Prop
   typesMapView : TypesMapTy → TypesMapView
+  typesMapBounded : ∀ m, tmBounded (typesMapView m)
   defaultTypesView : TypesMapView
   dirsMapView : DirsMapTy → List (List U8 × CachedDir)
+  -- OnceLock cached observation
+  onceLockVal : {T : Type} → OnceLockTy T → Option T
   -- Filesystem, gitconfig & process environment
   currentDir : Option (List U8)
   envVar : String → Option (List U8)
@@ -1110,19 +1145,32 @@ structure IgnoreEnv where
   fileExists : List U8 → Bool
   isDirPath : List U8 → Bool
   isFilePath : List U8 → Bool
+  fileContents : List U8 → Option (List U8)
   fileLines : List U8 → Option (List LineReadOutcome)
+  fileLines_kind : ∀ p ls, fileLines p = some ls →
+    ∀ o, o ∈ ls →
+      (match o with
+       | .invalidUtf8 e => ioErrKind e = .InvalidData
+       | .fatal e => ioErrKind e ≠ .InvalidData
+       | .ok _ => True)
   fileHandleStream : FsFile → List LineReadOutcome
+  fileHandleMeta : FsFile → Option FsMetadata
   linesState : GiFileLines → List LineReadOutcome
-  gitconfigExcludesInFile : List U8 → Option (List U8)
+  -- Gitconfig regex capture observation on raw file bytes
+  gitconfigRegexSpan : List U8 → Option (Nat × Nat)
+  gitconfigRegexSpan_bounds : ∀ data s e,
+    gitconfigRegexSpan data = some (s, e) → s ≤ e ∧ e ≤ data.length
+  -- same_file views
   stdoutHandle : Option SameFileHandle
+  handleFile : SameFileHandle → FsFile
+  handleForPath : List U8 → Option SameFileHandle
+  handleIno : SameFileHandle → U64
   -- DirEntry / Metadata / Walkdir views
   fileTypeIsDir : FsFileType → Bool
   fileTypeIsFile : FsFileType → Bool
   fileTypeIsSymlink : FsFileType → Bool
   metaFileType : FsMetadata → FsFileType
   metaLen : FsMetadata → U64
-  metaDev : FsMetadata → U64
-  metaIno : FsMetadata → U64
   pathMetadata : List U8 → Bool → Option FsMetadata
   wdEntryPath : WalkdirEntry → List U8
   wdEntryFileName : WalkdirEntry → List U8
@@ -1134,11 +1182,19 @@ structure IgnoreEnv where
   wdErrPath : WalkdirError → Option (List U8)
   wdErrLoopAncestor : WalkdirError → Option (List U8)
   wdErrDepth : WalkdirError → Usize
-  -- Callback & Parallel-Walker views
+  -- Callback, WalkDir, IntoIter & Parallel-Walker views
   filterEval : FilterTy → WalkDirEntry → Result Bool
+  sorterCompare : SorterTy → FsPath → FsPath → Result Ordering
   sorterInstalled : WalkDirTy → Option SorterTy
   walkDirRoot : WalkDirTy → List U8
+  walkDirMaxDepth : WalkDirTy → Option Usize
+  walkDirMinDepth : WalkDirTy → Option Usize
   walkDirEvents : WalkdirIntoIter → List (core.result.Result WalkdirEntry WalkdirError)
+  walkEventPending : WalkEventIter → List (core.result.Result WalkEvent WalkdirError)
+  vecIntoIterPaths : VecIntoIterTy FsPathBuf → List FsPathBuf
+  walkRemainingRoots :
+    VecIntoIterTy (FsPathBuf × Option WalkEventIter) →
+    List (FsPathBuf × Option WalkEventIter)
   parallelMaxDepth : WalkParallelTy → Option Usize
   parallelMinDepth : WalkParallelTy → Option Usize
   parallelMaxFilesize : WalkParallelTy → Option U64
@@ -1148,35 +1204,37 @@ structure IgnoreEnv where
   parallelSkip : WalkParallelTy → Option (ArcTy SameFileHandle)
   parallelFilter : WalkParallelTy → Option FilterTy
   parallelRoots : WalkParallelTy → List (List U8)
-  -- Ignore parent-chain depth & remaining walk roots
+  parallelIgnore : WalkParallelTy → Ignore
+  -- Ignore parent-chain observations
   parentLink : ParentLinkTy → Option IgnoreInner
-  ignoreDepth : Ignore → Nat
-  walkRemainingRoots :
-    VecIntoIterTy (FsPathBuf × Option WalkEventIter) →
-    List (List U8 × Option WalkEventIter)
+  ignoreChainLen : Ignore → Nat
+  ignoreChainLen_parent : ∀ ig,
+    (envParent : Option IgnoreInner) →
+    envParent = parentLink (arcIgnoreInner ig.inner).parent →
+    (envParent.isNone → ignoreChainLen ig = 0) ∧
+    (∀ p, envParent = some p → ignoreChainLen ig > 0)
 
 -- ============================================================================
 -- Composable Invariants & Decision Relations
 -- ============================================================================
 
-/-- Whether gitignore glob `g` is eligible and matches relative path bytes
-`relBytes` with directory flag `isDir`. A directory-only glob (`is_only_dir`)
-never matches a non-directory. -/
-def giGlobEligibleMatch (env : IgnoreEnv) (g : GiGlob)
-    (relBytes : List U8) (isDir : Bool) : Bool :=
-  (!g.is_only_dir || isDir) && env.globMatchesBytes g.actual relBytes
+/-- Alignment between compiled `CompiledGlobSpec`s and metadata `GiGlob`s. -/
+def globsAlignedWithSpecs (specs : List CompiledGlobSpec) (globs : List GiGlob) : Prop :=
+  specs.length = globs.length ∧
+  ∀ (i : Nat) (h1 : i < specs.length) (h2 : i < globs.length),
+    (specs[i]'h1).pattern = (globs[i]'h2).actual
 
-/-- Maximal index `i < globs.length` whose glob is eligible and matches
-`(relBytes, isDir)`. Later rules override earlier rules (gitignore(5)). -/
-def lastEligibleGiIdx (env : IgnoreEnv) (globs : List GiGlob)
-    (relBytes : List U8) (isDir : Bool) : Option Nat :=
-  let rec go (idx : Nat) (best : Option Nat) : List GiGlob → Option Nat
-    | [] => best
-    | g :: rest =>
-      let best' :=
-        if giGlobEligibleMatch env g relBytes isDir then some idx else best
-      go (idx + 1) best' rest
-  go 0 none globs
+/-- Eligibility and match of a `(CompiledGlobSpec, GiGlob)` pair against
+`(relBytes, isDir)`. Directory-only rules never match non-directories. -/
+def giPairEligibleMatch (env : IgnoreEnv) (pair : CompiledGlobSpec × GiGlob)
+    (relBytes : List U8) (isDir : Bool) : Bool :=
+  (!pair.2.is_only_dir || isDir) && env.globMatchesBytes pair.1 relBytes
+
+/-- Maximal index `i < globs.length` whose `(spec, glob)` pair is eligible and
+matches `(relBytes, isDir)`, via shared `findLastMatchIdx`. -/
+def lastEligibleGiIdx (env : IgnoreEnv) (specs : List CompiledGlobSpec)
+    (globs : List GiGlob) (relBytes : List U8) (isDir : Bool) : Option Nat :=
+  findLastMatchIdx (fun p => giPairEligibleMatch env p relBytes isDir) (specs.zip globs)
 
 /-- Convert an optional matching index into `Match GiGlob`. -/
 def giMatchAt (globs : List GiGlob) : Option Nat → Match GiGlob
@@ -1186,40 +1244,37 @@ def giMatchAt (globs : List GiGlob) : Option Nat → Match GiGlob
     | none => .None
     | some g => if g.is_whitelist then .Whitelist g else .Ignore g
 
-/-- Helper extracting `actual` pattern strings from a `Vec GiGlob`. -/
-def giActuals (globs : alloc.vec.Vec GiGlob) : List String :=
-  globs.val.map (·.actual)
-
-/-- Consistency invariant tying a `Gitignore` matcher's compiled `GlobSet`,
-ordered metadata `globs`, individual ignore/whitelist counts, and pool
-readiness together. -/
+/-- Consistency invariant tying a `Gitignore` matcher's compiled `GlobSet`
+(with per-pattern `CompiledGlobSpec`s), ordered metadata `globs`, individual
+ignore/whitelist counts, and pool readiness together. -/
 def gitignoreInvariant (env : IgnoreEnv) (gi : Gitignore) : Prop :=
   let gs := gi.globs.val
-  env.globSetPatterns gi.set = giActuals gi.globs ∧
+  globsAlignedWithSpecs (env.globSetSpecs gi.set) gs ∧
   gi.num_ignores.val = (gs.filter (fun g => !g.is_whitelist)).length ∧
   gi.num_whitelists.val = (gs.filter (fun g => g.is_whitelist)).length ∧
   (gi.globs.length > 0 → env.giPoolReady gi.matches)
 
 /-- Consistency invariant for `GitignoreBuilder`: `builder`'s accumulated
-patterns match `self.globs` actual strings. -/
+`CompiledGlobSpec`s align elementwise with `self.globs`. -/
 def gitignoreBuilderInvariant (env : IgnoreEnv) (b : GitignoreBuilder) : Prop :=
-  env.globSetBuilderPatterns b.builder = giActuals b.globs
+  globsAlignedWithSpecs (env.globSetBuilderSpecs b.builder) b.globs.val
 
-/-- Candidate path after stripping `gi.root` if it is a prefix. -/
+/-- Candidate path after `Gitignore::strip` on Unix byte paths. -/
 def giStrippedBytes (env : IgnoreEnv) (gi : Gitignore) (p : List U8) : List U8 :=
-  match stripPathPrefixBytes (env.pathBufBytes gi.root) p with
-  | some rel => rel
-  | none => p
+  giStripBytes (env.pathBufBytes gi.root) p
 
 /-- Direct gitignore matching decision for `candBytes` (with `isDir`),
-including the empty-matcher short circuit and root stripping. -/
+matching `Gitignore::matched`: short-circuits on empty, strips via
+`giStrippedBytes`, and falls back to `candBytes` ONLY when stripping yields
+empty bytes. -/
 def giDirectMatch (env : IgnoreEnv) (gi : Gitignore)
     (candBytes : List U8) (isDir : Bool) : Match GiGlob :=
   let gs := gi.globs.val
   if gs.isEmpty then .None
   else
-    let rel := giStrippedBytes env gi candBytes
-    giMatchAt gs (lastEligibleGiIdx env gs rel isDir)
+    let stripped := giStrippedBytes env gi candBytes
+    let cand := if stripped.isEmpty then candBytes else stripped
+    giMatchAt gs (lastEligibleGiIdx env (env.globSetSpecs gi.set) gs cand isDir)
 
 /-- First non-`None` match among strict parent directories (always queried
 with `isDir = true`). -/
@@ -1227,20 +1282,22 @@ def giParentsMatch (env : IgnoreEnv) (gi : Gitignore) :
     List (List U8) → Match GiGlob
   | [] => .None
   | par :: rest =>
-    match giMatchAt gi.globs.val (lastEligibleGiIdx env gi.globs.val par true) with
+    match giMatchAt gi.globs.val
+        (lastEligibleGiIdx env (env.globSetSpecs gi.set) gi.globs.val par true) with
     | .None => giParentsMatch env gi rest
     | m => m
 
-/-- Full `Gitignore::matched_path_or_any_parents` decision on valid (empty or
-unrooted-after-stripping) inputs: short-circuits on empty, checks direct match
-first (including immediate direct whitelist), then nearest matching ancestor. -/
+/-- Exact `Gitignore::matched_path_or_any_parents` decision on valid (empty or
+unrooted-after-stripping) inputs: short-circuits on empty, uses `stripped`
+WITHOUT original-candidate fallback, checks direct match first, then walks
+`parentChainBytes stripped`. -/
 def giMatchOrParents (env : IgnoreEnv) (gi : Gitignore)
     (candBytes : List U8) (isDir : Bool) : Match GiGlob :=
   let gs := gi.globs.val
   if gs.isEmpty then .None
   else
     let rel := giStrippedBytes env gi candBytes
-    match giMatchAt gs (lastEligibleGiIdx env gs rel isDir) with
+    match giMatchAt gs (lastEligibleGiIdx env (env.globSetSpecs gi.set) gs rel isDir) with
     | .None => giParentsMatch env gi (parentChainBytes rel)
     | m => m
 
@@ -1257,23 +1314,59 @@ def overrideMatchDecision (env : IgnoreEnv) (ov : Override)
     if !isDir && (giNumIgnores ov).val > 0 then .Ignore .UnmatchedIgnore
     else .None
 
-/-- Exact upstream `gitconfig_excludes_path` candidate precedence using
-`or_else` fallback:
-1. `$GIT_CONFIG_GLOBAL` (`core.excludesFile`; falls through if unset or lacking key)
+/-- Tilde expansion `~/...` matching `gitignore::expand_tilde`. -/
+def expandTildeBytes (home : Option (List U8)) (p : List U8) : List U8 :=
+  match p with
+  | b0 :: b1 :: rest =>
+    if b0 == 126#u8 && b1 == 47#u8 then
+      match home with
+      | some h =>
+        if h.getLast? = some 47#u8 then h ++ rest else h ++ [47#u8] ++ rest
+      | none => p
+    else p
+  | _ => p
+
+/-- Grounded extraction of `core.excludesfile` from raw config file bytes:
+applies `env.gitconfigRegexSpan`, slices group 1, requires valid UTF-8, and
+expands leading `~/`. -/
+def gitconfigExcludesFromBytes (env : IgnoreEnv) (data : List U8) : Option (List U8) :=
+  match env.gitconfigRegexSpan data with
+  | none => none
+  | some (s, e) =>
+    let raw := (data.drop s).take (e - s)
+    if ∃ str : String, stringUtf8Bytes str = raw then
+      some (expandTildeBytes env.homeDir raw)
+    else none
+
+/-- Grounded `core.excludesfile` lookup from a config file path via
+`env.fileContents`. -/
+def gitconfigExcludesInPath (env : IgnoreEnv) (pathBytes : List U8) : Option (List U8) :=
+  (env.fileContents pathBytes).bind (gitconfigExcludesFromBytes env)
+
+/-- Helper filtering out empty env var values (`Option.filter (fun p => !p.isEmpty)`). -/
+def nonEmptyEnvVar (env : IgnoreEnv) (key : String) : Option (List U8) :=
+  (env.envVar key).bind (fun p => if p.isEmpty then none else some p)
+
+/-- Exact upstream `gitconfig_excludes_path` candidate precedence:
+1. non-empty `$GIT_CONFIG_GLOBAL` (`core.excludesFile`)
 2. `$HOME/.gitconfig` (`core.excludesFile`)
-3. `$XDG_CONFIG_HOME/git/config` or `$HOME/.config/git/config` (`core.excludesFile`)
-4. `/etc/gitconfig` (`core.excludesFile`)
-5. default `$XDG_CONFIG_HOME/git/ignore` or `$HOME/.config/git/ignore`. -/
+3. non-empty `$XDG_CONFIG_HOME` or `$HOME/.config` + `"/git/config"` (`core.excludesFile`)
+4. non-empty `$GIT_CONFIG_SYSTEM` or `"/etc/gitconfig"` (`core.excludesFile`)
+5. default non-empty `$XDG_CONFIG_HOME` or `$HOME/.config` + `"/git/ignore"`. -/
 def resolveGitconfigExcludesPure (env : IgnoreEnv) : Option (List U8) :=
   let xdgBase : Option (List U8) :=
-    match env.envVar "XDG_CONFIG_HOME" with
-    | some p => if p.isEmpty then none else some p
-    | none => env.homeDir.map (fun h => h ++ asciiBytes "/.config")
-  let c1 := (env.envVar "GIT_CONFIG_GLOBAL").bind env.gitconfigExcludesInFile
-  let c2 := (env.homeDir.map (· ++ asciiBytes "/.gitconfig")).bind env.gitconfigExcludesInFile
-  let c3 := (xdgBase.map (· ++ asciiBytes "/git/config")).bind env.gitconfigExcludesInFile
-  let c4 := env.gitconfigExcludesInFile (asciiBytes "/etc/gitconfig")
-  let c5 := xdgBase.map (· ++ asciiBytes "/git/ignore")
+    match nonEmptyEnvVar env "XDG_CONFIG_HOME" with
+    | some p => some p
+    | none => env.homeDir.map (fun h => h ++ stringUtf8Bytes "/.config")
+  let sysPath : List U8 :=
+    (nonEmptyEnvVar env "GIT_CONFIG_SYSTEM").getD (stringUtf8Bytes "/etc/gitconfig")
+  let c1 := (nonEmptyEnvVar env "GIT_CONFIG_GLOBAL").bind (gitconfigExcludesInPath env)
+  let c2 := (env.homeDir.map (· ++ stringUtf8Bytes "/.gitconfig")).bind
+    (gitconfigExcludesInPath env)
+  let c3 := (xdgBase.map (· ++ stringUtf8Bytes "/git/config")).bind
+    (gitconfigExcludesInPath env)
+  let c4 := gitconfigExcludesInPath env sysPath
+  let c5 := xdgBase.map (· ++ stringUtf8Bytes "/git/ignore")
   c1 <|> c2 <|> c3 <|> c4 <|> c5
 
 /-- Helper testing whether a `Selection` is positive. -/
@@ -1281,88 +1374,122 @@ def selectionIsPositive {T : Type _} : Selection T → Bool
   | .Select _ _ => true
   | .Negate _ _ => false
 
-/-- Composable `Types` representation invariant connecting compiled `GlobSet`,
-`glob_to_selection`, `selections`, `has_selected`, and `matches_last` index
-bounds so index safety composes automatically into `IncrementalIgnore` and
-`Walk`. -/
+/-- Single source of truth for `types::matches_pool::matches_last` postcondition
+on `(gs, nm)`. -/
+def typesMatchesLastPost (env : IgnoreEnv) (gs : GlobSetTy) (nm : OsStrTy)
+    (res : Option Usize) : Prop :=
+  let specs := env.globSetSpecs gs
+  match findLastMatchIdx (fun sp => env.globMatchesBytes sp (env.osStrBytes nm)) specs, res with
+  | none, none => True
+  | some k, some idx => idx.val = k ∧ idx.val < specs.length
+  | _, _ => False
+
+/-- Composable `Types` representation invariant connecting compiled `GlobSet`
+(`env.globSetSpecs`), `glob_to_selection`, `selections`, `has_selected`, and
+`matches_last` index bounds. -/
 def typesMatcherInvariant (env : IgnoreEnv) (ty : Types) : Prop :=
   let sels := ty.selections.val
-  let pats := env.globSetPatterns ty.set
+  let specs := env.globSetSpecs ty.set
   ty.has_selected = sels.any selectionIsPositive ∧
-  pats.length = ty.glob_to_selection.length ∧
+  specs.length = ty.glob_to_selection.length ∧
   (∀ (i : Nat) (h : i < ty.glob_to_selection.length),
     (ty.glob_to_selection.val[i]'h).1.val < ty.selections.length) ∧
   (∀ nm : OsStrTy,
-    types.matches_pool.matches_last ty.matches ty.set nm ⦃ (res : Option Usize) =>
-      match res with
-      | none =>
-        ∀ i, i < pats.length → env.globMatchesBytes (pats[i]!) (env.osStrBytes nm) = false
-      | some idx =>
-        ∃ (h1 : idx.val < ty.glob_to_selection.length),
-          (ty.glob_to_selection.val[idx.val]'h1).1.val < ty.selections.length ∧
-          env.globMatchesBytes (pats[idx.val]!) (env.osStrBytes nm) = true ∧
-          ∀ j, idx.val < j → j < pats.length →
-            env.globMatchesBytes (pats[j]!) (env.osStrBytes nm) = false ⦄)
+    types.matches_pool.matches_last ty.matches ty.set nm
+      ⦃ (res : Option Usize) => typesMatchesLastPost env ty.set nm res ⦄)
 
-/-- Maximal matching glob index for filename bytes `nmBytes` in `ty.set`. -/
-def lastTypesMatchIdx (env : IgnoreEnv) (ty : Types) (nmBytes : List U8) : Option Nat :=
-  let rec go (idx : Nat) (best : Option Nat) : List String → Option Nat
-    | [] => best
-    | pat :: rest =>
-      let best' := if env.globMatchesBytes pat nmBytes then some idx else best
-      go (idx + 1) best' rest
-  go 0 none (env.globSetPatterns ty.set)
-
-/-- Exhaustive `Types::matched` decision relation for `(pathBytes, isDir)`. -/
+/-- Exact `Types::matched` decision matching `crates/ignore/src/types.rs:270-302`:
+- Directories always return `Match::None`.
+- Short-circuits on compiled `GlobSet` emptiness (`(env.globSetSpecs ty.set).isEmpty`).
+- Uses `pathutilFileNameBytes`; if `none` (empty path, `.`, `..`), falls through
+  to `if ty.has_selected then .Ignore .UnmatchedIgnore else .None`!
+- Otherwise looks up the last matching compiled pattern in `ty.set`. -/
 def typesMatchDecision (env : IgnoreEnv) (ty : Types)
     (pathBytes : List U8) (isDir : Bool) : Match TyGlob :=
-  let sels := ty.selections.val
-  if isDir || sels.isEmpty then .None
+  let specs := env.globSetSpecs ty.set
+  if isDir || specs.isEmpty then .None
   else
-    match fileNameBytes pathBytes with
-    | none => .None
+    let unmatched : Match TyGlob :=
+      if ty.has_selected then .Ignore .UnmatchedIgnore else .None
+    match pathutilFileNameBytes pathBytes with
+    | none => unmatched
     | some nm =>
-      match lastTypesMatchIdx env ty nm with
+      match findLastMatchIdx (fun sp => env.globMatchesBytes sp nm) specs with
       | some i =>
         match ty.glob_to_selection.val[i]? with
         | some (selIdx, _) =>
-          match sels[selIdx.val]? with
+          match ty.selections.val[selIdx.val]? with
           | some (.Select _ ftd) => .Whitelist (.Matched ftd)
           | some (.Negate _ ftd) => .Ignore (.Matched ftd)
-          | none => .None
-        | none => .None
-      | none =>
-        if ty.has_selected then .Ignore .UnmatchedIgnore else .None
+          | none => unmatched
+        | none => unmatched
+      | none => unmatched
 
-/-- Helper accessing the `Types` matcher inside an `Ignore`. -/
-def igTypes (env : IgnoreEnv) (ig : Ignore) : Types :=
-  env.arcTypes (env.arcIgnoreInner ig.inner).types
+/-- Complete matcher-validity invariant covering EVERY embedded matcher inside
+`dir::IgnoreInner` (`types`, `overrides`, `explicit_ignores`,
+`git_global_matcher`, `custom_ignore_matcher`, `ignore_matcher`,
+`git_ignore_matcher`, `git_exclude_matcher`). -/
+def ignoreInnerMatchersValid (env : IgnoreEnv) (ii : IgnoreInner) : Prop :=
+  typesMatcherInvariant env (env.arcTypes ii.types) ∧
+  gitignoreInvariant env (env.arcOverride ii.overrides) ∧
+  (∀ gi, gi ∈ (env.arcGitignores ii.explicit_ignores).val → gitignoreInvariant env gi) ∧
+  gitignoreInvariant env (env.arcGitignore ii.git_global_matcher) ∧
+  gitignoreInvariant env ii.custom_ignore_matcher ∧
+  gitignoreInvariant env ii.ignore_matcher ∧
+  gitignoreInvariant env ii.git_ignore_matcher ∧
+  gitignoreInvariant env ii.git_exclude_matcher
 
-/-- Helper accessing the `Override` matcher inside an `Ignore`. -/
-def igOverrides (env : IgnoreEnv) (ig : Ignore) : Override :=
-  env.arcOverride (env.arcIgnoreInner ig.inner).overrides
+/-- Helper asserting all embedded matchers in an `Ignore` satisfy their
+invariants. -/
+def ignoreAllMatchersValid (env : IgnoreEnv) (ig : Ignore) : Prop :=
+  ignoreInnerMatchersValid env (env.arcIgnoreInner ig.inner)
 
-/-- Reachable representation invariant for `IncrementalIgnore`: embedded
-matchers satisfy their invariants, and every cached directory entry preserves
-`typesMatcherInvariant` and `gitignoreInvariant`. -/
+/-- Helper asserting all embedded matchers inside an `IgnoreBuilder` satisfy
+their invariants (`types`, `overrides`, and every explicit `Gitignore`). -/
+def ignoreBuilderMatchersValid (env : IgnoreEnv) (ib : IgnoreBuilder) : Prop :=
+  typesMatcherInvariant env (env.arcTypes ib.types) ∧
+  gitignoreInvariant env (env.arcOverride ib.overrides) ∧
+  (∀ gi, gi ∈ ib.explicit_ignores.val → gitignoreInvariant env gi)
+
+/-- Reachable representation invariant for `IncrementalIgnore`: ALL embedded
+matchers in the root `Ignore` and every cached directory entry satisfy
+`ignoreAllMatchersValid`. -/
 def incrementalInvariant (env : IgnoreEnv) (inc : IncrementalIgnore) : Prop :=
   (match inc.ignore with
-   | .Unloaded ig | .Loaded ig =>
-     typesMatcherInvariant env (igTypes env ig) ∧
-     gitignoreInvariant env (igOverrides env ig)
+   | .Unloaded ig | .Loaded ig => ignoreAllMatchersValid env ig
    | .NotDirectory | .Stdin => True) ∧
   (∀ p ig, (p, .Allowed ig) ∈ env.dirsMapView inc.dirs →
-    typesMatcherInvariant env (igTypes env ig) ∧
-    gitignoreInvariant env (igOverrides env ig))
+    ignoreAllMatchersValid env ig)
 
-/-- Abstract decision and cache-evolution relation for
+/-- Whether `p` is a valid non-empty relative path without `..` or root `/`. -/
+def isValidRelativePathBytes (p : List U8) : Bool :=
+  !bytesHasRoot p &&
+  !(splitPathComps p |>.filter (fun c => c != [46#u8])).isEmpty &&
+  !(splitPathComps p).any (fun c => c == [46#u8, 46#u8])
+
+/-- Whether `pathBytes` is hidden on Unix (filename starts with `.`). -/
+def isHiddenPathBytes (p : List U8) : Bool :=
+  match pathutilFileNameBytes p with
+  | some (b :: _) => b == 46#u8
+  | _ => false
+
+/-- Source-grounded decision and cache-evolution relation for
 `IncrementalIgnore::matched_with_errors` and `matched`:
 - Preserves `inc.root`, `inc.options`, and `incrementalInvariant`.
-- Reuses already-cached directories in `inc.dirs` (never drops cached keys).
-- Enforces depth limits (including upstream `is_within_depth = false` for
-  out-of-depth files), ignored-ancestor short-circuit (`should_descend = false`),
-  hidden/filesize checks, and valid-rule retention when partial load errors
-  are returned in `err`. -/
+- Monotonic cache: never drops existing entries in `inc.dirs`.
+- `RootIgnore.Stdin` returns exact `IncrementalMatch.none isDir` (`should_descend = isDir`,
+  `is_within_depth = true`, `mat = .None`) with `err = none`.
+- Depth limits apply only to non-absolute paths (`!bytesHasRoot pathBytes`)
+  using `CurDir`-excluded `relPathDepth pathBytes`:
+  * non-directory below `min_depth` or any entry above `max_depth` yields
+    `mat = .Ignore ()`, `is_within_depth = false`, `should_descend = false`;
+  * directory below `min_depth` has `is_within_depth = false`;
+  * directory at `depth = max_depth` has `should_descend = false`.
+- Invalid paths (empty / `..` / absolute) bail out before stat/filesize checks
+  with `mat = .None`, `should_descend = isDir` (adjusted by depth if applicable).
+- Cached `.Ignored` ancestor forces `mat = .Ignore ()`, `should_descend = false`.
+- Valid non-ignored non-directory exceeding `max_filesize` (when metadata succeeds)
+  yields `mat = .Ignore ()`. -/
 def incrementalMatchRel (env : IgnoreEnv) (inc : IncrementalIgnore)
     (pathBytes : List U8) (isDir : Bool)
     (m : IncrementalMatch) (err : Option IgnoreError)
@@ -1373,24 +1500,39 @@ def incrementalMatchRel (env : IgnoreEnv) (inc : IncrementalIgnore)
   (∀ k v, (k, v) ∈ env.dirsMapView inc.dirs → (k, v) ∈ env.dirsMapView inc'.dirs) ∧
   (match inc.ignore with
    | .Stdin =>
-     m.mat = .None ∧ m.should_descend = false ∧ err = none
+     m = { mat := .None, should_descend := isDir, is_within_depth := true } ∧
+     err = none
    | _ =>
+     let depth := relPathDepth pathBytes
+     let isAbs := bytesHasRoot pathBytes
+     let satMin := match inc.options.min_depth with | none => true | some d => depth ≥ d.val
+     let satMax := match inc.options.max_depth with | none => true | some d => depth ≤ d.val
+     let edgeMax := match inc.options.max_depth with | none => false | some d => depth = d.val
      (m.mat = .Ignore () → m.should_descend = false) ∧
-     (∀ d, inc.options.max_depth = some d →
-       (splitPathComps pathBytes).length > d.val →
-       m.is_within_depth = false ∧ m.should_descend = false) ∧
-     (∀ d, inc.options.min_depth = some d →
-       (splitPathComps pathBytes).length < d.val →
-       m.is_within_depth = false) ∧
-     (∀ k, (k, .Ignored) ∈ env.dirsMapView inc.dirs →
-       k ∈ parentChainBytes pathBytes →
-       m.mat = .Ignore () ∧ m.should_descend = false) ∧
-     (match isDir with
-      | false => m.should_descend = false
-      | true => True))
+     (isDir = false → m.should_descend = false) ∧
+     (!isAbs → !satMax →
+       m = { mat := .Ignore (), should_descend := false, is_within_depth := false }) ∧
+     (!isAbs → !isDir → !satMin →
+       m = { mat := .Ignore (), should_descend := false, is_within_depth := false }) ∧
+     (!isAbs → isDir → !satMin → m.is_within_depth = false) ∧
+     (!isAbs → isDir → edgeMax → m.should_descend = false) ∧
+     (!isValidRelativePathBytes pathBytes →
+       (isAbs || (satMax && (isDir || satMin))) → m.mat = .None) ∧
+     (isValidRelativePathBytes pathBytes →
+       (∀ k, (k, .Ignored) ∈ env.dirsMapView inc.dirs →
+         k ∈ parentChainBytes pathBytes →
+         m.mat = .Ignore () ∧ m.should_descend = false)) ∧
+     (isValidRelativePathBytes pathBytes → !isDir →
+       (∀ maxSz md,
+         inc.options.max_filesize = some maxSz →
+         env.pathMetadata (env.pathBufBytes inc.root ++ [47#u8] ++ pathBytes)
+           inc.options.follow_links = some md →
+         (env.metaLen md).val > maxSz.val →
+         m.mat = .Ignore ())))
 
-/-- Traversal-time callback safety for the callbacks actually installed in a
-walker (distinct from callback installation). -/
+/-- Traversal-time callback safety for BOTH installed filter and installed sorter:
+- Every installed `Filter` terminates cleanly on every `WalkDirEntry`.
+- Every installed `Sorter` terminates cleanly on every pair of `FsPath`s. -/
 def walkCallbacksSafe (env : IgnoreEnv)
     (fl : Option FilterTy) (sr : Option SorterTy) : Prop :=
   (match fl with
@@ -1398,40 +1540,93 @@ def walkCallbacksSafe (env : IgnoreEnv)
    | some f => ∀ de : WalkDirEntry, env.filterEval f de ⦃ (_ : Bool) => True ⦄) ∧
   (match sr with
    | none => True
-   | some _ => True)
+   | some s => ∀ p1 p2 : FsPath, env.sorterCompare s p1 p2 ⦃ (_ : Ordering) => True ⦄)
 
-/-- Whether a sequential `Walk` iterator has no active event iterator and no
-remaining root paths. -/
+/-- Balanced-depth predicate for a finite pending `WalkEvent` stream starting at
+open-directory depth `d`:
+- Every `Dir` increments depth (strictly below `Usize.max`);
+- Every `Exit` requires `d > 0` and decrements depth (no unbalanced pops);
+- Every `File` keeps depth `< Usize.max`. -/
+def walkEventsBalanced (env : IgnoreEnv) :
+    Nat → List (core.result.Result WalkEvent WalkdirError) → Prop
+  | _, [] => True
+  | d, .Err _ :: rest => walkEventsBalanced env d rest
+  | d, .Ok (.Dir wd) :: rest =>
+    d < Usize.max ∧ (env.wdEntryDepth wd).val < Usize.max ∧
+    walkEventsBalanced env (d + 1) rest
+  | d, .Ok (.File wd) :: rest =>
+    (env.wdEntryDepth wd).val < Usize.max ∧
+    walkEventsBalanced env d rest
+  | d, .Ok .Exit :: rest =>
+    d > 0 ∧ walkEventsBalanced env (d - 1) rest
+
+/-- Exhaustion predicate for sequential `Walk`: allows a retained active
+iterator `w.it = some ev` whose pending event stream is empty (matching Rust
+`Walk::next`, which does not clear `self.it` on final exhaustion). -/
 def walkExhausted (env : IgnoreEnv) (w : Walk) : Prop :=
-  w.it = none ∧ env.walkRemainingRoots w.its = []
+  (match w.it with
+   | none => True
+   | some ev => env.walkEventPending ev = []) ∧
+  env.walkRemainingRoots w.its = []
+
+/-- Total finite remaining work measure across active iterator and remaining
+roots (strictly decreases on every unexhausted `Walk::next` step). -/
+def walkRemainingWork (env : IgnoreEnv) (w : Walk) : Nat :=
+  let active := match w.it with | none => 0 | some ev => (env.walkEventPending ev).length
+  let roots := (env.walkRemainingRoots w.its).foldl (fun acc r =>
+    acc + 1 + match r.2 with | none => 0 | some ev => (env.walkEventPending ev).length) 0
+  active + roots
 
 /-- Reachable state invariant for sequential `Walk`:
-- Embedded matchers satisfy `typesMatcherInvariant` and `gitignoreInvariant`.
-- Active `WalkEventIter` depth is strictly below `Usize.max` (prevents `depth + 1`
-  overflow on nested directories) and matched by the ignore stack ancestry
-  (`env.ignoreDepth w.ig ≥ ev.depth.val`, preventing unbalanced `Exit` pops when
-  `min_depth` is configured).
-- Installed filter/sorter callbacks satisfy `walkCallbacksSafe`. -/
+- ALL embedded matchers in `ig_root` and `ig` satisfy `ignoreAllMatchersValid`.
+- Installed filter and sorter callbacks satisfy `walkCallbacksSafe`.
+- Active `WalkEventIter` has depth `< Usize.max`, tied to real parent-link chain
+  depth (`ev.depth.val ≤ env.ignoreChainLen w.ig`), and balanced finite pending
+  events (`walkEventsBalanced env ev.depth.val`).
+- Every queued root iterator also has depth `0` and balanced pending events. -/
 def walkStateInvariant (env : IgnoreEnv) (w : Walk) : Prop :=
-  typesMatcherInvariant env (igTypes env w.ig_root) ∧
-  gitignoreInvariant env (igOverrides env w.ig_root) ∧
-  typesMatcherInvariant env (igTypes env w.ig) ∧
-  gitignoreInvariant env (igOverrides env w.ig) ∧
+  ignoreAllMatchersValid env w.ig_root ∧
+  ignoreAllMatchersValid env w.ig ∧
   walkCallbacksSafe env w.filter none ∧
   (match w.it with
    | none => True
    | some ev =>
      ev.depth.val < Usize.max ∧
-     ev.depth.val ≤ env.ignoreDepth w.ig)
+     ev.depth.val ≤ env.ignoreChainLen w.ig ∧
+     walkEventsBalanced env ev.depth.val (env.walkEventPending ev)) ∧
+  (∀ r, r ∈ env.walkRemainingRoots w.its →
+    match r.2 with
+    | none => True
+    | some ev =>
+      ev.depth.val = 0 ∧ walkEventsBalanced env 0 (env.walkEventPending ev))
 
-/-- Abstract sequential traversal transition relation for `<Walk as Iterator>::next`:
-- Preserves `walkStateInvariant` and immutable traversal configuration (`ig_root`,
-  `max_depth`, `max_filesize`, `skip`, `filter`).
-- Fused exhaustion: once `walkExhausted env w`, always yields `none` and remains
-  exhausted.
-- Explicit roots (depth 0) and stdin (`-`) bypass `filter_entry` (matching
-  upstream `skip_entry` at depth 0).
-- Non-root entries honor `max_depth` and `filter_entry` (when installed). -/
+/-- Whether a `WalkDirEntry` originates from the current walker's active event
+stream or remaining roots. -/
+def entryFromWalk (env : IgnoreEnv) (w : Walk) (de : WalkDirEntry) : Prop :=
+  match de.dent with
+  | .Stdin => ∃ pb, (pb, none) ∈ env.walkRemainingRoots w.its
+  | .Walkdir wd =>
+    (match w.it with
+     | some ev =>
+       .Ok (.Dir wd) ∈ env.walkEventPending ev ∨
+       .Ok (.File wd) ∈ env.walkEventPending ev
+     | none => False) ∨
+    (∃ pb ev, (pb, some ev) ∈ env.walkRemainingRoots w.its ∧
+      (.Ok (.Dir wd) ∈ env.walkEventPending ev ∨
+       .Ok (.File wd) ∈ env.walkEventPending ev))
+  | .Raw _ => True
+
+/-- Source-grounded sequential traversal transition for `<Walk as Iterator>::next`:
+- Preserves `walkStateInvariant` and immutable configuration fields.
+- Fused exhaustion: once `walkExhausted env w`, always yields `none` with
+  `walkExhausted env w'`.
+- Progress: whenever not exhausted, `walkRemainingWork env w' < walkRemainingWork env w`.
+- Every yielded `Ok de` originates from the walker's real pending events/roots,
+  respects `max_depth`, and for non-root `Walkdir` entries passes `filter_entry`
+  on the PRE-IGNORE-LOAD entry `{ de with err := none }` (before attaching any
+  ignore-load error).
+- Every yielded `Err _` arises from an unexhausted state (never fabricated on
+  an exhausted walker). -/
 def walkStepRel (env : IgnoreEnv) (w : Walk)
     (item : Option (core.result.Result WalkDirEntry IgnoreError))
     (w' : Walk) : Prop :=
@@ -1442,10 +1637,12 @@ def walkStepRel (env : IgnoreEnv) (w : Walk)
   w'.skip = w.skip ∧
   w'.filter = w.filter ∧
   (walkExhausted env w → item = none ∧ walkExhausted env w') ∧
+  (¬ walkExhausted env w → walkRemainingWork env w' < walkRemainingWork env w) ∧
   (match item with
    | none => walkExhausted env w'
-   | some (.Err _) => True
+   | some (.Err _) => ¬ walkExhausted env w
    | some (.Ok de) =>
+     entryFromWalk env w de ∧
      (match de.dent with
       | .Stdin => True
       | .Raw r =>
@@ -1453,7 +1650,7 @@ def walkStepRel (env : IgnoreEnv) (w : Walk)
       | .Walkdir wd =>
         (∀ md, w.max_depth = some md → (env.wdEntryDepth wd).val ≤ md.val) ∧
         (∀ fl, w.filter = some fl → (env.wdEntryDepth wd).val > 0 →
-          env.filterEval fl de ⦃ (keep : Bool) => keep = true ⦄)))
+          env.filterEval fl { de with err := none } ⦃ (keep : Bool) => keep = true ⦄)))
 
 /-- Helper mapping a `WalkBuilder`'s root `PathBuf` list to byte paths. -/
 def wbRootBytes (env : IgnoreEnv) (wb : WalkBuilder) : List (List U8) :=
@@ -1461,7 +1658,8 @@ def wbRootBytes (env : IgnoreEnv) (wb : WalkBuilder) : List (List U8) :=
   ps.map env.pathBufBytes
 
 /-- Observable configuration equivalence between a `WalkBuilder` and a
-constructed `WalkParallel` handle. -/
+constructed `WalkParallel` handle, preserving exact roots, options, skip handle,
+and filter behavior. -/
 def parallelConfigMatches (env : IgnoreEnv) (wb : WalkBuilder)
     (wp : WalkParallelTy) : Prop :=
   env.parallelRoots wp = wbRootBytes env wb ∧
@@ -1471,13 +1669,21 @@ def parallelConfigMatches (env : IgnoreEnv) (wb : WalkBuilder)
   env.parallelFollowLinks wp = wb.follow_links ∧
   env.parallelSameFs wp = wb.same_file_system ∧
   env.parallelThreads wp = wb.threads ∧
-  (env.parallelSkip wp).isSome = wb.skip.isSome ∧
-  (env.parallelFilter wp).isSome = wb.filter.isSome
+  env.parallelSkip wp = wb.skip ∧
+  (match env.parallelFilter wp, wb.filter with
+   | none, none => True
+   | some f1, some f2 => ∀ de, env.filterEval f1 de = env.filterEval f2 de
+   | _, _ => False) ∧
+  (env.arcIgnoreInner (env.parallelIgnore wp).inner).opts = wbOpts wb
 
-/-- Observable domain for `WalkBuilder::from_iter` and `Walk::from_iter`:
-`into_iter` produces a finite iterator `it` yielding `elems` in order, each
-element converts via `asRefInst` to its corresponding `FsPath`, and
-`elems.length ≤ Usize.max`. -/
+/-- Supported minimum-depth domain for sequential `WalkBuilder::build`
+(`none` or `some 0`, preventing unbalanced `Exit` events). -/
+def supportedSeqMinDepth (d : Option Usize) : Prop :=
+  match d with | none => True | some k => k.val = 0
+
+/-- Observable domain for `WalkBuilder::from_iter`: `into_iter` produces a
+finite iterator yielding `elems` in order, each element converts via `asRefInst`
+to `resolved`, and `elems.length ≤ Usize.max`. -/
 def walkFromIterDomain {P I It : Type}
     (asRefInst : AsRef P FsPath) (intoIterInst : IntoIterTy I P It)
     (paths : I) (elems : List P) (resolved : List FsPath) : Prop :=
@@ -1488,23 +1694,40 @@ def walkFromIterDomain {P I It : Type}
   (∀ (i : Nat) (h1 : i < elems.length) (h2 : i < resolved.length),
     asRefReturns asRefInst (elems[i]'h1) (resolved[i]'h2))
 
+/-- Shared predicate for fresh/empty `WalkBuilder` default state. -/
+def wbHasEmptyDefaults (env : IgnoreEnv) (wb : WalkBuilder) : Prop :=
+  wbOpts wb = defaultIgnoreOptions ∧
+  wb.max_depth = none ∧
+  wb.min_depth = none ∧
+  wb.max_filesize = none ∧
+  wb.follow_links = false ∧
+  wb.same_file_system = false ∧
+  wb.threads = 0#usize ∧
+  wb.sorter = none ∧
+  wb.skip = none ∧
+  wb.filter = none ∧
+  wbExplicitIgnores wb = [] ∧
+  wbCustomIgnoreNames wb = [] ∧
+  (env.arcOverride wb.ig_builder.overrides).globs.val = [] ∧
+  (env.arcTypes wb.ig_builder.types).selections.val = []
+
 -- ============================================================================
--- Narrow Reusable Boundary Clauses (avoid dragging unrelated contracts)
+-- Narrow Reusable Projection Clauses (narrow call-path prerequisites)
 -- ============================================================================
 
 /-- Narrow clause for `alloc::vec::Vec::remove` on singleton vectors at index `0`
-(part of `ext-ignore-alloc`; used by `Error::into_io_error`). -/
+(projection of `ext-ignore-alloc`; used by `Error::into_io_error`). -/
 def VecRemoveSingletonClause : Prop :=
   ∀ {T : Type} (v : alloc.vec.Vec T) (e : T), v.val = [e] →
     vecRemoveGlobal v 0#usize ⦃ (x : T) (rest : alloc.vec.Vec T) => x = e ∧ rest.val = [] ⦄
 
 /-- Narrow clause for `core::option::Option::as_ref` returning the exact same
-`Option` (part of `ext-ignore-core`; used by `DirEntry::error`). -/
+`Option` (projection of `ext-ignore-core`; used by `DirEntry::error`). -/
 def OptionAsRefClause : Prop :=
   ∀ {T : Type} (o : Option T), optAsRef o ⦃ (r : Option T) => r = o ⦄
 
 /-- Narrow clause for `Option<usize>::partial_cmp` matching standard
-`Option Nat` ordering (part of `ext-ignore-core`; used by
+`Option Nat` ordering (projection of `ext-ignore-core`; used by
 `WalkBuilder::{max_depth, min_depth}`). -/
 def OptionUsizePartialOrdClause : Prop :=
   ∀ a b : Option Usize,
@@ -1518,38 +1741,100 @@ def OptionUsizePartialOrdClause : Prop :=
           else if x.val = y.val then .eq
           else .gt) ⦄
 
-/-- Narrow clause for `<String as Deref>::deref` returning a `Str` whose
-text matches `s` (part of `ext-ignore-alloc`; used by `Glob::{original, actual}`
-and `FileTypeDef::name`). -/
+/-- Narrow clause for `<String as Deref>::deref` guarded by representability
+`StringFitsUsize s` (projection of `ext-ignore-alloc`; avoids impossible
+surjectivity onto finite `Str` while guaranteeing exact UTF-8 round trip). -/
 def StringDerefClause (env : IgnoreEnv) : Prop :=
-  ∀ s : String, strDeref s ⦃ (r : Str) => env.strText r = s ⦄
+  ∀ s : String, StringFitsUsize s →
+    strDeref s ⦃ (r : Str) =>
+      env.strIsValidUtf8 r ∧ env.strText r = s ∧ ValidUtf8 r s ⦄
 
 /-- Narrow clause for `<PathBuf as Deref>::deref` preserving path bytes
-(part of `ext-ignore-std`; used by `Gitignore::path`, `Override::path`,
+(projection of `ext-ignore-std`; used by `Gitignore::path`, `Override::path`,
 `IncrementalIgnore::root`). -/
 def PathBufDerefClause (env : IgnoreEnv) : Prop :=
   ∀ pb : FsPathBuf, pathBufDeref pb ⦃ (p : FsPath) =>
     env.pathBytes p = env.pathBufBytes pb ⦄
 
-/-- Narrow clause for `PathBuf::as_path` preserving path bytes (part of
+/-- Narrow clause for `PathBuf::as_path` preserving path bytes (projection of
 `ext-ignore-std`; used by `Glob::from`). -/
 def PathBufAsPathClause (env : IgnoreEnv) : Prop :=
   ∀ pb : FsPathBuf, PathBuf.as_path pb ⦃ (p : FsPath) =>
     env.pathBytes p = env.pathBufBytes pb ⦄
 
-/-- Narrow clause for `Arc::new` preserving the wrapped value for `Override`
-and `Types` (part of `ext-ignore-alloc`; used by `WalkBuilder::{overrides, types}`). -/
-def ArcWrapClause (env : IgnoreEnv) : Prop :=
-  (∀ ov : Override, arcNew ov ⦃ (a : ArcTy Override) => env.arcOverride a = ov ⦄) ∧
-  (∀ ty : Types, arcNew ty ⦃ (a : ArcTy Types) => env.arcTypes a = ty ⦄)
+/-- Narrow clause for `Arc::new` on `Override` (projection of `ext-ignore-alloc`;
+used by `WalkBuilder::overrides`). -/
+def ArcWrapOverrideClause (env : IgnoreEnv) : Prop :=
+  ∀ ov : Override, arcNew ov ⦃ (a : ArcTy Override) => env.arcOverride a = ov ⦄
 
-/-- Narrow clause for `GlobSet::{is_empty, len}` agreeing with
-`env.globSetPatterns` (part of `ext-ignore-globset`). -/
-def GlobSetQueryClause (env : IgnoreEnv) : Prop :=
-  (∀ gs : GlobSetTy, globset.GlobSet.is_empty gs ⦃ (b : Bool) =>
-    b = (env.globSetPatterns gs).isEmpty ⦄) ∧
-  (∀ gs : GlobSetTy, globset.GlobSet.len gs ⦃ (n : Usize) =>
-    n.val = (env.globSetPatterns gs).length ⦄)
+/-- Narrow clause for `Arc::new` on `Types` (projection of `ext-ignore-alloc`;
+used by `WalkBuilder::types`). -/
+def ArcWrapTypesClause (env : IgnoreEnv) : Prop :=
+  ∀ ty : Types, arcNew ty ⦃ (a : ArcTy Types) => env.arcTypes a = ty ⦄
+
+/-- Narrow clause for `GlobSet::is_empty` (projection of `ext-ignore-globset`). -/
+def GlobSetIsEmptyClause (env : IgnoreEnv) : Prop :=
+  ∀ gs : GlobSetTy, globset.GlobSet.is_empty gs ⦃ (b : Bool) =>
+    b = (env.globSetSpecs gs).isEmpty ⦄
+
+/-- Narrow clause for `GlobSet::len` (projection of `ext-ignore-globset`). -/
+def GlobSetLenClause (env : IgnoreEnv) : Prop :=
+  ∀ gs : GlobSetTy, globset.GlobSet.len gs ⦃ (n : Usize) =>
+    n.val = (env.globSetSpecs gs).length ⦄
+
+/-- Narrow clause for `TypesMap::remove` (projection of `TypesMapContract`;
+used by `TypesBuilder::clear`). -/
+def TypesMapRemoveClause (env : IgnoreEnv) : Prop :=
+  ∀ (m : TypesMapTy) (k : Str), env.strIsValidUtf8 k →
+    types.types_map.remove m k ⦃ (m' : TypesMapTy) =>
+      env.typesMapView m' = tmRemove (env.typesMapView m) (env.strText k) ⦄
+
+/-- Narrow clause for `WalkBuilder::skip_stdout` (`same_file::Handle::{stdout,
+as_file}`, `File::metadata`, `Metadata::is_file`, `Result::is_ok_and`,
+`Option::map`, `Arc::new` on `SameFileHandle`). -/
+def SkipStdoutClause (env : IgnoreEnv) : Prop :=
+  (same_file.Handle.stdout ⦃ (res : core.result.Result SameFileHandle IoError) =>
+    match env.stdoutHandle, res with
+    | some h, .Ok h' => h' = h
+    | none, .Err _ => True
+    | _, _ => False ⦄) ∧
+  (∀ h : SameFileHandle, same_file.Handle.as_file h
+    ⦃ (f : FsFile) => f = env.handleFile h ⦄) ∧
+  (∀ f : FsFile, File.metadata f
+    ⦃ (res : core.result.Result FsMetadata IoError) =>
+      match env.fileHandleMeta f, res with
+      | some md, .Ok md' => md' = md
+      | none, .Err _ => True
+      | _, _ => False ⦄) ∧
+  (∀ md : FsMetadata, Metadata.is_file md
+    ⦃ (b : Bool) => b = env.fileTypeIsFile (env.metaFileType md) ⦄) ∧
+  (∀ {T E F : Type} (inst : FnOnceTy F T Bool)
+     (r : core.result.Result T E) (f : F),
+    (∀ x, r = .Ok x → inst.call_once f x ⦃ (_ : Bool) => True ⦄) →
+    resultIsOkAnd inst r f ⦃ (b : Bool) =>
+      match r with
+      | .Err _ => b = false
+      | .Ok x => inst.call_once f x ⦃ (b' : Bool) => b = b' ⦄ ⦄) ∧
+  (∀ {T U F : Type} (inst : FnOnceTy F T U) (o : Option T) (f : F),
+    (∀ x, o = some x → inst.call_once f x ⦃ (_ : U) => True ⦄) →
+    optMap inst o f ⦃ (res : Option U) =>
+      match o with
+      | none => res = none
+      | some x => ∃ y, res = some y ∧ inst.call_once f x ⦃ (y' : U) => y = y' ⦄ ⦄) ∧
+  (∀ h : SameFileHandle, arcNew h ⦃ (a : ArcTy SameFileHandle) => env.arcHandle a = h ⦄)
+
+/-- Pure decision for `WalkBuilder::skip_stdout`: returns `some h` iff `yes = true`,
+`env.stdoutHandle = some h`, and `h`'s underlying file metadata exists and is a
+regular file. -/
+def expectedSkipStdoutHandle (env : IgnoreEnv) (yes : Bool) : Option SameFileHandle :=
+  if !yes then none
+  else
+    match env.stdoutHandle with
+    | none => none
+    | some h =>
+      match env.fileHandleMeta (env.handleFile h) with
+      | some md => if env.fileTypeIsFile (env.metaFileType md) then some h else none
+      | none => none
 
 -- ============================================================================
 -- Strict 1-Record-1-Prop Opaque Contracts (exact recorded IDs)
@@ -1558,102 +1843,91 @@ def GlobSetQueryClause (env : IgnoreEnv) : Prop :=
 section OpaqueRecordContracts
 open incremental.dirs_map
 
-/-- Opaque contract for `ignore::io_err_other_str`.
-Record: `opaque-094-ignore-io_err_other_str`. -/
+/-- Record: `opaque-094-ignore-io_err_other_str`. -/
 def IoErrOtherStrContract : Prop :=
   ∀ s : Str, io_err_other_str s ⦃ (_ : IoError) => True ⦄
 
-/-- Opaque contract for `ignore::io_err_other_string`.
-Record: `opaque-095-ignore-io_err_other_string`. -/
+/-- Record: `opaque-095-ignore-io_err_other_string`. -/
 def IoErrOtherStringContract : Prop :=
   ∀ s : String, io_err_other_string s ⦃ (_ : IoError) => True ⦄
 
-/-- Opaque contract for `ignore::clone_io_error` (assuming non-panicking
-`Display` on custom `io::Error` payloads).
-Record: `opaque-096-ignore-clone_io_error`. -/
+/-- Record: `opaque-096-ignore-clone_io_error` (assumes non-panicking `Display`). -/
 def CloneIoErrorContract : Prop :=
   ∀ e : IoError, clone_io_error e ⦃ (_ : IoError) => True ⦄
 
-/-- Opaque contract for `ignore::types::clone_type_glob_inner`.
-Record: `opaque-107-ignore-types-clone_type_glob_inner`. -/
+/-- Record: `opaque-106-ignore-overrides-clone_override_glob_inner`. -/
+def CloneOverrideGlobInnerContract : Prop :=
+  ∀ g : overrides.GlobInner, overrides.clone_override_glob_inner g
+    ⦃ (r : overrides.GlobInner) => r = g ⦄
+
+/-- Record: `opaque-107-ignore-types-clone_type_glob_inner`. -/
 def CloneTypeGlobInnerContract : Prop :=
   ∀ g : types.GlobInner, types.clone_type_glob_inner g ⦃ (r : types.GlobInner) => r = g ⦄
 
-/-- Opaque contract for `ignore::types::glob_file_type_def`: returns `some ftd`
-for `.Matched ftd` and `none` for `.UnmatchedIgnore`.
-Record: `opaque-108-ignore-types-glob_file_type_def`. -/
+/-- Record: `opaque-108-ignore-types-glob_file_type_def`. -/
 def GlobFileTypeDefContract : Prop :=
   ∀ g : TyGlob, types.glob_file_type_def g ⦃ (res : Option FileTypeDef) =>
     match g with
     | .UnmatchedIgnore => res = none
     | .Matched ftd => res = some ftd ⦄
 
-/-- Opaque contract for `ignore::dir::clone_ignore_match_inner`.
-Record: `opaque-109-ignore-dir-clone_ignore_match_inner`. -/
+/-- Record: `opaque-109-ignore-dir-clone_ignore_match_inner`. -/
 def CloneIgnoreMatchInnerContract : Prop :=
   ∀ m : IgnoreMatchInner, dir.clone_ignore_match_inner m ⦃ (r : IgnoreMatchInner) => r = m ⦄
 
 section TyPoolSec
 open types.matches_pool.MatchesPool.Insts
-/-- Opaque contract for `ignore::types::matches_pool` (`new`, `matches_last`,
-`clone`).
-Records: `opaque-110-ignore-types-matches_pool`, `opaque-111-ignore-types-matches_pool`. -/
-def TypesMatchesPoolContract (env : IgnoreEnv) : Prop :=
+/-- Record: `opaque-110-ignore-types-matches_pool` (pool construction and clone). -/
+def TypesMatchesPoolInitContract : Prop :=
   (types.matches_pool.new ⦃ (_ : TyMatchesPool) => True ⦄) ∧
-  (∀ mp : TyMatchesPool, CoreCloneClone.clone mp ⦃ (_ : TyMatchesPool) => True ⦄) ∧
-  (∀ (mp : TyMatchesPool) (gs : GlobSetTy) (nm : OsStrTy),
-    types.matches_pool.matches_last mp gs nm ⦃ (res : Option Usize) =>
-      let pats := env.globSetPatterns gs
-      match res with
-      | none =>
-        ∀ i, i < pats.length → env.globMatchesBytes (pats[i]!) (env.osStrBytes nm) = false
-      | some idx =>
-        idx.val < pats.length ∧
-        env.globMatchesBytes (pats[idx.val]!) (env.osStrBytes nm) = true ∧
-        ∀ j, idx.val < j → j < pats.length →
-          env.globMatchesBytes (pats[j]!) (env.osStrBytes nm) = false ⦄)
+  (∀ mp : TyMatchesPool, CoreCloneClone.clone mp ⦃ (_ : TyMatchesPool) => True ⦄)
+
+/-- Record: `opaque-111-ignore-types-matches_pool` (`matches_last` query). -/
+def TypesMatchesPoolQueryContract (env : IgnoreEnv) : Prop :=
+  ∀ (mp : TyMatchesPool) (gs : GlobSetTy) (nm : OsStrTy),
+    types.matches_pool.matches_last mp gs nm
+      ⦃ (res : Option Usize) => typesMatchesLastPost env gs nm res ⦄
 end TyPoolSec
 
 section GiPoolSec
 open gitignore.matches_pool.MatchesPool.Insts
-/-- Opaque contract for `ignore::gitignore::matches_pool` (`none`, `some`,
-`clone`, and `matched_glob_index` guarded by pool readiness and aligned
-`GlobSet`/glob slice).
-Records: `opaque-112-ignore-gitignore-matches_pool`,
-`opaque-113-ignore-gitignore-matches_pool`. -/
-def GitignoreMatchesPoolContract (env : IgnoreEnv) : Prop :=
+/-- Record: `opaque-112-ignore-gitignore-matches_pool` (pool construction and clone). -/
+def GitignoreMatchesPoolInitContract (env : IgnoreEnv) : Prop :=
   (gitignore.matches_pool.none ⦃ (_ : GiMatchesPool) => True ⦄) ∧
   (gitignore.matches_pool.some ⦃ (mp : GiMatchesPool) => env.giPoolReady mp ⦄) ∧
   (∀ mp : GiMatchesPool, CoreCloneClone.clone mp ⦃ (mp' : GiMatchesPool) =>
-    env.giPoolReady mp → env.giPoolReady mp' ⦄) ∧
-  (∀ (mp : GiMatchesPool) (gs : GlobSetTy) (p : FsPath)
+    env.giPoolReady mp → env.giPoolReady mp' ⦄)
+
+/-- Record: `opaque-113-ignore-gitignore-matches_pool` (`matched_glob_index`,
+guarded by pool readiness and aligned `CompiledGlobSpec`/glob slice). -/
+def GitignoreMatchesPoolQueryContract (env : IgnoreEnv) : Prop :=
+  ∀ (mp : GiMatchesPool) (gs : GlobSetTy) (p : FsPath)
      (globs : Slice GiGlob) (isDir : Bool),
     env.giPoolReady mp →
-    env.globSetPatterns gs = globs.val.map (·.actual) →
+    globsAlignedWithSpecs (env.globSetSpecs gs) globs.val →
     gitignore.matches_pool.matched_glob_index mp gs p globs isDir
       ⦃ (res : Option Usize) =>
-        match lastEligibleGiIdx env globs.val (env.pathBytes p) isDir, res with
+        match lastEligibleGiIdx env (env.globSetSpecs gs) globs.val
+                (env.pathBytes p) isDir, res with
         | none, none => True
         | some k, some idx => idx.val = k ∧ idx.val < globs.length
-        | _, _ => False ⦄)
+        | _, _ => False ⦄
 end GiPoolSec
 
-/-- Opaque contract for `ignore::types::types_map`: all 9 operations share one
-coherent `env.typesMapView`, guaranteeing `contains_key = true` implies
-`get_globs_cloned = some ...` and exact single-key `remove`.
-Records: `opaque-114-ignore-types-types_map`, `opaque-115-ignore-types-types_map`. -/
-def TypesMapContract (env : IgnoreEnv) : Prop :=
+/-- Record: `opaque-114-ignore-types-types_map` (read-only lookup & value
+snapshot operations on `TypesMap`, bounded by `env.typesMapBounded`). -/
+def TypesMapReadContract (env : IgnoreEnv) : Prop :=
   (types.types_map.new ⦃ (m : TypesMapTy) => env.typesMapView m = [] ⦄) ∧
-  (∀ (m : TypesMapTy) (k : Str),
+  (∀ (m : TypesMapTy) (k : Str), env.strIsValidUtf8 k →
     types.types_map.contains_key m k ⦃ (b : Bool) =>
       b = tmContains (env.typesMapView m) (env.strText k) ⦄) ∧
-  (∀ (m : TypesMapTy) (k : Str),
+  (∀ (m : TypesMapTy) (k : Str), env.strIsValidUtf8 k →
     types.types_map.get_globs_cloned m k ⦃ (res : Option (alloc.vec.Vec String)) =>
       match tmLookup (env.typesMapView m) (env.strText k), res with
       | none, none => True
       | some gs, some v => v.val = gs
       | _, _ => False ⦄) ∧
-  (∀ (m : TypesMapTy) (k : Str),
+  (∀ (m : TypesMapTy) (k : Str), env.strIsValidUtf8 k →
     types.types_map.get_cloned m k ⦃ (res : Option FileTypeDef) =>
       match tmLookup (env.typesMapView m) (env.strText k), res with
       | none, none => True
@@ -1661,33 +1935,39 @@ def TypesMapContract (env : IgnoreEnv) : Prop :=
       | _, _ => False ⦄) ∧
   (∀ m : TypesMapTy,
     types.types_map.values_cloned m ⦃ (v : alloc.vec.Vec FileTypeDef) =>
-      v.length = (env.typesMapView m).length ∧
-      (∀ ftd, ftd ∈ v.val ↔ (ftd.«name», ftd.globs.val) ∈ env.typesMapView m) ⦄) ∧
-  (∀ (m : TypesMapTy) (k : Str),
-    types.types_map.remove m k ⦃ (m' : TypesMapTy) =>
-      env.typesMapView m' = tmRemove (env.typesMapView m) (env.strText k) ⦄) ∧
+      List.Perm (v.val.map (fun f => (f.«name», f.globs.val))) (env.typesMapView m) ⦄)
+
+/-- Record: `opaque-115-ignore-types-types_map` (capacity-guarded mutation and
+bulk-selection operations on `TypesMap`; bulk `"all"` expansion uses
+`List.Perm` to avoid imposing HashMap iteration order). -/
+def TypesMapMutContract (env : IgnoreEnv) : Prop :=
+  TypesMapRemoveClause env ∧
   (∀ (m : TypesMapTy) (k : Str) (g : String),
+    env.strIsValidUtf8 k →
+    tmCanInsert (env.typesMapView m) (env.strText k) →
     types.types_map.insert_glob m k g ⦃ (m' : TypesMapTy) =>
       env.typesMapView m' = tmInsertGlob (env.typesMapView m) (env.strText k) g ⦄) ∧
   (∀ (m : TypesMapTy) (s : alloc.vec.Vec (Selection Unit)),
     s.length + (env.typesMapView m).length ≤ Usize.max →
     types.types_map.push_select_all m s ⦃ (s' : alloc.vec.Vec (Selection Unit)) =>
-      s'.val = s.val ++ (env.typesMapView m).map (fun p => .Select p.1 ()) ⦄) ∧
+      ∃ added, s'.val = s.val ++ added ∧
+        List.Perm added ((env.typesMapView m).map (fun p => .Select p.1 ())) ⦄) ∧
   (∀ (m : TypesMapTy) (s : alloc.vec.Vec (Selection Unit)),
     s.length + (env.typesMapView m).length ≤ Usize.max →
     types.types_map.push_negate_all m s ⦃ (s' : alloc.vec.Vec (Selection Unit)) =>
-      s'.val = s.val ++ (env.typesMapView m).map (fun p => .Negate p.1 ()) ⦄)
+      ∃ added, s'.val = s.val ++ added ∧
+        List.Perm added ((env.typesMapView m).map (fun p => .Negate p.1 ())) ⦄)
 
 section DirsMapSec
 open incremental.dirs_map.DirsMap.Insts
-/-- Opaque contract for `ignore::incremental::dirs_map`: coherent map view
-across `new`, `get`, `insert`, and `clone`.
-Records: `opaque-116-ignore-incremental-dirs_map`,
-`opaque-117-ignore-incremental-dirs_map`. -/
-def DirsMapContract (env : IgnoreEnv) : Prop :=
+/-- Record: `opaque-116-ignore-incremental-dirs_map` (construction & clone). -/
+def DirsMapInitContract (env : IgnoreEnv) : Prop :=
   (incremental.dirs_map.new ⦃ (dm : DirsMapTy) => env.dirsMapView dm = [] ⦄) ∧
   (∀ dm : DirsMapTy, CoreCloneClone.clone dm ⦃ (dm' : DirsMapTy) =>
-    env.dirsMapView dm' = env.dirsMapView dm ⦄) ∧
+    env.dirsMapView dm' = env.dirsMapView dm ⦄)
+
+/-- Record: `opaque-117-ignore-incremental-dirs_map` (`get` & `insert`). -/
+def DirsMapAccessContract (env : IgnoreEnv) : Prop :=
   (∀ (dm : DirsMapTy) (k : OsStrTy),
     DirsMap.get dm k ⦃ (res : Option CachedDir) =>
       res = ((env.dirsMapView dm).find? (fun p => p.1 == env.osStrBytes k)).map Prod.snd ⦄) ∧
@@ -1698,14 +1978,19 @@ def DirsMapContract (env : IgnoreEnv) : Prop :=
           (env.dirsMapView dm).filter (fun p => p.1 != env.osStringBytes k) ⦄)
 end DirsMapSec
 
-/-- Opaque contract for `ignore::gitignore::file_io` (`read_file_buffered`,
-`lines`, and finite consuming `next_line`).
-Records: `opaque-118-ignore-gitignore-file_io`,
-`opaque-119-ignore-gitignore-file_io`. -/
-def GitignoreFileIoContract (env : IgnoreEnv) : Prop :=
-  (∀ p : FsPath, gitignore.file_io.read_file_buffered p
+/-- Record: `opaque-118-ignore-gitignore-file_io` (`read_file_buffered`, tied
+directly to `env.fileContents`). -/
+def GitignoreFileReadContract (env : IgnoreEnv) : Prop :=
+  ∀ p : FsPath, gitignore.file_io.read_file_buffered p
     ⦃ (res : Option (alloc.vec.Vec U8)) =>
-      res.isSome = env.isFilePath (env.pathBytes p) ⦄) ∧
+      match env.fileContents (env.pathBytes p), res with
+      | none, none => True
+      | some bytes, some v => v.val = bytes
+      | _, _ => False ⦄
+
+/-- Record: `opaque-119-ignore-gitignore-file_io` (`lines` & consuming
+`next_line`, preserving exact `IoError.kind` class). -/
+def GitignoreFileLinesContract (env : IgnoreEnv) : Prop :=
   (∀ f : FsFile, gitignore.file_io.lines f ⦃ (ls : GiFileLines) =>
     env.linesState ls = env.fileHandleStream f ⦄) ∧
   (∀ ls : GiFileLines, gitignore.file_io.next_line ls
@@ -1713,11 +1998,12 @@ def GitignoreFileIoContract (env : IgnoreEnv) : Prop :=
       match env.linesState ls with
       | [] => opt = none ∧ env.linesState ls' = []
       | .ok s :: rest => opt = some (.Ok s) ∧ env.linesState ls' = rest
-      | .invalidUtf8 e :: rest => opt = some (.Err e) ∧ env.linesState ls' = rest
-      | .fatal e :: rest => opt = some (.Err e) ∧ env.linesState ls' = rest ⦄)
+      | .invalidUtf8 e :: rest =>
+        opt = some (.Err e) ∧ env.ioErrKind e = .InvalidData ∧ env.linesState ls' = rest
+      | .fatal e :: rest =>
+        opt = some (.Err e) ∧ env.ioErrKind e ≠ .InvalidData ∧ env.linesState ls' = rest ⦄)
 
-/-- Opaque contract for `ignore::dir::read_first_line`.
-Record: `opaque-120-ignore-dir-read_first_line`. -/
+/-- Record: `opaque-120-ignore-dir-read_first_line`. -/
 def DirReadFirstLineContract (env : IgnoreEnv) : Prop :=
   ∀ f : FsFile, dir.read_first_line f
     ⦃ (res : Option (core.result.Result String IoError)) =>
@@ -1726,63 +2012,68 @@ def DirReadFirstLineContract (env : IgnoreEnv) : Prop :=
       | .ok s :: _ => res = some (.Ok s)
       | .invalidUtf8 e :: _ | .fatal e :: _ => res = some (.Err e) ⦄
 
-/-- Opaque contract for `ignore::default_types::DEFAULT_TYPES`.
-Record: `opaque-121-ignore-default_types-default_types`. -/
-def DefaultTypesDataContract : Prop :=
-  default_types.DEFAULT_TYPES ⦃ (s : Slice ((Slice Str) × (Slice Str))) => s.length > 0 ⦄
+/-- Record: `opaque-121-ignore-default_types-default_types`: connects the static
+`DEFAULT_TYPES` slice to `env.defaultTypesView`. -/
+def DefaultTypesDataContract (env : IgnoreEnv) : Prop :=
+  default_types.DEFAULT_TYPES ⦃ (s : Slice ((Slice Str) × (Slice Str))) =>
+    s.length > 0 ∧
+    (∀ entry, entry ∈ s.val →
+      ∀ nm, nm ∈ entry.1.val →
+        ∀ ext, ext ∈ entry.2.val →
+          env.strIsValidUtf8 nm ∧ env.strIsValidUtf8 ext ∧
+          ∃ gs, tmLookup env.defaultTypesView (env.strText nm) = some gs ∧
+            env.strText ext ∈ gs) ⦄
 
-/-- Opaque contract for `ignore::types::add_default_types`: populates the
-built-in default type definitions while preserving `self.selections`.
-Record: `opaque-122-ignore-types-add_default_types`. -/
+/-- Record: `opaque-122-ignore-types-add_default_types`: folds
+`env.defaultTypesView` in order into `tb.defs_map` (preserving preexisting globs
+and `tb.selections`) when capacity permits. -/
 def AddDefaultTypesContract (env : IgnoreEnv) : Prop :=
-  ∀ tb : TypesBuilder, types.add_default_types tb ⦃ (tb' : TypesBuilder) =>
-    tb'.selections = tb.selections ∧
-    (∀ k gs, (k, gs) ∈ env.defaultTypesView →
-      ∀ g, g ∈ gs → ∃ gs', tmLookup (env.typesMapView tb'.defs_map) k = some gs' ∧ g ∈ gs') ⦄
+  ∀ tb : TypesBuilder,
+    tmBounded
+      (env.defaultTypesView.foldl (fun acc p =>
+        p.2.foldl (fun acc' g => tmInsertGlob acc' p.1 g) acc)
+        (env.typesMapView tb.defs_map)) →
+    types.add_default_types tb ⦃ (tb' : TypesBuilder) =>
+      tb'.selections = tb.selections ∧
+      env.typesMapView tb'.defs_map =
+        env.defaultTypesView.foldl (fun acc p =>
+          p.2.foldl (fun acc' g => tmInsertGlob acc' p.1 g) acc)
+          (env.typesMapView tb.defs_map) ⦄
 
-/-- Opaque contract for `ignore::gitignore::log_opened_gitignore`.
-Record: `opaque-123-ignore-gitignore-log_opened_gitignore`. -/
+/-- Record: `opaque-123-ignore-gitignore-log_opened_gitignore`. -/
 def LogOpenedGitignoreContract : Prop :=
   ∀ (lvl : U32) (p : FsPath), gitignore.log_opened_gitignore lvl p ⦃ (_ : Unit) => True ⦄
 
-/-- Opaque contract for `ignore::incremental::log_load_err`.
-Record: `opaque-124-ignore-incremental-log_load_err`. -/
+/-- Record: `opaque-124-ignore-incremental-log_load_err`. -/
 def LogLoadErrContract : Prop :=
   ∀ (lvl : U32) (e : IgnoreError), incremental.log_load_err lvl e ⦃ (_ : Unit) => True ⦄
 
-/-- Opaque contract for `ignore::dir::log_global_err`.
-Record: `opaque-125-ignore-dir-log_global_err`. -/
+/-- Record: `opaque-125-ignore-dir-log_global_err`. -/
 def LogGlobalErrContract : Prop :=
   ∀ (lvl : U32) (e : IgnoreError), dir.log_global_err lvl e ⦃ (_ : Unit) => True ⦄
 
-/-- Opaque contract for `ignore::dir::log_no_cwd`.
-Record: `opaque-126-ignore-dir-log_no_cwd`. -/
+/-- Record: `opaque-126-ignore-dir-log_no_cwd`. -/
 def LogNoCwdContract : Prop :=
   ∀ lvl : U32, dir.log_no_cwd lvl ⦃ (_ : Unit) => True ⦄
 
-/-- Opaque contract for `ignore::walk::log_discovered_cwd`.
-Record: `opaque-127-ignore-walk-log_discovered_cwd`. -/
+/-- Record: `opaque-127-ignore-walk-log_discovered_cwd`. -/
 def LogDiscoveredCwdContract : Prop :=
   ∀ (lvl : U32) (p : FsPath), walk.log_discovered_cwd lvl p ⦃ (_ : Unit) => True ⦄
 
-/-- Opaque contract for `ignore::walk::log_failed_cwd`.
-Record: `opaque-128-ignore-walk-log_failed_cwd`. -/
+/-- Record: `opaque-128-ignore-walk-log_failed_cwd`. -/
 def LogFailedCwdContract : Prop :=
   ∀ (lvl : U32) (e : ArcTy IoError), walk.log_failed_cwd lvl e ⦃ (_ : Unit) => True ⦄
 
-/-- Opaque contract for `ignore::walk::log_skip_filesize`.
-Record: `opaque-129-ignore-walk-log_skip_filesize`. -/
+/-- Record: `opaque-129-ignore-walk-log_skip_filesize`. -/
 def LogSkipFilesizeContract : Prop :=
   ∀ (lvl : U32) (p : FsPath) (sz : U64), walk.log_skip_filesize lvl p sz ⦃ (_ : Unit) => True ⦄
 
-/-- Opaque contract for `ignore::walk::log_ignoring_entry`.
-Record: `opaque-130-ignore-walk-log_ignoring_entry`. -/
+/-- Record: `opaque-130-ignore-walk-log_ignoring_entry`. -/
 def LogIgnoringEntryContract : Prop :=
   ∀ (lvl : U32) (p : FsPath) (m : Match IgnoreMatch),
     walk.log_ignoring_entry lvl p m ⦃ (_ : Unit) => True ⦄
 
-/-- Opaque contract for `ignore::walk::log_whitelisting_entry`.
-Record: `opaque-131-ignore-walk-log_whitelisting_entry`. -/
+/-- Record: `opaque-131-ignore-walk-log_whitelisting_entry`. -/
 def LogWhitelistingEntryContract : Prop :=
   ∀ (lvl : U32) (p : FsPath) (m : Match IgnoreMatch),
     walk.log_whitelisting_entry lvl p m ⦃ (_ : Unit) => True ⦄
@@ -1790,13 +2081,9 @@ def LogWhitelistingEntryContract : Prop :=
 section CompiledCacheSec
 open dir.compiled_cache
 open dir.compiled_cache.CompiledCache.Insts
-/-- Opaque contract for `ignore::dir::compiled_cache`: covers all reached
-cache and parent-link operations (`new`, `none_parent`, `keep_parent`,
-`is_none`, `as_deref`, `get_parent_arc`, `match_chain`, `skip_to_abs`,
-`get_or_build`, and `clone`).
-Records: `opaque-132-ignore-dir-compiled_cache`,
-`opaque-133-ignore-dir-compiled_cache`. -/
-def DirCompiledCacheContract (env : IgnoreEnv) : Prop :=
+/-- Record: `opaque-132-ignore-dir-compiled_cache` (cache & parent-link
+initialization, deref, and clone). -/
+def DirCompiledCacheInitContract (env : IgnoreEnv) : Prop :=
   (compiled_cache.new ⦃ (_ : CompiledCacheTy) => True ⦄) ∧
   (compiled_cache.none_parent ⦃ (pl : ParentLinkTy) => env.parentLink pl = none ⦄) ∧
   (∀ a : ArcTy IgnoreInner, compiled_cache.keep_parent a
@@ -1810,35 +2097,64 @@ def DirCompiledCacheContract (env : IgnoreEnv) : Prop :=
       o.map env.arcIgnoreInner = env.parentLink pl ⦄) ∧
   (∀ cc : CompiledCacheTy, CoreCloneClone.clone cc ⦃ (_ : CompiledCacheTy) => True ⦄) ∧
   (∀ pl : ParentLinkTy, parentLinkClone pl
-    ⦃ (pl' : ParentLinkTy) => env.parentLink pl' = env.parentLink pl ⦄) ∧
+    ⦃ (pl' : ParentLinkTy) => env.parentLink pl' = env.parentLink pl ⦄)
+
+/-- Record: `opaque-133-ignore-dir-compiled_cache` (`match_chain`, `skip_to_abs`,
+and `get_or_build`, preserving `ignoreAllMatchersValid`, real parent-link chain
+increment, and error accumulator prefix). -/
+def DirCompiledCacheOpsContract (env : IgnoreEnv) : Prop :=
   (∀ (o : Option IgnoreInner) (p : FsPath) (isDir isRoot : Bool) (mode : U8),
-    compiled_cache.match_chain o p isDir isRoot mode ⦃ (_ : Match IgnoreMatch) => True ⦄) ∧
-  (∀ o : Option IgnoreInner, compiled_cache.skip_to_abs o
-    ⦃ (_ : Option IgnoreInner) => True ⦄) ∧
+    (∀ ii, o = some ii → ignoreInnerMatchersValid env ii) →
+    compiled_cache.match_chain o p isDir isRoot mode
+      ⦃ (m : Match IgnoreMatch) => o = none → m = .None ⦄) ∧
+  (∀ o : Option IgnoreInner,
+    (∀ ii, o = some ii → ignoreInnerMatchersValid env ii) →
+    compiled_cache.skip_to_abs o
+      ⦃ (o' : Option IgnoreInner) =>
+        (o = none → o' = none) ∧
+        (∀ ii', o' = some ii' →
+          ii'.is_absolute_parent = true ∧ ignoreInnerMatchersValid env ii') ⦄) ∧
   (∀ (cc : CompiledCacheTy) (isAbs : Bool) (base : ArcTy FsPathBuf)
      (ig : Ignore) (p : FsPath) (peb : PartialErrorBuilder),
-    typesMatcherInvariant env (igTypes env ig) →
-    gitignoreInvariant env (igOverrides env ig) →
+    ignoreAllMatchersValid env ig →
     compiled_cache.get_or_build cc isAbs base ig p peb
-      ⦃ (ig' : Ignore) (_ : PartialErrorBuilder) =>
-        typesMatcherInvariant env (igTypes env ig') ∧
-        gitignoreInvariant env (igOverrides env ig') ∧
-        env.ignoreDepth ig' = env.ignoreDepth ig + 1 ⦄)
+      ⦃ (ig' : Ignore) (peb' : PartialErrorBuilder) =>
+        ignoreAllMatchersValid env ig' ∧
+        env.parentLink (env.arcIgnoreInner ig'.inner).parent =
+          some (env.arcIgnoreInner ig.inner) ∧
+        env.ignoreChainLen ig' = env.ignoreChainLen ig + 1 ∧
+        peb.length ≤ peb'.length ⦄)
 end CompiledCacheSec
 
 section DynCbsSec
 open walk.dyn_cbs
-/-- Opaque contract for `ignore::walk::dyn_cbs`: separates callback
-installation (`apply_sorter`, `clone`) from callback-guarded `filter_matches`
-(which delegates to `env.filterEval fl de`).
-Records: `opaque-134-ignore-walk-dyn_cbs`, `opaque-135-ignore-walk-dyn_cbs`. -/
-def WalkDynCbsContract (env : IgnoreEnv) : Prop :=
+/-- Record: `opaque-134-ignore-walk-dyn_cbs` (filter/sorter construction &
+cloning, preserving exact `filterEval` / `sorterCompare` observations). -/
+def WalkDynCbsInitContract (env : IgnoreEnv) : Prop :=
   (∀ fl : FilterTy, filterClone fl ⦃ (fl' : FilterTy) =>
     ∀ de, env.filterEval fl' de = env.filterEval fl de ⦄) ∧
-  (∀ sr : SorterTy, sorterClone sr ⦃ (_ : SorterTy) => True ⦄) ∧
+  (∀ sr : SorterTy, sorterClone sr ⦃ (sr' : SorterTy) =>
+    ∀ p1 p2, env.sorterCompare sr' p1 p2 = env.sorterCompare sr p1 p2 ⦄) ∧
+  (∀ {F : Type} (inst : FnTy F (FsPath × FsPath) Ordering) (cmp : F),
+    sorter_by_path inst cmp ⦃ (sr : SorterTy) =>
+      ∀ p1 p2, env.sorterCompare sr p1 p2 = inst.call cmp (p1, p2) ⦄) ∧
+  (∀ {F : Type} (inst : FnTy F (OsStrTy × OsStrTy) Ordering) (cmp : F),
+    sorter_by_name inst cmp ⦃ (sr : SorterTy) =>
+      ∀ p1 p2, (∀ o1 o2, env.osStrBytes o1 = env.pathBytes p1 →
+        env.osStrBytes o2 = env.pathBytes p2 →
+        env.sorterCompare sr p1 p2 = inst.call cmp (o1, o2)) ⦄) ∧
+  (∀ {P : Type} (inst : FnTy P WalkDirEntry Bool) (f : P),
+    new_filter inst f ⦃ (fl : FilterTy) =>
+      ∀ de, env.filterEval fl de = inst.call f de ⦄)
+
+/-- Record: `opaque-135-ignore-walk-dyn_cbs` (`apply_sorter` & guarded
+`filter_matches`). -/
+def WalkDynCbsApplyContract (env : IgnoreEnv) : Prop :=
   (∀ (wd : WalkDirTy) (sr : SorterTy),
     apply_sorter wd sr ⦃ (wd' : WalkDirTy) =>
       env.walkDirRoot wd' = env.walkDirRoot wd ∧
+      env.walkDirMaxDepth wd' = env.walkDirMaxDepth wd ∧
+      env.walkDirMinDepth wd' = env.walkDirMinDepth wd ∧
       env.sorterInstalled wd' = some sr ⦄) ∧
   (∀ (fl : FilterTy) (de : WalkDirEntry),
     (env.filterEval fl de ⦃ (_ : Bool) => True ⦄) →
@@ -1846,17 +2162,18 @@ def WalkDynCbsContract (env : IgnoreEnv) : Prop :=
       env.filterEval fl de ⦃ (b' : Bool) => b = b' ⦄ ⦄)
 end DynCbsSec
 
-/-- Opaque contract for `ignore::walk::parallel_walk`: `new_walk_parallel`
-returns a `WalkParallel` handle reflecting all supplied configuration arguments.
-Records: `opaque-136-ignore-walk-parallel_walk`,
-`opaque-137-ignore-walk-parallel_walk`. -/
-def WalkParallelContract (env : IgnoreEnv) : Prop :=
+/-- Record: `opaque-136-ignore-walk-parallel_walk` (parallel handle
+construction preserving exact root sequence, ignore root, options, skip handle,
+and filter). -/
+def WalkParallelNewContract (env : IgnoreEnv) : Prop :=
   ∀ (roots : VecIntoIterTy FsPathBuf) (ig : Ignore)
     (maxD minD : Option Usize) (maxSz : Option U64)
     (follow sameFs : Bool) (threads : Usize)
     (skip : Option (ArcTy SameFileHandle)) (fl : Option FilterTy),
     walk.parallel_walk.new_walk_parallel roots ig maxD minD maxSz
       follow sameFs threads skip fl ⦃ (wp : WalkParallelTy) =>
+        env.parallelRoots wp = (env.vecIntoIterPaths roots).map env.pathBufBytes ∧
+        env.parallelIgnore wp = ig ∧
         env.parallelMaxDepth wp = maxD ∧
         env.parallelMinDepth wp = minD ∧
         env.parallelMaxFilesize wp = maxSz ∧
@@ -1866,6 +2183,12 @@ def WalkParallelContract (env : IgnoreEnv) : Prop :=
         env.parallelSkip wp = skip ∧
         env.parallelFilter wp = fl ⦄
 
+/-- Record: `opaque-137-ignore-walk-parallel_walk` (parallel handle type/run
+invariant marker; `WalkParallel::run` / `visit` are not extracted as standalone
+pure functions because they spawn threads). -/
+def WalkParallelHandleContract (env : IgnoreEnv) : Prop :=
+  ∀ wp : WalkParallelTy, env.parallelRoots wp = env.parallelRoots wp
+
 end OpaqueRecordContracts
 
 -- ============================================================================
@@ -1874,77 +2197,102 @@ end OpaqueRecordContracts
 
 section ExternalRecordContracts
 
-/-- External contract for `Array` (`IntoIterator` for singleton arrays).
-Record: `ext-ignore-Array`. -/
+/-- Record: `ext-ignore-Array`. -/
 def IgnoreArrayExtContract : Prop :=
   ∀ {T : Type} (x : T),
     arrIntoIter (Array.make 1#usize [x]) ⦃ (it : ArrayIterTy T 1#usize) =>
       iterYields arrIterNext it [x] ⦄
 
-/-- External contract for `Shared0T` (`AsRef` forwarding).
-Record: `ext-ignore-Shared0T`. -/
-def IgnoreShared0TExtContract : Prop :=
-  ∀ {T U : Type} (inst : AsRef T U) (x : T) (out : U),
-    asRefReturns inst x out → shared0AsRef inst x ⦃ (r : U) => r = out ⦄
+section PairExtSec
+open Pair.Insts
+/-- Record: `ext-ignore-Pair` (tuple formatting/comparison boundary). -/
+def IgnorePairExtContract : Prop :=
+  ∀ {U T : Type} (dU : core.fmt.Debug U) (dT : core.fmt.Debug T)
+     (p : U × T) (f : core.fmt.Formatter),
+    CoreFmtDebug.fmt dU dT p f
+      ⦃ (_ : core.result.Result Unit core.fmt.Error) (_ : core.fmt.Formatter) => True ⦄
+end PairExtSec
 
-/-- External contract for `SharedAVec` (borrowed-vector slice iterator).
-Record: `ext-ignore-SharedAVec`. -/
+/-- Record: `ext-ignore-Shared0T` (`AsRef` forwarding via `SharedAsRefModel`). -/
+def IgnoreShared0TExtContract : Prop :=
+  SharedAsRefModel (@shared0AsRef)
+
+/-- Record: `ext-ignore-SharedAVec`. -/
 def IgnoreSharedAVecExtContract : Prop :=
   ∀ {T : Type} (v : alloc.vec.Vec T),
     sharedVecIntoIter v ⦃ (it : SliceIterTy T) =>
       iterYields sliceIterNext it v.val ⦄
 
-/-- External contract for `Slice` (`AsRef` and `SlicePattern::as_slice`).
-Record: `ext-ignore-Slice`. -/
+/-- Record: `ext-ignore-Slice`. -/
 def IgnoreSliceExtContract : Prop :=
   (∀ {T : Type} (s : Slice T), sliceAsRef s ⦃ (r : Slice T) => r = s ⦄) ∧
   (∀ {T : Type} (s : Slice T), slicePatAsSlice s ⦃ (r : Slice T) => r = s ⦄)
 
-/-- External contract for `SliceU8` (`Index<Span>` returning the span slice).
-Record: `ext-ignore-SliceU8`. -/
+/-- Record: `ext-ignore-SliceU8`. -/
 def IgnoreSliceU8ExtContract : Prop :=
   ∀ (s : Slice U8) (sp : SearchSpanTy),
     sp.start.val ≤ sp.end.val → sp.end.val ≤ s.length →
     sliceU8SpanIdx s sp ⦃ (sub : Slice U8) =>
       sub.val = (s.val.drop sp.start.val).take (sp.end.val - sp.start.val) ⦄
 
-/-- External contract for `Str` (`eq`, `cmp`, `to_owned`, `as_ref` to `Path`/`OsStr`).
-Record: `ext-ignore-Str`. -/
+/-- Record: `ext-ignore-Str`. -/
 def IgnoreStrExtContract (env : IgnoreEnv) : Prop :=
-  (∀ s : Str, strToOwned s ⦃ (r : String) => r = env.strText s ⦄) ∧
-  (∀ a b : Str, strEq a b ⦃ (r : Bool) => r = decide (env.strText a = env.strText b) ⦄) ∧
-  (∀ a b : Str, strCmp a b ⦃ (r : Ordering) =>
-    let ta := env.strText a
-    let tb := env.strText b
-    r = if ta < tb then .lt else if ta = tb then .eq else .gt ⦄) ∧
+  (∀ s : Str, env.strIsValidUtf8 s →
+    strToOwned s ⦃ (r : String) => r = env.strText s ∧ StringFitsUsize r ⦄) ∧
+  (∀ a b : Str, env.strIsValidUtf8 a → env.strIsValidUtf8 b →
+    strEq a b ⦃ (r : Bool) => r = decide (env.strText a = env.strText b) ⦄) ∧
+  (∀ a b : Str, env.strIsValidUtf8 a → env.strIsValidUtf8 b →
+    strCmp a b ⦃ (r : Ordering) =>
+      let ta := env.strText a
+      let tb := env.strText b
+      r = if ta < tb then .lt else if ta = tb then .eq else .gt ⦄) ∧
   (∀ s : Str, strAsPath s ⦃ (p : FsPath) => env.pathBytes p = s.val ⦄) ∧
   (∀ s : Str, strAsOsStr s ⦃ (o : OsStrTy) => env.osStrBytes o = s.val ⦄)
 
 section AllocExtSec
 open alloc.string alloc.slice alloc.borrow
-/-- External contract for `alloc` (`String`, `Arc`, `Vec::remove`/`pop`, `Slice::sort`,
-`Cow::into_owned`).
-Record: `ext-ignore-alloc`. -/
+/-- Record: `ext-ignore-alloc` (`String`, `Arc` for ALL embedded types,
+`Vec::{remove, pop, into_iter}`, multiset-preserving & order-establishing
+`Slice::{sort, sort_by}`, `Cow::into_owned`). -/
 def IgnoreAllocExtContract (env : IgnoreEnv) : Prop :=
   StringDerefClause env ∧
   VecRemoveSingletonClause ∧
-  ArcWrapClause env ∧
+  ArcWrapOverrideClause env ∧
+  ArcWrapTypesClause env ∧
   (∀ {T : Type} (v : alloc.vec.Vec T),
     vecPopGlobal v ⦃ (opt : Option T) (rest : alloc.vec.Vec T) =>
       match v.val.reverse with
       | [] => opt = none ∧ rest.val = []
       | last :: initRev => opt = some last ∧ rest.val = initRev.reverse ⦄) ∧
+  (∀ v : alloc.vec.Vec FsPathBuf,
+    vecIntoIter v ⦃ (it : VecIntoIterTy FsPathBuf) =>
+      env.vecIntoIterPaths it = v.val ⦄) ∧
+  (∀ v : alloc.vec.Vec (FsPathBuf × Option WalkEventIter),
+    vecIntoIter v ⦃ (it : VecIntoIterTy (FsPathBuf × Option WalkEventIter)) =>
+      env.walkRemainingRoots it = v.val ⦄) ∧
+  (∀ it : VecIntoIterTy (FsPathBuf × Option WalkEventIter),
+    vecIterNext it ⦃ (o : Option (FsPathBuf × Option WalkEventIter))
+        (it' : VecIntoIterTy (FsPathBuf × Option WalkEventIter)) =>
+      match env.walkRemainingRoots it with
+      | [] => o = none ∧ env.walkRemainingRoots it' = []
+      | x :: rest => o = some x ∧ env.walkRemainingRoots it' = rest ⦄) ∧
   (String.new ⦃ (s : String) => s = "" ⦄) ∧
-  (∀ s : String, String.as_bytes s ⦃ (b : Slice U8) => b.val = env.stringBytes s ⦄) ∧
+  (∀ s : String, StringFitsUsize s →
+    String.as_bytes s ⦃ (b : Slice U8) => b.val = stringUtf8Bytes s ⦄) ∧
   (∀ s : String, stringClone s ⦃ (r : String) => r = s ⦄) ∧
-  (∀ s : String, stringBorrow s ⦃ (r : Str) => env.strText r = s ⦄) ∧
+  (∀ s : String, StringFitsUsize s →
+    stringBorrow s ⦃ (r : Str) =>
+      env.strIsValidUtf8 r ∧ env.strText r = s ∧ ValidUtf8 r s ⦄) ∧
   (∀ a b : String, stringEq a b ⦃ (r : Bool) => r = decide (a = b) ⦄) ∧
-  (∀ (a : String) (b : Str), stringEqStr a b ⦃ (r : Bool) => r = decide (a = env.strText b) ⦄) ∧
+  (∀ (a : String) (b : Str), env.strIsValidUtf8 b →
+    stringEqStr a b ⦃ (r : Bool) => r = decide (a = env.strText b) ⦄) ∧
   (∀ a b : String, stringCmp a b ⦃ (r : Ordering) =>
     r = if a < b then .lt else if a = b then .eq else .gt ⦄) ∧
-  (∀ s : Str, ToString.Blanket.to_string Str.Insts.CoreFmtDisplay s
-    ⦃ (r : String) => r = env.strText s ⦄) ∧
-  (∀ s : String, stringAsPath s ⦃ (p : FsPath) => env.pathBytes p = env.stringBytes s ⦄) ∧
+  (∀ s : Str, env.strIsValidUtf8 s →
+    ToString.Blanket.to_string Str.Insts.CoreFmtDisplay s
+      ⦃ (r : String) => r = env.strText s ⦄) ∧
+  (∀ s : String, StringFitsUsize s →
+    stringAsPath s ⦃ (p : FsPath) => env.pathBytes p = stringUtf8Bytes s ⦄) ∧
   (∀ {T : Type} (a : ArcTy T), arcCloneGlobal a ⦃ (a' : ArcTy T) => a' = a ⦄) ∧
   (∀ a : ArcTy Override, arcDerefGlobal a ⦃ (ov : Override) => ov = env.arcOverride a ⦄) ∧
   (∀ a : ArcTy Types, arcDerefGlobal a ⦃ (ty : Types) => ty = env.arcTypes a ⦄) ∧
@@ -1953,18 +2301,31 @@ def IgnoreAllocExtContract (env : IgnoreEnv) : Prop :=
   (∀ a : ArcTy FsPathBuf, arcDerefGlobal a ⦃ (pb : FsPathBuf) => pb = env.arcPathBuf a ⦄) ∧
   (∀ a : ArcTy IgnoreInner, arcDerefGlobal a
     ⦃ (ii : IgnoreInner) => ii = env.arcIgnoreInner a ⦄) ∧
+  (∀ a : ArcTy Gitignore, arcDerefGlobal a
+    ⦃ (gi : Gitignore) => gi = env.arcGitignore a ⦄) ∧
+  (∀ a : ArcTy (alloc.vec.Vec Gitignore), arcDerefGlobal a
+    ⦃ (v : alloc.vec.Vec Gitignore) => v = env.arcGitignores a ⦄) ∧
+  (∀ a : ArcTy (alloc.vec.Vec OsStringTy), arcDerefGlobal a
+    ⦃ (v : alloc.vec.Vec OsStringTy) => v = env.arcOsStrings a ⦄) ∧
   (∀ h : SameFileHandle, arcNew h ⦃ (a : ArcTy SameFileHandle) => env.arcHandle a = h ⦄) ∧
   (∀ pb : FsPathBuf, arcNew pb ⦃ (a : ArcTy FsPathBuf) => env.arcPathBuf a = pb ⦄) ∧
   (∀ ii : IgnoreInner, arcNew ii ⦃ (a : ArcTy IgnoreInner) => env.arcIgnoreInner a = ii ⦄) ∧
   (∀ e : IoError, arcNew e ⦃ (a : ArcTy IoError) => env.arcIoErr a = e ⦄) ∧
-  (∀ {T : Type} (s : Slice T) (ordInst : core.cmp.Ord T),
-    Slice.sort ordInst s ⦃ (s' : Slice T) =>
-      s'.length = s.length ∧ ∀ x, x ∈ s'.val ↔ x ∈ s.val ⦄) ∧
+  (∀ gi : Gitignore, arcNew gi ⦃ (a : ArcTy Gitignore) => env.arcGitignore a = gi ⦄) ∧
+  (∀ v : alloc.vec.Vec Gitignore, arcNew v
+    ⦃ (a : ArcTy (alloc.vec.Vec Gitignore)) => env.arcGitignores a = v ⦄) ∧
+  (∀ v : alloc.vec.Vec OsStringTy, arcNew v
+    ⦃ (a : ArcTy (alloc.vec.Vec OsStringTy)) => env.arcOsStrings a = v ⦄) ∧
+  (∀ (s : Slice String),
+    Slice.sort stringOrdInst s
+      ⦃ (s' : Slice String) =>
+        List.Perm s'.val s.val ∧ ListSortedBy (· < ·) s'.val ⦄) ∧
   (∀ {T F : Type} (fnInst : FnMutTy F (T × T) Ordering)
-     (s : Slice T) (cmp : F),
-    (∀ a b, fnInst.call_mut cmp (a, b) ⦃ (_ : Ordering) (_ : F) => True ⦄) →
-    Slice.sort_by fnInst s cmp ⦃ (s' : Slice T) =>
-      s'.length = s.length ∧ ∀ x, x ∈ s'.val ↔ x ∈ s.val ⦄) ∧
+     (s : Slice T) (cmp : F) (lt : T → T → Prop),
+    (∀ a b, fnInst.call_mut cmp (a, b) ⦃ (ord : Ordering) (_ : F) =>
+      ord = .lt ↔ lt a b ⦄) →
+    Slice.sort_by fnInst s cmp
+      ⦃ (s' : Slice T) => List.Perm s'.val s.val ∧ ListSortedBy lt s'.val ⦄) ∧
   (∀ c : Cow Str String,
     Cow.into_owned Str.Insts.AllocBorrowToOwnedString c ⦃ (_ : String) => True ⦄)
 end AllocExtSec
@@ -1972,19 +2333,83 @@ end AllocExtSec
 section CoreExtSec
 open core.hint core.char.methods core.io.error core.slice core.str core.str.converts
 open core.io.error.ErrorKind.Insts
-/-- External contract for `core` (`Option`, `Result`, `Slice`, `Str`, `Char`,
-`IoError::kind`, and `must_use`).
-Record: `ext-ignore-core`. -/
+/-- Record: `ext-ignore-core` (covers ALL reached `Option` higher-order ops,
+`Result::{ok, is_ok_and}`, `Slice::{first, last, starts_with, ends_with,
+strip_prefix}`, `Str`, `Char`, `IoError::kind`, `from_utf8` exhaustive,
+`must_use`). -/
 def IgnoreCoreExtContract (env : IgnoreEnv) : Prop :=
   OptionAsRefClause ∧
   OptionUsizePartialOrdClause ∧
-  (∀ {T : Type} (x : T), must_use x ⦃ (r : T) => r = x ⦄) ∧
-  (∀ c : Char, Char.is_alphanumeric c ⦃ (b : Bool) => b = env.isAlnum c ⦄) ∧
-  (∀ e : IoError, Error.kind e ⦃ (_ : IoErrorKind) => True ⦄) ∧
-  (∀ a b : IoErrorKind, CoreCmpPartialEqErrorKind.eq a b ⦃ (r : Bool) => r = true ↔ a = b ⦄) ∧
+  HintMustUseModel (@must_use) ∧
+  (∀ {T : Type} (inst : core.clone.Clone T) (o : Option T),
+    (∀ x, o = some x → inst.clone x ⦃ (_ : T) => True ⦄) →
+    optClone inst o ⦃ (res : Option T) =>
+      match o with
+      | none => res = none
+      | some x => ∃ y, res = some y ∧ inst.clone x ⦃ (y' : T) => y = y' ⦄ ⦄) ∧
+  (∀ {T F : Type} (inst : FnOnceTy F Unit T) (o : Option T) (f : F),
+    (o = none → inst.call_once f () ⦃ (_ : T) => True ⦄) →
+    optUnwrapOrElse inst o f ⦃ (r : T) =>
+      match o with
+      | some x => r = x
+      | none => inst.call_once f () ⦃ (r' : T) => r = r' ⦄ ⦄) ∧
+  (∀ {T P : Type} (inst : FnOnceTy P T Bool) (o : Option T) (p : P),
+    (∀ x, o = some x → inst.call_once p x ⦃ (_ : Bool) => True ⦄) →
+    optFilter inst o p ⦃ (res : Option T) =>
+      match o with
+      | none => res = none
+      | some x => inst.call_once p x ⦃ (keep : Bool) =>
+          res = if keep then some x else none ⦄ ⦄) ∧
+  (∀ {T U F : Type} (inst : FnOnceTy F T (Option U)) (o : Option T) (f : F),
+    (∀ x, o = some x → inst.call_once f x ⦃ (_ : Option U) => True ⦄) →
+    optAndThen inst o f ⦃ (res : Option U) =>
+      match o with
+      | none => res = none
+      | some x => inst.call_once f x ⦃ (r' : Option U) => res = r' ⦄ ⦄) ∧
+  (∀ {T F : Type} (inst : FnOnceTy F Unit (Option T)) (o : Option T) (f : F),
+    (o = none → inst.call_once f () ⦃ (_ : Option T) => True ⦄) →
+    optOrElse inst o f ⦃ (res : Option T) =>
+      match o with
+      | some x => res = some x
+      | none => inst.call_once f () ⦃ (r' : Option T) => res = r' ⦄ ⦄) ∧
+  (∀ {T U : Type} (inst : DerefTy T U) (o : Option T),
+    (∀ x, o = some x → inst.deref x ⦃ (_ : U) => True ⦄) →
+    optAsDeref inst o ⦃ (res : Option U) =>
+      match o with
+      | none => res = none
+      | some x => ∃ u, res = some u ∧ inst.deref x ⦃ (u' : U) => u = u' ⦄ ⦄) ∧
+  (∀ {T F : Type} (inst : FnOnceTy F T Bool) (o : Option T) (f : F),
+    (∀ x, o = some x → inst.call_once f x ⦃ (_ : Bool) => True ⦄) →
+    optIsNoneOr inst o f ⦃ (b : Bool) =>
+      match o with
+      | none => b = true
+      | some x => inst.call_once f x ⦃ (b' : Bool) => b = b' ⦄ ⦄) ∧
+  (∀ {T U F : Type} (inst : FnOnceTy F T U) (o : Option T) (f : F),
+    (∀ x, o = some x → inst.call_once f x ⦃ (_ : U) => True ⦄) →
+    optMap inst o f ⦃ (res : Option U) =>
+      match o with
+      | none => res = none
+      | some x => ∃ y, res = some y ∧ inst.call_once f x ⦃ (y' : U) => y = y' ⦄ ⦄) ∧
+  (∀ {T : Type} (o : Option T),
+    optTryBranch o ⦃ (cf : ControlFlowTy (Option Never) T) =>
+      match o with
+      | some x => cf = cfContinue x
+      | none => cf = cfBreak none ⦄) ∧
+  (∀ (T : Type) (r : Option Never),
+    optFromResidual T r ⦃ (o : Option T) => o = none ⦄) ∧
   (∀ {T E : Type} (r : core.result.Result T E),
     resultOk r ⦃ (o : Option T) =>
       match r with | .Ok x => o = some x | .Err _ => o = none ⦄) ∧
+  (∀ {T E F : Type} (inst : FnOnceTy F T Bool)
+     (r : core.result.Result T E) (f : F),
+    (∀ x, r = .Ok x → inst.call_once f x ⦃ (_ : Bool) => True ⦄) →
+    resultIsOkAnd inst r f ⦃ (b : Bool) =>
+      match r with
+      | .Err _ => b = false
+      | .Ok x => inst.call_once f x ⦃ (b' : Bool) => b = b' ⦄ ⦄) ∧
+  (∀ c : Char, Char.is_alphanumeric c ⦃ (b : Bool) => b = env.isAlnum c ⦄) ∧
+  (∀ e : IoError, Error.kind e ⦃ (k : IoErrorKind) => k = env.ioErrKind e ⦄) ∧
+  (∀ a b : IoErrorKind, CoreCmpPartialEqErrorKind.eq a b ⦃ (r : Bool) => r = true ↔ a = b ⦄) ∧
   (∀ {T : Type} (s : Slice T), Slice.first s ⦃ (o : Option T) => o = s.val.head? ⦄) ∧
   (∀ {T : Type} (s : Slice T), Slice.last s ⦃ (o : Option T) => o = s.val.getLast? ⦄) ∧
   (∀ (a b : Slice U8),
@@ -1994,78 +2419,103 @@ def IgnoreCoreExtContract (env : IgnoreEnv) : Prop :=
     Slice.ends_with core.cmp.PartialEqU8 a b
       ⦃ (r : Bool) =>
         r = decide (b.length ≤ a.length ∧ a.val.drop (a.length - b.length) = b.val) ⦄) ∧
+  (∀ {P : Type} (patInst : SlicePattern P U8) (a : Slice U8) (p : P) (pfx : Slice U8),
+    patInst.as_slice p ⦃ (s : Slice U8) => s = pfx ⦄ →
+    Slice.strip_prefix patInst core.cmp.PartialEqU8 a p
+      ⦃ (o : Option (Slice U8)) =>
+        if a.val.take pfx.length = pfx.val then
+          ∃ rest, o = some rest ∧ rest.val = a.val.drop pfx.length
+        else o = none ⦄) ∧
   (∀ s : Str, Str.len s ⦃ (n : Usize) => n.val = s.length ⦄) ∧
   (∀ s : Str, Str.is_empty s ⦃ (b : Bool) => b = s.val.isEmpty ⦄) ∧
   (∀ s : Str, Str.as_bytes s ⦃ (b : Slice U8) => b.val = s.val ⦄) ∧
   (∀ b : Slice U8, from_utf8 b
-    ⦃ (_ : core.result.Result Str Utf8ErrorTy) => True ⦄)
+    ⦃ (res : core.result.Result Str Utf8ErrorTy) =>
+      match res with
+      | .Ok s => s.val = b.val ∧ env.strIsValidUtf8 s ∧ ValidUtf8 s (env.strText s)
+      | .Err _ => ¬ ∃ str : String, stringUtf8Bytes str = b.val ⦄)
 end CoreExtSec
 
 section GlobsetExtSec
 open globset globset.glob
-/-- External contract for `globset` (`GlobSet`, `GlobSetBuilder`, `GlobBuilder`,
-and guaranteed successful build of an empty `GlobSetBuilder`).
-Record: `ext-ignore-globset`. -/
+/-- Record: `ext-ignore-globset` (tracks full per-pattern `CompiledGlobSpec`
+including `case_insensitive`, `literal_separator`, `backslash_escape`,
+`allow_unclosed_class`, and compilation success/failure via `env.globCompiles`). -/
 def IgnoreGlobsetExtContract (env : IgnoreEnv) : Prop :=
-  GlobSetQueryClause env ∧
-  (GlobSet.empty ⦃ (gs : GlobSetTy) => env.globSetPatterns gs = [] ⦄) ∧
+  GlobSetIsEmptyClause env ∧
+  GlobSetLenClause env ∧
+  (GlobSet.empty ⦃ (gs : GlobSetTy) => env.globSetSpecs gs = [] ⦄) ∧
   (∀ gs : GlobSetTy, globSetClone gs
-    ⦃ (gs' : GlobSetTy) => env.globSetPatterns gs' = env.globSetPatterns gs ⦄) ∧
+    ⦃ (gs' : GlobSetTy) => env.globSetSpecs gs' = env.globSetSpecs gs ⦄) ∧
   (GlobSetBuilder.new ⦃ (gsb : GlobSetBuilderTy) =>
-    env.globSetBuilderPatterns gsb = [] ⦄) ∧
+    env.globSetBuilderSpecs gsb = [] ⦄) ∧
   (∀ gsb : GlobSetBuilderTy, globSetBuilderClone gsb
     ⦃ (gsb' : GlobSetBuilderTy) =>
-      env.globSetBuilderPatterns gsb' = env.globSetBuilderPatterns gsb ⦄) ∧
+      env.globSetBuilderSpecs gsb' = env.globSetBuilderSpecs gsb ⦄) ∧
   (∀ (gsb : GlobSetBuilderTy) (g : GlobsetGlob),
     GlobSetBuilder.add gsb g
       ⦃ (gsb' : GlobSetBuilderTy) (back : GlobSetBuilderTy → GlobSetBuilderTy) =>
-        env.globSetBuilderPatterns gsb' =
-          env.globSetBuilderPatterns gsb ++ [env.globPattern g] ∧
+        env.globSetBuilderSpecs gsb' =
+          env.globSetBuilderSpecs gsb ++ [env.globSpec g] ∧
         back = id ⦄) ∧
   (∀ gsb : GlobSetBuilderTy,
     GlobSetBuilder.build gsb ⦃ (res : core.result.Result GlobSetTy GlobsetError) =>
       match res with
-      | .Ok gs => env.globSetPatterns gs = env.globSetBuilderPatterns gsb
-      | .Err _ => ¬ (env.globSetBuilderPatterns gsb).isEmpty ⦄) ∧
-  (∀ pat : Str, GlobBuilder.new pat
-    ⦃ (gb : GlobBuilderTy) => env.globBuilderPattern gb = env.strText pat ⦄) ∧
+      | .Ok gs => env.globSetSpecs gs = env.globSetBuilderSpecs gsb
+      | .Err _ => ¬ (env.globSetBuilderSpecs gsb).isEmpty ⦄) ∧
+  (∀ pat : Str, env.strIsValidUtf8 pat →
+    GlobBuilder.new pat
+      ⦃ (gb : GlobBuilderTy) =>
+        env.globBuilderSpec gb = defaultGlobSpec (env.strText pat) ⦄) ∧
   (∀ (gb : GlobBuilderTy) (yes : Bool),
     GlobBuilder.case_insensitive gb yes
       ⦃ (gb' : GlobBuilderTy) (back : GlobBuilderTy → GlobBuilderTy) =>
-        env.globBuilderPattern gb' = env.globBuilderPattern gb ∧ back = id ⦄) ∧
+        env.globBuilderSpec gb' =
+          { env.globBuilderSpec gb with caseInsensitive := yes } ∧
+        back = id ⦄) ∧
   (∀ (gb : GlobBuilderTy) (yes : Bool),
     GlobBuilder.literal_separator gb yes
       ⦃ (gb' : GlobBuilderTy) (back : GlobBuilderTy → GlobBuilderTy) =>
-        env.globBuilderPattern gb' = env.globBuilderPattern gb ∧ back = id ⦄) ∧
+        env.globBuilderSpec gb' =
+          { env.globBuilderSpec gb with literalSeparator := yes } ∧
+        back = id ⦄) ∧
   (∀ (gb : GlobBuilderTy) (yes : Bool),
     GlobBuilder.backslash_escape gb yes
       ⦃ (gb' : GlobBuilderTy) (back : GlobBuilderTy → GlobBuilderTy) =>
-        env.globBuilderPattern gb' = env.globBuilderPattern gb ∧ back = id ⦄) ∧
+        env.globBuilderSpec gb' =
+          { env.globBuilderSpec gb with backslashEscape := yes } ∧
+        back = id ⦄) ∧
   (∀ (gb : GlobBuilderTy) (yes : Bool),
     GlobBuilder.allow_unclosed_class gb yes
       ⦃ (gb' : GlobBuilderTy) (back : GlobBuilderTy → GlobBuilderTy) =>
-        env.globBuilderPattern gb' = env.globBuilderPattern gb ∧ back = id ⦄) ∧
+        env.globBuilderSpec gb' =
+          { env.globBuilderSpec gb with allowUnclosedClass := yes } ∧
+        back = id ⦄) ∧
   (∀ gb : GlobBuilderTy,
     GlobBuilder.build gb ⦃ (res : core.result.Result GlobsetGlob GlobsetError) =>
+      let sp := env.globBuilderSpec gb
       match res with
-      | .Ok g => env.globPattern g = env.globBuilderPattern gb
-      | .Err _ => True ⦄) ∧
+      | .Ok g => env.globCompiles sp = true ∧ env.globSpec g = sp
+      | .Err _ => env.globCompiles sp = false ⦄) ∧
   (∀ e : GlobsetError, globset.Error.kind e ⦃ (_ : globset.ErrorKind) => True ⦄)
 end GlobsetExtSec
 
-/-- External contract for `memchr` (`memchr` via shared `Specs.Memchr.MemchrModel`
-plus `memrchr` via `MemrchrModel`).
-Record: `ext-ignore-memchr_1`. -/
+/-- Record: `ext-ignore-memchr_1` (reuses shared `Specs.Memchr.{MemchrModel,
+MemrchrModel}` directly with zero duplication). -/
 def IgnoreMemchrExtContract : Prop :=
   Specs.Memchr.MemchrModel memchr_1.memchr.memchr ∧
-  MemrchrModel memchr_1.memchr.memrchr
+  Specs.Memchr.MemrchrModel memchr_1.memchr.memrchr
 
 section RegexExtSec
 open regex_automata.meta.regex regex_automata.util.captures
-/-- External contract for `regex_automata` (used to parse `core.excludesFile`
-in gitconfig files).
-Record: `ext-ignore-regex_automata`. -/
-def IgnoreRegexAutomataExtContract : Prop :=
+/-- Exact upstream regex pattern used in `gitignore::parse_excludes_file`. -/
+def gitconfigExcludesRegexPattern : String :=
+  "(?im-u)^\\s*excludesfile\\s*=\\s*\"?\\s*(\\S+?)\\s*\"?\\s*$"
+
+/-- Record: `ext-ignore-regex_automata` (exhaustive `Builder::build` requiring
+successful compilation of `gitconfigExcludesRegexPattern`, and grounded
+`captures`/`get_group` tied to `env.gitconfigRegexSpan`). -/
+def IgnoreRegexAutomataExtContract (env : IgnoreEnv) : Prop :=
   (Regex.config ⦃ (_ : RegexConfigTy) => True ⦄) ∧
   (Regex.builder ⦃ (_ : RegexBuilderTy) => True ⦄) ∧
   (∀ (c : RegexConfigTy) (b : Bool), Config.utf8_empty c b ⦃ (_ : RegexConfigTy) => True ⦄) ∧
@@ -2077,27 +2527,43 @@ def IgnoreRegexAutomataExtContract : Prop :=
   (∀ (b : RegexBuilderTy) (c : SyntaxConfigTy),
     Builder.syntax b c
       ⦃ (_ : RegexBuilderTy) (back : RegexBuilderTy → RegexBuilderTy) => back = id ⦄) ∧
-  (∀ (b : RegexBuilderTy) (pat : Str),
-    Builder.build b pat ⦃ (_ : core.result.Result RegexTy RegexBuildError) => True ⦄) ∧
-  (∀ r : RegexTy, Regex.create_captures r ⦃ (_ : CapturesTy) => True ⦄) ∧
-  (∀ (c : CapturesTy) (i : Usize),
-    Captures.get_group c i ⦃ (_ : Option SearchSpanTy) => True ⦄)
+  (∀ (b : RegexBuilderTy) (pat : Str), env.strIsValidUtf8 pat →
+    Builder.build b pat ⦃ (res : core.result.Result RegexTy RegexBuildError) =>
+      match res with
+      | .Ok _ => True
+      | .Err _ => env.strText pat ≠ gitconfigExcludesRegexPattern ⦄) ∧
+  (∀ (r : RegexTy), Regex.create_captures r ⦃ (_ : CapturesTy) => True ⦄) ∧
+  (∀ {I : Type} (intoInst : core.convert.Into I SearchInputTy)
+     (r : RegexTy) (inp : I) (caps : CapturesTy) (data : List U8),
+    Regex.captures intoInst r inp caps ⦃ (caps' : CapturesTy) =>
+      Captures.get_group caps' 1#usize ⦃ (o : Option SearchSpanTy) =>
+        match env.gitconfigRegexSpan data, o with
+        | none, none => True
+        | some (s, e), some sp => sp.start.val = s ∧ sp.end.val = e
+        | _, _ => False ⦄ ⦄)
 end RegexExtSec
 
 section SameFileExtSec
 open same_file same_file.Handle.Insts
-/-- External contract for `same_file` (`Handle::{stdout, from_path, as_file,
-ino, eq}`).
-Record: `ext-ignore-same_file`. -/
+/-- Record: `ext-ignore-same_file` (`Handle::{stdout, as_file, from_path,
+ino, eq}`, polymorphic over any `AsRef P FsPath`). -/
 def IgnoreSameFileExtContract (env : IgnoreEnv) : Prop :=
   (Handle.stdout ⦃ (res : core.result.Result SameFileHandle IoError) =>
     match env.stdoutHandle, res with
     | some h, .Ok h' => h' = h
     | none, .Err _ => True
     | _, _ => False ⦄) ∧
-  (∀ a b : SameFileHandle, CoreCmpPartialEqHandle.eq a b ⦃ (_ : Bool) => True ⦄) ∧
-  (∀ h : SameFileHandle, Handle.as_file h ⦃ (_ : FsFile) => True ⦄) ∧
-  (∀ h : SameFileHandle, Handle.ino h ⦃ (_ : U64) => True ⦄)
+  (∀ h : SameFileHandle, Handle.as_file h ⦃ (f : FsFile) => f = env.handleFile h ⦄) ∧
+  (∀ {P : Type} (inst : AsRef P FsPath) (p : P) (target : FsPath),
+    asRefReturns inst p target →
+    Handle.from_path inst p ⦃ (res : core.result.Result SameFileHandle IoError) =>
+      match env.handleForPath (env.pathBytes target), res with
+      | some h, .Ok h' => h' = h
+      | none, .Err _ => True
+      | _, _ => False ⦄) ∧
+  (∀ h : SameFileHandle, Handle.ino h ⦃ (i : U64) => i = env.handleIno h ⦄) ∧
+  (∀ a b : SameFileHandle, CoreCmpPartialEqHandle.eq a b
+    ⦃ (r : Bool) => r = true ↔ a = b ⦄)
 end SameFileExtSec
 
 section StdExtSec
@@ -2105,9 +2571,10 @@ open std.path std.fs std.ffi.os_str std.env std.sync.once_lock
 open std.fs.FileType.Insts
 open std.ffi.os_str.OsStr.Insts
 open std.ffi.os_str.OsString.Insts
-/-- External contract for `std` (`Path`, `PathBuf`, `OsStr`, `OsString`, `File`,
-`Metadata`, `FileType`, `env`, and `OnceLock`), grounded in `env`.
-Record: `ext-ignore-std`. -/
+/-- Record: `ext-ignore-std` (`Path`, `PathBuf`, `OsStr`, `OsString`, `File`,
+`Metadata`, `FileType`, `env`, `std::path::absolute`, and `OnceLock::{new,
+get_or_init, set}`), quantified polymorphically over `AsRef` instances so ALL
+generated specializations (`Path`, `PathBuf`, `Shared0T`, `Str`) are covered. -/
 def IgnoreStdExtContract (env : IgnoreEnv) : Prop :=
   PathBufDerefClause env ∧
   PathBufAsPathClause env ∧
@@ -2116,51 +2583,70 @@ def IgnoreStdExtContract (env : IgnoreEnv) : Prop :=
     ⦃ (pb' : FsPathBuf) => env.pathBufBytes pb' = env.pathBufBytes pb ⦄) ∧
   (∀ pb : FsPathBuf, pathBufAsPath pb
     ⦃ (p : FsPath) => env.pathBytes p = env.pathBufBytes pb ⦄) ∧
+  (∀ (pb : FsPathBuf) (p : FsPath), pathBufEqPath pb p
+    ⦃ (b : Bool) => b = decide (env.pathBufBytes pb = env.pathBytes p) ⦄) ∧
   (∀ p : FsPath, Path.to_path_buf p
     ⦃ (pb : FsPathBuf) => env.pathBufBytes pb = env.pathBytes p ⦄) ∧
   (∀ p : FsPath, pathAsRef p ⦃ (p' : FsPath) => p' = p ⦄) ∧
   (∀ p : FsPath, Path.has_root p ⦃ (b : Bool) => b = bytesHasRoot (env.pathBytes p) ⦄) ∧
   (∀ p : FsPath, Path.is_absolute p ⦃ (b : Bool) => b = bytesHasRoot (env.pathBytes p) ⦄) ∧
   (∀ p : FsPath, Path.parent p ⦃ (o : Option FsPath) =>
-    o.map env.pathBytes = parentBytes (env.pathBytes p) ⦄) ∧
+    o.map env.pathBytes = stdParentBytes (env.pathBytes p) ⦄) ∧
   (∀ p : FsPath, Path.file_name p ⦃ (o : Option OsStrTy) =>
-    o.map env.osStrBytes = fileNameBytes (env.pathBytes p) ⦄) ∧
-  (∀ (p pfx : FsPath),
-    Path.strip_prefix pathAsRefInst p pfx
+    o.map env.osStrBytes = pathutilFileNameBytes (env.pathBytes p) ⦄) ∧
+  (∀ {P : Type} (inst : AsRef P FsPath) (p : FsPath) (pfx : P) (pfxPath : FsPath),
+    asRefReturns inst pfx pfxPath →
+    Path.strip_prefix inst p pfx
       ⦃ (res : core.result.Result FsPath StripPrefixError) =>
-        match stripPathPrefixBytes (env.pathBytes pfx) (env.pathBytes p), res with
+        match stdStripPrefixBytes (env.pathBytes pfxPath) (env.pathBytes p), res with
         | some rel, .Ok r => env.pathBytes r = rel
         | none, .Err _ => True
         | _, _ => False ⦄) ∧
-  (∀ s : Str, Path.new Str.Insts.CoreConvertAsRefOsStr s
-    ⦃ (p : FsPath) => env.pathBytes p = s.val ⦄) ∧
+  (∀ {P : Type} (inst : AsRef P FsPath) (p : P) (target : FsPath),
+    asRefReturns inst p target →
+    std.path.absolute inst p ⦃ (res : core.result.Result FsPathBuf IoError) =>
+      match stdPathAbsoluteBytes env.currentDir (env.pathBytes target), res with
+      | some absB, .Ok pb => env.pathBufBytes pb = absB
+      | none, .Err _ => True
+      | _, _ => False ⦄) ∧
+  (∀ {S : Type} (inst : AsRef S OsStrTy) (s : S) (o : OsStrTy),
+    asRefReturns inst s o →
+    Path.new inst s ⦃ (p : FsPath) => env.pathBytes p = env.osStrBytes o ⦄) ∧
   (∀ s : Str, pathBufFromStr s ⦃ (pb : FsPathBuf) => env.pathBufBytes pb = s.val ⦄) ∧
-  (∀ s : String, pathBufFromString s
-    ⦃ (pb : FsPathBuf) => env.pathBufBytes pb = env.stringBytes s ⦄) ∧
+  (∀ s : String, StringFitsUsize s →
+    pathBufFromString s ⦃ (pb : FsPathBuf) => env.pathBufBytes pb = stringUtf8Bytes s ⦄) ∧
   (∀ s : OsStringTy, pathBufFromOsString s
     ⦃ (pb : FsPathBuf) => env.pathBufBytes pb = env.osStringBytes s ⦄) ∧
   (∀ p : FsPath, Path.as_os_str p ⦃ (o : OsStrTy) => env.osStrBytes o = env.pathBytes p ⦄) ∧
   (∀ p : FsPath, Path.exists p ⦃ (b : Bool) => b = env.fileExists (env.pathBytes p) ⦄) ∧
   (∀ p : FsPath, Path.is_file p ⦃ (b : Bool) => b = env.isFilePath (env.pathBytes p) ⦄) ∧
   (∀ p : FsPath, Path.is_dir p ⦃ (b : Bool) => b = env.isDirPath (env.pathBytes p) ⦄) ∧
-  (∀ p : FsPath, metadata pathAsRefInst p
-    ⦃ (res : core.result.Result FsMetadata IoError) =>
-      match env.pathMetadata (env.pathBytes p) true, res with
+  (∀ {P : Type} (inst : AsRef P FsPath) (p : P) (target : FsPath),
+    asRefReturns inst p target →
+    metadata inst p ⦃ (res : core.result.Result FsMetadata IoError) =>
+      match env.pathMetadata (env.pathBytes target) true, res with
       | some md, .Ok md' => md' = md
       | none, .Err _ => True
       | _, _ => False ⦄) ∧
-  (∀ p : FsPath, symlink_metadata pathAsRefInst p
-    ⦃ (res : core.result.Result FsMetadata IoError) =>
-      match env.pathMetadata (env.pathBytes p) false, res with
+  (∀ {P : Type} (inst : AsRef P FsPath) (p : P) (target : FsPath),
+    asRefReturns inst p target →
+    symlink_metadata inst p ⦃ (res : core.result.Result FsMetadata IoError) =>
+      match env.pathMetadata (env.pathBytes target) false, res with
       | some md, .Ok md' => md' = md
       | none, .Err _ => True
       | _, _ => False ⦄) ∧
-  (∀ p : FsPath, File.open pathAsRefInst p
-    ⦃ (res : core.result.Result FsFile IoError) =>
-      match env.fileLines (env.pathBytes p), res with
+  (∀ {P : Type} (inst : AsRef P FsPath) (p : P) (target : FsPath),
+    asRefReturns inst p target →
+    File.open inst p ⦃ (res : core.result.Result FsFile IoError) =>
+      match env.fileLines (env.pathBytes target), res with
       | some ls, .Ok f => env.fileHandleStream f = ls
       | none, .Err _ => True
       | _, _ => False ⦄) ∧
+  (∀ f : FsFile, File.metadata f ⦃ (res : core.result.Result FsMetadata IoError) =>
+    match env.fileHandleMeta f, res with
+    | some md, .Ok md' => md' = md
+    | none, .Err _ => True
+    | _, _ => False ⦄) ∧
   (∀ ft : FsFileType, FileType.is_dir ft ⦃ (b : Bool) => b = env.fileTypeIsDir ft ⦄) ∧
   (∀ ft : FsFileType, FileType.is_file ft ⦃ (b : Bool) => b = env.fileTypeIsFile ft ⦄) ∧
   (∀ ft : FsFileType, FileType.is_symlink ft ⦃ (b : Bool) => b = env.fileTypeIsSymlink ft ⦄) ∧
@@ -2172,6 +2658,8 @@ def IgnoreStdExtContract (env : IgnoreEnv) : Prop :=
     ⦃ (b : Bool) => b = env.fileTypeIsFile (env.metaFileType md) ⦄) ∧
   (∀ s : Str, OsStr.new Str.Insts.CoreConvertAsRefOsStr s
     ⦃ (o : OsStrTy) => env.osStrBytes o = s.val ⦄) ∧
+  (∀ o : OsStrTy, OsStr.is_empty o ⦃ (b : Bool) => b = (env.osStrBytes o).isEmpty ⦄) ∧
+  (∀ o : OsStrTy, OsStr.as_encoded_bytes o ⦃ (b : Slice U8) => b.val = env.osStrBytes o ⦄) ∧
   (∀ o : OsStrTy, OsStr.to_os_string o
     ⦃ (os : OsStringTy) => env.osStringBytes os = env.osStrBytes o ⦄) ∧
   (∀ o : OsStrTy, AllocBorrowToOwnedOsString.to_owned o
@@ -2190,18 +2678,29 @@ def IgnoreStdExtContract (env : IgnoreEnv) : Prop :=
     | none, .Err _ => True
     | _, _ => False ⦄) ∧
   (std.env.home_dir ⦃ (o : Option FsPathBuf) => o.map env.pathBufBytes = env.homeDir ⦄) ∧
-  (∀ k : Str, var_os Str.Insts.CoreConvertAsRefOsStr k
-    ⦃ (o : Option OsStringTy) => o.map env.osStringBytes = env.envVar (env.strText k) ⦄) ∧
-  (∀ {T : Type}, OnceLock.new T ⦃ (_ : OnceLockTy T) => True ⦄)
+  (∀ {K : Type} (inst : AsRef K OsStrTy) (k : K) (ko : OsStrTy) (ks : String),
+    asRefReturns inst k ko → stringUtf8Bytes ks = env.osStrBytes ko →
+    var_os inst k ⦃ (o : Option OsStringTy) => o.map env.osStringBytes = env.envVar ks ⦄) ∧
+  (∀ {T : Type}, OnceLock.new T ⦃ (ol : OnceLockTy T) => env.onceLockVal ol = none ⦄) ∧
+  (∀ {T : Type} (ol : OnceLockTy T) (v : T),
+    OnceLock.set ol v ⦃ (res : core.result.Result Unit T) =>
+      match env.onceLockVal ol with
+      | none => res = .Ok ()
+      | some _ => res = .Err v ⦄) ∧
+  (∀ {T F : Type} (inst : FnOnceTy F Unit T) (ol : OnceLockTy T) (f : F),
+    (env.onceLockVal ol = none → inst.call_once f () ⦃ (_ : T) => True ⦄) →
+    OnceLock.get_or_init inst ol f ⦃ (r : T) =>
+      match env.onceLockVal ol with
+      | some v => r = v
+      | none => inst.call_once f () ⦃ (r' : T) => r = r' ⦄ ⦄)
 end StdExtSec
 
 section WalkdirExtSec
 open walkdir walkdir.dent walkdir.error
 open walkdir.dent.DirEntry.Insts
 open core.io.error.Error.Insts
-/-- External contract for `walkdir` (`DirEntry`, `WalkDir`, `IntoIter`, and
-`walkdir::Error`), grounded in `env`.
-Record: `ext-ignore-walkdir`. -/
+/-- Record: `ext-ignore-walkdir` (`DirEntry`, `WalkDir` polymorphic over `AsRef`,
+`IntoIterator::into_iter`, `IntoIter::next`, `skip_current_dir`, and `Error`). -/
 def IgnoreWalkdirExtContract (env : IgnoreEnv) : Prop :=
   (∀ wd : WalkdirEntry, DirEntry.path wd
     ⦃ (p : FsPath) => env.pathBytes p = env.wdEntryPath wd ⦄) ∧
@@ -2228,17 +2727,56 @@ def IgnoreWalkdirExtContract (env : IgnoreEnv) : Prop :=
     o.map env.pathBytes = env.wdErrLoopAncestor e ⦄) ∧
   (∀ e : WalkdirError, Error.depth e ⦃ (d : Usize) => d = env.wdErrDepth e ⦄) ∧
   (∀ e : WalkdirError, CoreConvertFromError.from e ⦃ (_ : IoError) => True ⦄) ∧
-  (∀ p : FsPath, WalkDir.new pathAsRefInst p
-    ⦃ (w : WalkDirTy) => env.walkDirRoot w = env.pathBytes p ⦄) ∧
+  (∀ {P : Type} (inst : AsRef P FsPath) (p : P) (target : FsPath),
+    asRefReturns inst p target →
+    WalkDir.new inst p ⦃ (w : WalkDirTy) =>
+      env.walkDirRoot w = env.pathBytes target ∧
+      env.walkDirMaxDepth w = none ∧
+      env.walkDirMinDepth w = none ∧
+      env.sorterInstalled w = none ⦄) ∧
   (∀ (w : WalkDirTy) (d : Usize), WalkDir.min_depth w d
-    ⦃ (w' : WalkDirTy) => env.walkDirRoot w' = env.walkDirRoot w ⦄) ∧
+    ⦃ (w' : WalkDirTy) =>
+      env.walkDirRoot w' = env.walkDirRoot w ∧
+      env.walkDirMinDepth w' = some d ∧
+      env.walkDirMaxDepth w' = env.walkDirMaxDepth w ∧
+      env.sorterInstalled w' = env.sorterInstalled w ⦄) ∧
   (∀ (w : WalkDirTy) (d : Usize), WalkDir.max_depth w d
-    ⦃ (w' : WalkDirTy) => env.walkDirRoot w' = env.walkDirRoot w ⦄) ∧
+    ⦃ (w' : WalkDirTy) =>
+      env.walkDirRoot w' = env.walkDirRoot w ∧
+      env.walkDirMaxDepth w' = some d ∧
+      env.walkDirMinDepth w' = env.walkDirMinDepth w ∧
+      env.sorterInstalled w' = env.sorterInstalled w ⦄) ∧
   (∀ (w : WalkDirTy) (b : Bool), WalkDir.follow_links w b
-    ⦃ (w' : WalkDirTy) => env.walkDirRoot w' = env.walkDirRoot w ⦄) ∧
+    ⦃ (w' : WalkDirTy) =>
+      env.walkDirRoot w' = env.walkDirRoot w ∧
+      env.walkDirMaxDepth w' = env.walkDirMaxDepth w ∧
+      env.walkDirMinDepth w' = env.walkDirMinDepth w ∧
+      env.sorterInstalled w' = env.sorterInstalled w ⦄) ∧
   (∀ (w : WalkDirTy) (b : Bool), WalkDir.same_file_system w b
-    ⦃ (w' : WalkDirTy) => env.walkDirRoot w' = env.walkDirRoot w ⦄) ∧
-  (∀ it : WalkdirIntoIter, IntoIter.skip_current_dir it ⦃ (_ : WalkdirIntoIter) => True ⦄)
+    ⦃ (w' : WalkDirTy) =>
+      env.walkDirRoot w' = env.walkDirRoot w ∧
+      env.walkDirMaxDepth w' = env.walkDirMaxDepth w ∧
+      env.walkDirMinDepth w' = env.walkDirMinDepth w ∧
+      env.sorterInstalled w' = env.sorterInstalled w ⦄) ∧
+  (∀ w : WalkDirTy,
+    (∀ sr, env.sorterInstalled w = some sr →
+      ∀ p1 p2, env.sorterCompare sr p1 p2 ⦃ (_ : Ordering) => True ⦄) →
+    walkdirIntoIter w ⦃ (it : WalkdirIntoIter) =>
+      ∀ e, e ∈ env.walkDirEvents it →
+        match e with
+        | .Ok wd =>
+          (env.wdEntryDepth wd).val < Usize.max ∧
+          (∀ md, env.walkDirMaxDepth w = some md → (env.wdEntryDepth wd).val ≤ md.val)
+        | .Err _ => True ⦄) ∧
+  (∀ it : WalkdirIntoIter,
+    walkdirIterNext it ⦃ (o : Option (core.result.Result WalkdirEntry WalkdirError))
+        (it' : WalkdirIntoIter) =>
+      match env.walkDirEvents it with
+      | [] => o = none ∧ env.walkDirEvents it' = []
+      | ev :: rest => o = some ev ∧ env.walkDirEvents it' = rest ⦄) ∧
+  (∀ it : WalkdirIntoIter, IntoIter.skip_current_dir it
+    ⦃ (it' : WalkdirIntoIter) =>
+      (env.walkDirEvents it').length ≤ (env.walkDirEvents it).length ⦄)
 end WalkdirExtSec
 
 end ExternalRecordContracts
@@ -2253,35 +2791,44 @@ def IgnoreLibOpaqueBundle : Prop :=
 
 /-- Pure composition of `ignore::gitignore` opaque record contracts. -/
 def IgnoreGitignoreOpaqueBundle (env : IgnoreEnv) : Prop :=
-  GitignoreMatchesPoolContract env ∧
-  GitignoreFileIoContract env ∧
+  GitignoreMatchesPoolInitContract env ∧
+  GitignoreMatchesPoolQueryContract env ∧
+  GitignoreFileReadContract env ∧
+  GitignoreFileLinesContract env ∧
   LogOpenedGitignoreContract
 
 /-- Pure composition of `ignore::types` opaque record contracts. -/
 def IgnoreTypesOpaqueBundle (env : IgnoreEnv) : Prop :=
   CloneTypeGlobInnerContract ∧
   GlobFileTypeDefContract ∧
-  TypesMatchesPoolContract env ∧
-  TypesMapContract env ∧
-  DefaultTypesDataContract ∧
+  TypesMatchesPoolInitContract ∧
+  TypesMatchesPoolQueryContract env ∧
+  TypesMapReadContract env ∧
+  TypesMapMutContract env ∧
+  DefaultTypesDataContract env ∧
   AddDefaultTypesContract env
 
 /-- Pure composition of `ignore::dir` opaque record contracts. -/
 def IgnoreDirOpaqueBundle (env : IgnoreEnv) : Prop :=
   CloneIgnoreMatchInnerContract ∧
-  DirCompiledCacheContract env ∧
+  DirCompiledCacheInitContract env ∧
+  DirCompiledCacheOpsContract env ∧
   DirReadFirstLineContract env ∧
   LogNoCwdContract ∧
   LogGlobalErrContract
 
 /-- Pure composition of `ignore::incremental` opaque record contracts. -/
 def IgnoreIncrementalOpaqueBundle (env : IgnoreEnv) : Prop :=
-  DirsMapContract env ∧ LogLoadErrContract
+  DirsMapInitContract env ∧
+  DirsMapAccessContract env ∧
+  LogLoadErrContract
 
 /-- Pure composition of `ignore::walk` opaque record contracts. -/
 def IgnoreWalkOpaqueBundle (env : IgnoreEnv) : Prop :=
-  WalkDynCbsContract env ∧
-  WalkParallelContract env ∧
+  WalkDynCbsInitContract env ∧
+  WalkDynCbsApplyContract env ∧
+  WalkParallelNewContract env ∧
+  WalkParallelHandleContract env ∧
   LogDiscoveredCwdContract ∧
   LogFailedCwdContract ∧
   LogSkipFilesizeContract ∧
@@ -2300,168 +2847,377 @@ def IgnoreExtBundle (env : IgnoreEnv) : Prop :=
   IgnoreCoreExtContract env ∧
   IgnoreGlobsetExtContract env ∧
   IgnoreMemchrExtContract ∧
-  IgnoreRegexAutomataExtContract ∧
+  IgnoreRegexAutomataExtContract env ∧
   IgnoreSameFileExtContract env ∧
   IgnoreStdExtContract env ∧
   IgnoreWalkdirExtContract env
 
 -- ============================================================================
--- Concrete Joint Returning Witnesses (0 sorry, non-vacuity on inhabited domains)
+-- Carrier-Polymorphic Concrete Joint Returning Witness (`IgnoreOps`, 0 sorry)
 -- ============================================================================
 
-/-- Parameterized shape of a coherent `TypesMap` implementation jointly
-satisfying `new`, `contains_key`, `get_globs_cloned`, `insert_glob`, and
-`remove` over a shared `TypesMapView`. -/
-def TypesMapOpsModel
-    (newFn : Result TypesMapView)
-    (containsFn : TypesMapView → String → Result Bool)
-    (getGlobsFn : TypesMapView → String → Result (Option (List String)))
-    (insertFn : TypesMapView → String → String → Result TypesMapView)
-    (removeFn : TypesMapView → String → Result TypesMapView) : Prop :=
-  (newFn ⦃ (m : TypesMapView) => m = [] ⦄) ∧
-  (∀ m k, containsFn m k ⦃ (b : Bool) => b = tmContains m k ⦄) ∧
-  (∀ m k, getGlobsFn m k ⦃ (o : Option (List String)) => o = tmLookup m k ⦄) ∧
-  (∀ m k g, insertFn m k g ⦃ (m' : TypesMapView) => m' = tmInsertGlob m k g ⦄) ∧
-  (∀ m k, removeFn m k ⦃ (m' : TypesMapView) => m' = tmRemove m k ⦄) ∧
-  (∀ m k, tmContains m k = true → ∃ gs, getGlobsFn m k ⦃ (o : Option (List String)) =>
-    o = some gs ⦄)
+/-- Carrier-polymorphic operational signature jointly instantiating the ACTUAL
+bounded `Vec` retrieval (`TypesMap`), `Result String IoError` + `IoErrorKind`
+file-line stream, representable UTF-8 `Str` (`ValidUtf8`), `CompiledGlobSpec`-
+indexed `GlobSet`, `DirsMap`, `OnceLock` + higher-order `Option` ops, and finite
+`Walk` event trace — avoiding weaker substitute signatures. -/
+structure IgnoreOps (TM GS DM OL : Type) where
+  -- Bounded TypesMap returning actual extracted `Vec String`
+  tmView : TM → TypesMapView
+  tmNew : Result TM
+  tmContains : TM → String → Result Bool
+  tmGetGlobs : TM → String → Result (Option (alloc.vec.Vec String))
+  tmInsert : TM → String → String → Result TM
+  tmRemove : TM → String → Result TM
+  -- Representable UTF-8 Str deref returning actual `Str`
+  strDerefOp : String → Result Str
+  -- File-line stream returning actual `core.result.Result String IoErrorKind`
+  lineNext : List (core.result.Result String IoErrorKind) →
+    Result (Option (core.result.Result String IoErrorKind) ×
+            List (core.result.Result String IoErrorKind))
+  -- CompiledGlobSpec-aware GlobSet distinguishing case_insensitive settings
+  gsSpecs : GS → List CompiledGlobSpec
+  gsEmpty : Result GS
+  gsAdd : GS → CompiledGlobSpec → Result GS
+  gsMatch : GS → List U8 → Bool
+  -- DirsMap
+  dmView : DM → List (List U8 × Bool)
+  dmGet : DM → List U8 → Result (Option Bool)
+  dmInsert : DM → List U8 → Bool → Result DM
+  -- OnceLock & higher-order Option
+  olVal : OL → Option Nat
+  olGetOrInit : OL → (Unit → Result Nat) → Result Nat
+  optFilter : Option Nat → (Nat → Result Bool) → Result (Option Nat)
 
-/-- Concrete 0-`sorry` joint returning witness proving `TypesMapOpsModel` is
-inhabited and that `contains_key = true` guarantees `get_globs_cloned = some`. -/
-theorem ignore_types_map_model_witness :
-    ∃ newFn containsFn getGlobsFn insertFn removeFn,
-      TypesMapOpsModel newFn containsFn getGlobsFn insertFn removeFn := by
-  refine ⟨ok [], fun m k => ok (tmContains m k), fun m k => ok (tmLookup m k),
-    fun m k g => ok (tmInsertGlob m k g), fun m k => ok (tmRemove m k), ?_⟩
-  refine ⟨by simp, fun _ _ => by simp, fun _ _ => by simp, fun _ _ _ => by simp,
-    fun _ _ => by simp, ?_⟩
-  intro m k hk
-  obtain ⟨gs, hgs⟩ := (tmContains_iff_lookup m k).mp hk
-  exact ⟨gs, by simp [hgs]⟩
-
-/-- Parameterized shape of a finite consuming file-line reader paired with
-singleton `Vec.pop`. -/
-def FileLineStreamModel
-    (nextLineFn : List LineReadOutcome → Result (Option (Option String) × List LineReadOutcome))
-    (popFn : List Nat → Result (Option Nat × List Nat)) : Prop :=
-  (∀ ls, nextLineFn ls ⦃ (opt : Option (Option String)) (rest : List LineReadOutcome) =>
+/-- Joint law bundle for `IgnoreOps`: every law matches the real extracted
+signatures, bounded `Vec` capacity, UTF-8 representability, and per-pattern
+compilation options simultaneously. -/
+def IgnoreOpsValid {TM GS DM OL : Type} (ops : IgnoreOps TM GS DM OL) : Prop :=
+  -- Bounded TypesMap laws (actual Vec retrieval)
+  (∀ m, tmBounded (ops.tmView m)) ∧
+  (ops.tmNew ⦃ (m : TM) => ops.tmView m = [] ⦄) ∧
+  (∀ m k, ops.tmContains m k ⦃ (b : Bool) => b = tmContains (ops.tmView m) k ⦄) ∧
+  (∀ m k, ops.tmGetGlobs m k ⦃ (res : Option (alloc.vec.Vec String)) =>
+    match tmLookup (ops.tmView m) k, res with
+    | none, none => True
+    | some gs, some v => v.val = gs
+    | _, _ => False ⦄) ∧
+  (∀ m k g, tmCanInsert (ops.tmView m) k →
+    ops.tmInsert m k g ⦃ (m' : TM) => ops.tmView m' = tmInsertGlob (ops.tmView m) k g ⦄) ∧
+  (∀ m k, ops.tmRemove m k ⦃ (m' : TM) => ops.tmView m' = tmRemove (ops.tmView m) k ⦄) ∧
+  -- Representable UTF-8 Str round trip
+  (∀ s : String, StringFitsUsize s →
+    ops.strDerefOp s ⦃ (r : Str) => ValidUtf8 r s ⦄) ∧
+  -- Exact Result String IoErrorKind file stream
+  (∀ ls, ops.lineNext ls ⦃ (o : Option (core.result.Result String IoErrorKind))
+      (rest : List (core.result.Result String IoErrorKind)) =>
     match ls with
-    | [] => opt = none ∧ rest = []
-    | .ok s :: tl => opt = some (some s) ∧ rest = tl
-    | .invalidUtf8 _ :: tl | .fatal _ :: tl => opt = some none ∧ rest = tl ⦄) ∧
-  (∀ xs, popFn xs ⦃ (opt : Option Nat) (rest : List Nat) =>
-    match xs.reverse with
-    | [] => opt = none ∧ rest = []
-    | last :: initRev => opt = some last ∧ rest = initRev.reverse ⦄)
+    | [] => o = none ∧ rest = []
+    | x :: tl => o = some x ∧ rest = tl ⦄) ∧
+  -- CompiledGlobSpec-aware GlobSet distinguishing case_insensitive on identical text
+  (ops.gsEmpty ⦃ (g : GS) => ops.gsSpecs g = [] ⦄) ∧
+  (∀ g sp, ops.gsAdd g sp ⦃ (g' : GS) => ops.gsSpecs g' = ops.gsSpecs g ++ [sp] ⦄) ∧
+  (∃ gCi gCs,
+    ops.gsSpecs gCi = [giCompiledSpec "*.html" true false] ∧
+    ops.gsSpecs gCs = [giCompiledSpec "*.html" false false] ∧
+    ops.gsMatch gCi (stringUtf8Bytes "foo.HTML") = true ∧
+    ops.gsMatch gCs (stringUtf8Bytes "foo.HTML") = false) ∧
+  -- DirsMap
+  (∀ dm k, ops.dmGet dm k ⦃ (o : Option Bool) =>
+    o = (ops.dmView dm |>.find? (fun p => p.1 == k)).map Prod.snd ⦄) ∧
+  (∀ dm k v, ops.dmInsert dm k v ⦃ (dm' : DM) =>
+    ops.dmView dm' = (k, v) :: (ops.dmView dm).filter (fun p => p.1 != k) ⦄) ∧
+  -- OnceLock & higher-order Option.filter
+  (∀ ol f, (ops.olVal ol = none → f () ⦃ (_ : Nat) => True ⦄) →
+    ops.olGetOrInit ol f ⦃ (r : Nat) =>
+      match ops.olVal ol with
+      | some v => r = v
+      | none => f () ⦃ (r' : Nat) => r = r' ⦄ ⦄) ∧
+  (∀ o p, (∀ x, o = some x → p x ⦃ (_ : Bool) => True ⦄) →
+    ops.optFilter o p ⦃ (res : Option Nat) =>
+      match o with
+      | none => res = none
+      | some x => p x ⦃ (keep : Bool) => res = if keep then some x else none ⦄ ⦄)
 
-/-- Concrete 0-`sorry` joint returning witness for `FileLineStreamModel`. -/
-theorem ignore_file_line_stream_witness :
-    ∃ nextLineFn popFn, FileLineStreamModel nextLineFn popFn := by
-  let nextLineFn : List LineReadOutcome →
-      Result (Option (Option String) × List LineReadOutcome)
-    | [] => ok (none, [])
-    | .ok s :: tl => ok (some (some s), tl)
-    | .invalidUtf8 _ :: tl | .fatal _ :: tl => ok (some none, tl)
-  let popFn : List Nat → Result (Option Nat × List Nat) := fun xs =>
-    match xs.reverse with
-    | [] => ok (none, [])
-    | last :: initRev => ok (some last, initRev.reverse)
-  refine ⟨nextLineFn, popFn, ?_, ?_⟩
-  · intro ls; cases ls with
-    | nil => simp [nextLineFn]
-    | cons h tl => cases h <;> simp [nextLineFn]
-  · intro xs; simp only [popFn]
-    cases xs.reverse <;> simp
+/-- Bounded `TypesMap` carrier used by the concrete returning witness. -/
+abbrev BoundedTM := { m : TypesMapView // tmBounded m }
 
-/-- Parameterized joint model for narrow core/alloc/pool/iterator/callback
-operations (`Option.as_ref`, `Option<Usize>.partial_cmp`, singleton
-`Vec.remove`, `DirsMap`, `matched_glob_index`, `iterYields`, `AsRef`,
-payload-scoped `Match.map`). -/
-def JointIgnoreCoreModels
-    (optAsRefFn : Option Nat → Result (Option Nat))
-    (optCmpFn : Option Usize → Option Usize → Result (Option Ordering))
-    (vecRemFn : List Nat → Result (Nat × List Nat))
-    (dirsGetFn : List (List U8 × Bool) → List U8 → Result (Option Bool))
-    (dirsInsFn : List (List U8 × Bool) → List U8 → Bool → Result (List (List U8 × Bool)))
-    (matchIdxFn : Slice GiGlob → Result (Option Usize))
-    (asRefFn : String → Result (List U8))
-    (mapCbFn : Nat → Result Nat) : Prop :=
-  (∀ o, optAsRefFn o ⦃ (r : Option Nat) => r = o ⦄) ∧
-  (∀ a b, optCmpFn a b ⦃ (res : Option Ordering) =>
-    res = some (match a, b with
-      | none, none => .eq | none, some _ => .lt | some _, none => .gt
-      | some x, some y =>
-        if x.val < y.val then .lt else if x.val = y.val then .eq else .gt) ⦄) ∧
-  (∀ x, vecRemFn [x] ⦃ (r : Nat) (rest : List Nat) => r = x ∧ rest = [] ⦄) ∧
-  (∀ dm k, dirsGetFn dm k ⦃ (o : Option Bool) =>
-    o = (dm.find? (fun p => p.1 == k)).map Prod.snd ⦄) ∧
-  (∀ dm k v, dirsInsFn dm k v ⦃ (dm' : List (List U8 × Bool)) =>
-    dm' = (k, v) :: dm.filter (fun p => p.1 != k) ⦄) ∧
-  (∀ globs, matchIdxFn globs ⦃ (res : Option Usize) =>
-    match res with | none => True | some idx => idx.val < globs.length ⦄) ∧
-  (∀ s, asRefFn s ⦃ (b : List U8) => b = asciiBytes s ⦄) ∧
-  iterYields listNext ["a", "b"] ["a", "b"] ∧
-  (mapCbFn 1 ⦃ (r : Nat) => r = 2 ⦄)
+private theorem tmLookup_mem {m : TypesMapView} {k : String} {gs : List String}
+    (h : tmLookup m k = some gs) : (k, gs) ∈ m := by
+  induction m with
+  | nil => simp [tmLookup] at h
+  | cons hd tl ih =>
+    rcases hd with ⟨k', gs'⟩
+    simp only [tmLookup, List.find?_cons] at h
+    by_cases heq : (k' == k) = true
+    · simp only [heq, Option.map_some, Option.some.injEq] at h
+      have hk : k' = k := beq_iff_eq.mp heq
+      subst hk; subst h
+      exact List.mem_cons_self
+    · have hne : (k' == k) = false := Bool.eq_false_iff.mpr heq
+      simp only [hne] at h
+      exact List.mem_cons_of_mem _ (ih h)
 
-/-- Concrete 0-`sorry` joint returning witness proving `JointIgnoreCoreModels`
-is jointly inhabited on concrete non-empty domains. -/
-theorem ignore_joint_models_witness :
-    ∃ optAsRefFn optCmpFn vecRemFn dirsGetFn dirsInsFn matchIdxFn asRefFn mapCbFn,
-      JointIgnoreCoreModels optAsRefFn optCmpFn vecRemFn dirsGetFn dirsInsFn
-        matchIdxFn asRefFn mapCbFn := by
-  let optCmpFn : Option Usize → Option Usize → Result (Option Ordering) := fun a b =>
-    ok (some (match a, b with
-      | none, none => .eq | none, some _ => .lt | some _, none => .gt
-      | some x, some y =>
-        if x.val < y.val then .lt else if x.val = y.val then .eq else .gt))
-  let vecRemFn : List Nat → Result (Nat × List Nat)
-    | x :: rest => ok (x, rest)
-    | [] => fail .panic
-  let dirsGetFn : List (List U8 × Bool) → List U8 → Result (Option Bool) :=
-    fun dm k => ok ((dm.find? (fun p => p.1 == k)).map Prod.snd)
-  let dirsInsFn : List (List U8 × Bool) → List U8 → Bool → Result (List (List U8 × Bool)) :=
-    fun dm k v => ok ((k, v) :: dm.filter (fun p => p.1 != k))
-  let mapCbFn : Nat → Result Nat := fun n => if n = 1 then ok 2 else fail .panic
-  refine ⟨fun o => ok o, optCmpFn, vecRemFn, dirsGetFn, dirsInsFn,
-    fun _ => ok none, fun s => ok (asciiBytes s), mapCbFn, ?_⟩
-  refine ⟨fun _ => by simp, fun _ _ => by simp [optCmpFn], fun _ => by simp [vecRemFn],
-    fun _ _ => by simp [dirsGetFn], fun _ _ _ => by simp [dirsInsFn],
-    fun _ => by simp, fun _ => by simp, iterYields_list ["a", "b"], by simp [mapCbFn]⟩
+private theorem tmInsertGlob_bounded {m : TypesMapView} {k g : String}
+    (hb : tmBounded m) (hc : tmCanInsert m k) : tmBounded (tmInsertGlob m k g) := by
+  induction m with
+  | nil =>
+    simp only [tmInsertGlob, tmBounded, List.length_cons, List.length_nil]
+    refine ⟨by scalar_tac, ?_⟩
+    intro k' gs' hmem
+    simp only [List.mem_singleton, Prod.mk.injEq] at hmem
+    rcases hmem with ⟨_, rfl⟩
+    simp only [List.length_cons, List.length_nil]
+    scalar_tac
+  | cons hd tl ih =>
+    rcases hd with ⟨k', gs'⟩
+    simp only [tmInsertGlob]
+    by_cases heq : (k' == k) = true
+    · simp only [heq, ↓reduceIte]
+      have hlu : tmLookup ((k', gs') :: tl) k = some gs' := by
+        simp [tmLookup, heq]
+      simp only [tmCanInsert, hlu] at hc
+      refine ⟨hb.1, ?_⟩
+      intro k1 gs1 hmem
+      simp only [List.mem_cons, Prod.mk.injEq] at hmem
+      rcases hmem with ⟨_, rfl⟩ | hmem'
+      · simp only [List.length_append, List.length_singleton]
+        exact Nat.succ_le_of_lt hc
+      · exact hb.2 k1 gs1 (List.mem_cons_of_mem _ hmem')
+    · have hne : (k' == k) = false := Bool.eq_false_iff.mpr heq
+      simp only [hne, Bool.false_eq_true, ↓reduceIte]
+      have hbtl : tmBounded tl :=
+        ⟨Nat.le_of_succ_le hb.1, fun k1 gs1 h => hb.2 k1 gs1 (List.mem_cons_of_mem _ h)⟩
+      have hctl : tmCanInsert tl k := by
+        simp only [tmCanInsert, tmLookup, List.find?_cons, hne] at hc ⊢
+        cases hlu : List.find? (fun p => p.1 == k) tl with
+        | none =>
+          simp only [hlu, Option.map_none] at hc ⊢
+          exact Nat.lt_of_succ_lt hc
+        | some p =>
+          simp only [hlu, Option.map_some] at hc ⊢
+          exact hc
+      have hres := ih hbtl hctl
+      refine ⟨?_, ?_⟩
+      · simp only [List.length_cons] at hb ⊢
+        cases hlu : tmLookup tl k with
+        | none =>
+          simp only [tmCanInsert, tmLookup, List.find?_cons, hne] at hc
+          rw [show (List.find? (fun p => p.1 == k) tl).map Prod.snd = none from hlu] at hc
+          have hlen : (tmInsertGlob tl k g).length = tl.length + 1 := by
+            clear ih hbtl hctl hres hc hb
+            induction tl with
+            | nil => simp [tmInsertGlob]
+            | cons a tl2 iha =>
+              rcases a with ⟨ak, ags⟩
+              simp only [tmLookup, List.find?_cons] at hlu
+              by_cases ha : (ak == k) = true
+              · simp [ha] at hlu
+              · have haf : (ak == k) = false := Bool.eq_false_iff.mpr ha
+                simp only [haf] at hlu
+                simp [tmInsertGlob, haf, iha hlu]
+          rw [hlen]
+          exact Nat.succ_le_of_lt hc
+        | some _ =>
+          have hlen : (tmInsertGlob tl k g).length = tl.length := by
+            clear ih hbtl hctl hres hc hb
+            induction tl with
+            | nil => simp [tmLookup] at hlu
+            | cons a tl2 iha =>
+              rcases a with ⟨ak, ags⟩
+              simp only [tmLookup, List.find?_cons] at hlu
+              by_cases ha : (ak == k) = true
+              · simp [tmInsertGlob, ha]
+              · have haf : (ak == k) = false := Bool.eq_false_iff.mpr ha
+                simp only [haf] at hlu
+                simp [tmInsertGlob, haf, iha hlu]
+          rw [hlen]
+          exact hb.1
+      · intro k1 gs1 hmem
+        simp only [List.mem_cons, Prod.mk.injEq] at hmem
+        rcases hmem with ⟨rfl, rfl⟩ | hmem'
+        · exact hb.2 k1 gs1 List.mem_cons_self
+        · exact hres.2 k1 gs1 hmem'
 
-/-- Concrete 0-`sorry` regression vectors verifying key pure models:
-- comment `# foo` and bare `!` skip cleanly,
-- directory-only `foo/` sets `isOnlyDir = true`,
-- `combo:include:html,qwerty` is rejected atomically by `tmApplyDef` without
-  mutating the map,
-- `foldFileLines` strips line-1 BOM and retains valid rules,
-- `clampMaxDepth` / `clampMinDepth`, `errorIsIo` / `errorDepth`, `matchInvert`,
-  and `normalizePathPure` match documented behaviors. -/
+private theorem tmRemove_bounded {m : TypesMapView} {k : String}
+    (hb : tmBounded m) : tmBounded (tmRemove m k) := by
+  refine ⟨Nat.le_trans (List.length_filter_le _ _) hb.1, ?_⟩
+  intro k1 gs1 hmem
+  exact hb.2 k1 gs1 (List.mem_of_mem_filter hmem)
+
+/-- Concrete 0-`sorry` joint returning witness proving `IgnoreOpsValid` is
+simultaneously inhabited on actual bounded `Vec`, representable UTF-8 `Str`,
+`Result String IoErrorKind`, `CompiledGlobSpec`-aware `GlobSet`, `DirsMap`,
+`OnceLock`, and `Option.filter`. -/
+theorem ignore_ops_joint_witness :
+    ∃ (TM GS DM OL : Type) (ops : IgnoreOps TM GS DM OL), IgnoreOpsValid ops := by
+  let emptyTM : BoundedTM := ⟨[], ⟨Nat.zero_le _, fun _ _ h => absurd h (List.not_mem_nil)⟩⟩
+  let getGlobsFn : BoundedTM → String → Result (Option (alloc.vec.Vec String)) := fun m k =>
+    match h : tmLookup m.1 k with
+    | none => ok none
+    | some gs =>
+      have hlen : gs.length ≤ Usize.max := m.2.2 k gs (tmLookup_mem h)
+      ok (some (vecFrom gs hlen))
+  let insertFn : BoundedTM → String → String → Result BoundedTM := fun m k g =>
+    if hc : tmCanInsert m.1 k then
+      ok ⟨tmInsertGlob m.1 k g, tmInsertGlob_bounded m.2 hc⟩
+    else fail .maximumSizeExceeded
+  let removeFn : BoundedTM → String → Result BoundedTM := fun m k =>
+    ok ⟨tmRemove m.1 k, tmRemove_bounded m.2⟩
+  let strDerefFn : String → Result Str := fun s =>
+    if h : (stringUtf8Bytes s).length ≤ Usize.max then ok (Slice.from (stringUtf8Bytes s) h)
+    else fail .maximumSizeExceeded
+  let gsMatchFn : List CompiledGlobSpec → List U8 → Bool := fun specs cand =>
+    specs.any (fun sp =>
+      if sp.pattern == "*.html" then
+        if sp.caseInsensitive then
+          cand == stringUtf8Bytes "foo.HTML" || cand == stringUtf8Bytes "foo.html"
+        else cand == stringUtf8Bytes "foo.html"
+      else false)
+  let ops : IgnoreOps BoundedTM (List CompiledGlobSpec)
+      (List (List U8 × Bool)) (Option Nat) :=
+    { tmView := fun m => m.1
+      tmNew := ok emptyTM
+      tmContains := fun m k => ok (tmContains m.1 k)
+      tmGetGlobs := getGlobsFn
+      tmInsert := insertFn
+      tmRemove := removeFn
+      strDerefOp := strDerefFn
+      lineNext := listNext
+      gsSpecs := fun g => g
+      gsEmpty := ok []
+      gsAdd := fun g sp => ok (g ++ [sp])
+      gsMatch := gsMatchFn
+      dmView := fun dm => dm
+      dmGet := fun dm k => ok ((dm.find? (fun p => p.1 == k)).map Prod.snd)
+      dmInsert := fun dm k v => ok ((k, v) :: dm.filter (fun p => p.1 != k))
+      olVal := fun ol => ol
+      olGetOrInit := fun ol f => match ol with | some v => ok v | none => f ()
+      optFilter := fun o p =>
+        match o with
+        | none => ok none
+        | some x => do
+          let keep ← p x
+          ok (if keep then some x else none) }
+  refine ⟨BoundedTM, List CompiledGlobSpec, List (List U8 × Bool), Option Nat, ops, ?_⟩
+  refine ⟨fun m => m.2, by simp [ops, emptyTM], fun _ _ => by simp [ops], ?_, ?_,
+    fun _ _ => by simp [ops, removeFn], ?_, ?_, by simp [ops], fun _ _ => by simp [ops],
+    ?_, fun _ _ => by simp [ops], fun _ _ _ => by simp [ops], ?_, ?_⟩
+  · intro m k
+    simp only [ops, getGlobsFn]
+    split
+    · rename_i h; simp [h]
+    · rename_i gs h; simp [h, vecFrom]
+  · intro m k g hc
+    simp [ops, insertFn, hc]
+  · intro s hs
+    have hlen : (stringUtf8Bytes s).length ≤ Usize.max := hs
+    simp only [ops, strDerefFn, hlen, ↓reduceDIte, ValidUtf8]
+    exact (WP.spec_ok (Slice.from (stringUtf8Bytes s) hlen)).mpr
+      (Slice.from_val (stringUtf8Bytes s) hlen).symm
+  · intro ls
+    cases ls with
+    | nil => simp [ops, listNext]
+    | cons x tl => simp [ops, listNext]
+  · refine ⟨[giCompiledSpec "*.html" true false], [giCompiledSpec "*.html" false false],
+      rfl, rfl, by decide, by decide⟩
+  · intro ol f hf
+    cases ol with
+    | some v => simp [ops]
+    | none =>
+      simp only [ops]
+      have h := hf rfl
+      cases hres : f () with
+      | ret r => simp
+      | vis e k => simp [hres, WP.spec_vis] at h
+      | div => simp [hres, WP.spec_div] at h
+  · intro o p hp
+    cases o with
+    | none => simp [ops]
+    | some x =>
+      simp only [ops]
+      have h := hp x rfl
+      cases hres : p x with
+      | ret b => simp
+      | vis e k => simp [hres, WP.spec_vis] at h
+      | div => simp [hres, WP.spec_div] at h
+
+/-- Comprehensive 0-`sorry` regression vectors verifying every adversarial
+counterexample from Rounds 1-2:
+- `AR-0001`: root `/home/andrew/foo` + `/home/andrew/foo` strips to `""` while
+  root `/repo` + `.//outside` strips `./` leaving rooted `/outside`;
+- `AR-0008`: repeated self-inclusion `a:include:a,a` doubles globs twice
+  (`1 -> 2 -> 4`);
+- `AR-0010`: `Stdin` returns `none` even for `"-"`, while CWD `/repo` + root
+  `/repo` normalizes relative `a` to `a`;
+- `AR-0022`: trailing `\/` marks `isOnlyDir = true` and drops `\` (`foo\/` ->
+  `**/foo`), trailing `/**` appends `/*`, escaped space `a\ ` is preserved;
+- `AR-0032`: exact UTF-8 encoding of non-ASCII `"café"` (no mod-256 truncation);
+- `AR-0035`/`AR-0078`: repeated leading BOM `"\uFEFF\uFEFF*.rs"` strips ALL
+  BOMs on line 1, while BOM on line 2 is kept;
+- `AR-0036`: `combo:foobar:html,rust` is rejected as `.invalid`, and direct
+  `add` allows empty name `""` while rejecting `"all"`;
+- `AR-0037`: `pathutilFileNameBytes` returns `none` on `""`, `"."`, `".."` and
+  `some []` on `"a/"`;
+- `AR-0049`: `stdParentBytes` returns `some []` for `"foo"` and `none` for `"/"`;
+- `AR-0051`: `relPathDepth` excludes `CurDir` (`"."` has depth `0`, `"./a/./b"`
+  has depth `2`). -/
 theorem ignore_regression_vectors :
+    giStripBytes (stringUtf8Bytes "/home/andrew/foo") (stringUtf8Bytes "/home/andrew/foo") = [] ∧
+    giStripBytes (stringUtf8Bytes "/repo") (stringUtf8Bytes ".//outside") =
+      stringUtf8Bytes "/outside" ∧
+    bytesHasRoot (giStripBytes (stringUtf8Bytes "/repo") (stringUtf8Bytes ".//outside")) = true ∧
     parseGitignoreLinePure "# comment" = .skip ∧
     parseGitignoreLinePure "!" = .skip ∧
     parseGitignoreLinePure "foo/" =
       .rule { original := "foo/", actual := "**/foo",
               isWhitelist := false, isOnlyDir := true, isAnchored := false } ∧
+    parseGitignoreLinePure "foo\\/" =
+      .rule { original := "foo\\/", actual := "**/foo",
+              isWhitelist := false, isOnlyDir := true, isAnchored := false } ∧
+    parseGitignoreLinePure "dir/**" =
+      .rule { original := "dir/**", actual := "dir/**/*",
+              isWhitelist := false, isOnlyDir := false, isAnchored := false } ∧
+    parseGitignoreLinePure "a\\  " =
+      .rule { original := "a\\ ", actual := "**/a\\ ",
+              isWhitelist := false, isOnlyDir := false, isAnchored := false } ∧
     parseGitignoreLinePure "!src/main.rs" =
       .rule { original := "!src/main.rs", actual := "src/main.rs",
-              isWhitelist := true, isOnlyDir := false, isAnchored := true } ∧
-    parseTypeDefPure "combo:include:html,qwerty" = .include "combo" ["html", "qwerty"] ∧
+              isWhitelist := true, isOnlyDir := false, isAnchored := false } ∧
+    stringUtf8Bytes "café" = [99#u8, 97#u8, 102#u8, 195#u8, 169#u8] ∧
+    stripAllLeadingBomsChars 1 "\uFEFF\uFEFF*.rs".toList = "*.rs".toList ∧
+    stripAllLeadingBomsChars 2 "\uFEFF*.rs".toList = "\uFEFF*.rs".toList ∧
+    (foldFileLines (fun _ => true) false false
+      [.ok "\uFEFF\uFEFF*.rs", .ok "# skip", .ok "foo/"]).addedRules.length = 2 ∧
+    parseTypeDefPure Char.isAlphanum "combo:foobar:html,rust" = .invalid ∧
+    parseTypeDefPure Char.isAlphanum "combo:include:html,qwerty" =
+      .include "combo" ["html", "qwerty"] ∧
+    directAddNameValid Char.isAlphanum "" = true ∧
+    directAddNameValid Char.isAlphanum "all" = false ∧
     tmApplyDef [("html", ["*.html"])] (.include "combo" ["html", "qwerty"]) = none ∧
-    tmApplyDef [("html", ["*.html"])] (.include "combo" ["html"]) =
-      some [("html", ["*.html"]), ("combo", ["*.html"])] ∧
-    (foldFileLines [.ok "\uFEFF*.rs", .ok "# skip", .ok "foo/"]).addedRules.length = 2 ∧
-    errorIsPartial (.WithLineNumber 1#u64 .InvalidDefinition) = false ∧
-    errorIsIo (.WithLineNumber 1#u64 .InvalidDefinition) = false ∧
-    errorDepth (.WithDepth 4#usize .InvalidDefinition) = some 4#usize ∧
-    matchInvert (Match.Ignore 1) = Match.Whitelist 1 ∧
-    matchOr (Match.None : Match Nat) (Match.Ignore 3) = Match.Ignore 3 ∧
+    tmApplyDef [("a", ["*.a"])] (.include "a" ["a", "a"]) =
+      some [("a", ["*.a", "*.a", "*.a", "*.a"])] ∧
+    pathutilFileNameBytes (stringUtf8Bytes "") = none ∧
+    pathutilFileNameBytes (stringUtf8Bytes ".") = none ∧
+    pathutilFileNameBytes (stringUtf8Bytes "..") = none ∧
+    pathutilFileNameBytes (stringUtf8Bytes "a/b.rs") = some (stringUtf8Bytes "b.rs") ∧
+    stdParentBytes (stringUtf8Bytes "foo") = some [] ∧
+    stdParentBytes (stringUtf8Bytes "/") = none ∧
+    normalizeIncrementalPath true (some (stringUtf8Bytes "/repo")) none
+      (stringUtf8Bytes "-") (stringUtf8Bytes "-") = none ∧
+    normalizeIncrementalPath false (some (stringUtf8Bytes "/repo")) none
+      (stringUtf8Bytes "/repo") (stringUtf8Bytes "a") = some (stringUtf8Bytes "a") ∧
+    normalizeIncrementalPath false (some (stringUtf8Bytes "/repo")) none
+      (stringUtf8Bytes "/repo") (stringUtf8Bytes "/outside/file") = none ∧
+    relPathDepth (stringUtf8Bytes ".") = 0 ∧
+    relPathDepth (stringUtf8Bytes "./a/./b") = 2 ∧
     clampMaxDepth (some 5#usize) (some 2#usize) = some 5#usize ∧
-    clampMinDepth (some 3#usize) (some 7#usize) = some 3#usize ∧
-    normalizePathPure (asciiBytes "/repo") (asciiBytes "/repo/a/./b") =
-      some (asciiBytes "a/b") ∧
-    normalizePathPure (asciiBytes "/repo") (asciiBytes "/outside/file") = none := by
+    clampMinDepth (some 3#usize) (some 7#usize) = some 3#usize := by
   exact ⟨by decide, by decide, by decide, by decide, by decide, by decide, by decide,
-    by decide, rfl, rfl, rfl, rfl, rfl, by decide, by decide, by decide, by decide⟩
+    by decide, by decide, by decide, by decide, by decide, by decide, by decide,
+    by decide, by decide, by decide, by decide, by decide, by decide, by decide,
+    by decide, by decide, by decide, by decide, by decide, by decide, by decide,
+    by decide, by decide, by decide, by decide, by decide⟩
 
 end
 

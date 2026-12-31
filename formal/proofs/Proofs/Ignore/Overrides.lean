@@ -1,193 +1,192 @@
 import Aeneas
 import Ripgrep.Extraction.Ignore.Ignore
+import Specs.Defs.AeneasCommon
+import Specs.Defs.MemchrModel
 import Specs.Defs.Ignore
-import Proofs.Ignore.Lib
 import Proofs.Ignore.Gitignore
 
+/-!
+# Functional Specifications for `ignore::overrides` (`Proofs.Ignore.Overrides`)
+
+11 public API specifications covering `Override` and `OverrideBuilder`:
+- Exact polarity inversion over `Gitignore` (`num_ignores` / `num_whitelists`
+  swapped, `Override::matched` inverting `giDirectMatch`);
+- Mandatory `Match::Ignore UnmatchedIgnore` for unmatched non-directories
+  whenever at least one whitelist override exists, and `Match::None` for
+  unmatched directories;
+- Exact ordered rule + `CompiledGlobSpec` construction and branch-specific
+  write-back laws in `OverrideBuilder::add`;
+- `OverrideBuilder::new` initializes `allow_unclosed_class = false`.
+-/
+
 open Aeneas Aeneas.Std Result
-open ignore ignore.overrides
+open ignore ignore.gitignore ignore.overrides
 open core.convert
-open Specs.Defs.Ignore
+open Specs.Defs.AeneasCommon Specs.Memchr Specs.Defs.Ignore
 
 namespace ignore.overrides
 
-/-- **Spec theorem for `overrides::Override::empty`**
+-- ============================================================================
+-- `Override`
+-- ============================================================================
 
-Constructs an empty override matcher rooted at `""` satisfying
-`gitignoreInvariant`, with 0 globs, 0 ignores, and 0 whitelists.
-Claim: `conditional` on `h_pool`, `h_gs`, and `h_std`. -/
+/-- `overrides::Override::empty`: returns a valid empty override matcher with
+empty root, empty `GlobSet`, and zero globs. -/
 @[step]
 theorem Override.empty_spec (env : IgnoreEnv)
-    (h_pool : GitignoreMatchesPoolContract env)
-    (h_gs : IgnoreGlobsetExtContract env)
-    (h_std : IgnoreStdExtContract env) :
-    Override.empty ⦃ (result : Override) =>
-      gitignoreInvariant env result ∧
-      env.pathBufBytes result.root = [] ∧
-      result.globs.val = [] ∧
-      giNumIgnores result = 0#u64 ∧
-      giNumWhitelists result = 0#u64 ⦄ := by
+    (hExt : IgnoreExtBundle env)
+    (hPool : GitignoreMatchesPoolInitContract env) :
+    Override.empty ⦃ (ov : Override) =>
+      gitignoreInvariant env ov ∧
+      env.pathBufBytes ov.root = [] ∧
+      env.globSetSpecs ov.set = [] ∧
+      giGlobs ov = [] ∧
+      giNumIgnores ov = 0#u64 ∧
+      giNumWhitelists ov = 0#u64 ⦄ := by
   sorry
 
-/-- **Spec theorem for `overrides::Override::path`**
-
-Forwards to `Gitignore::path` (`<PathBuf as Deref>::deref` on `self.root`).
-Claim: `conditional`, `opaque-passthrough` (delegates to `Gitignore::path`;
-assumed clause: `PathBufDerefClause`). -/
+/-- `overrides::Override::path`: returns the override matcher's root path. -/
 @[step]
 theorem Override.path_spec (env : IgnoreEnv) (self : Override)
-    (h_deref : PathBufDerefClause env) :
-    Override.path self ⦃ (result : FsPath) =>
-      env.pathBytes result = env.pathBufBytes self.root ⦄ := by
+    (hDeref : PathBufDerefClause env) :
+    Override.path self ⦃ (p : FsPath) =>
+      env.pathBytes p = env.pathBufBytes self.root ⦄ := by
   sorry
 
-/-- **Spec theorem for `overrides::Override::is_empty`**
-
-Forwards to `Gitignore::is_empty` (`globset::GlobSet::is_empty` on `self.set`).
-Claim: `conditional`, `opaque-passthrough` (delegates to `Gitignore::is_empty`;
-assumed clause: `GlobSetQueryClause`). -/
+/-- `overrides::Override::is_empty`: returns `true` iff the underlying compiled
+`GlobSet` has zero patterns (narrow `GlobSetIsEmptyClause` prerequisite). -/
 @[step]
 theorem Override.is_empty_spec (env : IgnoreEnv) (self : Override)
-    (h_gs : GlobSetQueryClause env) :
-    Override.is_empty self ⦃ (result : Bool) =>
-      result = (env.globSetPatterns self.set).isEmpty ⦄ := by
+    (hInv : gitignoreInvariant env self)
+    (hGs : GlobSetIsEmptyClause env) :
+    Override.is_empty self ⦃ (res : Bool) =>
+      res = (giGlobs self).isEmpty ⦄ := by
   sorry
 
-/-- **Spec theorem for `overrides::Override::num_ignores`**
-
-Because `Override` inverts `Gitignore` semantics, `Override::num_ignores`
-returns the underlying `Gitignore::num_whitelists`.
-Claim: `exact`. -/
+/-- `overrides::Override::num_ignores`: returns the count of ignore overrides
+(the underlying `Gitignore::num_whitelists`, inverted). -/
 @[step]
 theorem Override.num_ignores_spec (self : Override) :
-    Override.num_ignores self ⦃ (result : U64) =>
-      result = giNumWhitelists self ⦄ := by
+    Override.num_ignores self ⦃ (res : U64) =>
+      res = giNumWhitelists self ⦄ := by
   sorry
 
-/-- **Spec theorem for `overrides::Override::num_whitelists`**
-
-Because `Override` inverts `Gitignore` semantics, `Override::num_whitelists`
-returns the underlying `Gitignore::num_ignores`.
-Claim: `exact`. -/
+/-- `overrides::Override::num_whitelists`: returns the count of whitelist
+overrides (the underlying `Gitignore::num_ignores`, inverted). -/
 @[step]
 theorem Override.num_whitelists_spec (self : Override) :
-    Override.num_whitelists self ⦃ (result : U64) =>
-      result = giNumIgnores self ⦄ := by
+    Override.num_whitelists self ⦃ (res : U64) =>
+      res = giNumIgnores self ⦄ := by
   sorry
 
-/-- **Spec theorem for `overrides::Override::matched`**
-
-Under `gitignoreInvariant env self`, inverts `giDirectMatch`: a matching ignore
-glob becomes `Match::Whitelist (Matched g)`, a matching whitelist glob becomes
-`Match::Ignore (Matched g)`, and when no rule matches, returns
-`Match::Ignore UnmatchedIgnore` iff `is_dir = false` and at least one whitelist
-override exists (`giNumIgnores self > 0`), else `Match::None` (unmatched
-directories always return `Match::None`).
-Claim: `conditional` on `h_inv`, `h_asref`, `h_pool`, `h_gs`, `h_std`, and `h_sh0`. -/
+/-- `overrides::Override::matched`: exact decision via `overrideMatchDecision`:
+- Empty override set always returns `Match::None`.
+- Otherwise inverts `giDirectMatch` (ignoring `!`-prefixed rules, whitelisting
+  positive rules).
+- Unmatched non-directories return `Match::Ignore UnmatchedIgnore` iff at least
+  one whitelist override (`(giNumIgnores self).val > 0`) exists; unmatched
+  directories always return `Match::None`. -/
 @[step]
-theorem Override.matched_spec {P : Type} (env : IgnoreEnv)
-    (asRefInst : AsRef P FsPath) (self : Override) (path : P) (p : FsPath)
-    (is_dir : Bool)
-    (h_inv : gitignoreInvariant env self)
-    (h_asref : asRefReturns asRefInst path p)
-    (h_pool : GitignoreMatchesPoolContract env)
-    (h_gs : IgnoreGlobsetExtContract env)
-    (h_std : IgnoreStdExtContract env)
-    (h_sh0 : IgnoreShared0TExtContract) :
-    Override.matched asRefInst self path is_dir ⦃ (result : Match OvGlob) =>
-      result = overrideMatchDecision env self (env.pathBytes p) is_dir ⦄ := by
+theorem Override.matched_spec {P : Type}
+    (asRefInst : AsRef P FsPath)
+    (env : IgnoreEnv) (self : Override) (path : P) (is_dir : Bool)
+    (target : FsPath)
+    (hInv : gitignoreInvariant env self)
+    (hAsRef : asRefReturns asRefInst path target)
+    (hExt : IgnoreExtBundle env)
+    (hPool : GitignoreMatchesPoolQueryContract env) :
+    Override.matched asRefInst self path is_dir
+      ⦃ (res : Match OvGlob) =>
+        res = overrideMatchDecision env self (env.pathBytes target) is_dir ⦄ := by
   sorry
 
-/-- **Spec theorem for `overrides::OverrideBuilder::new`**
+-- ============================================================================
+-- `OverrideBuilder`
+-- ============================================================================
 
-Creates a builder rooted at normalized `path` with `gitignoreBuilderInvariant`,
-empty `globs`, `allow_unclosed_class = false`, and `case_insensitive = false`.
-Claim: `conditional` on `h_asref`, `h_gs`, `h_std`, and `h_str`. -/
+/-- `overrides::OverrideBuilder::new`: creates a valid empty override builder
+rooted at `path` with `case_insensitive = false` and
+`allow_unclosed_class = false` (stricter than `GitignoreBuilder::new`). -/
 @[step]
-theorem OverrideBuilder.new_spec {P : Type} (env : IgnoreEnv)
-    (asRefInst : AsRef P FsPath) (path : P) (p : FsPath)
-    (h_asref : asRefReturns asRefInst path p)
-    (h_gs : IgnoreGlobsetExtContract env)
-    (h_std : IgnoreStdExtContract env)
-    (h_str : IgnoreStrExtContract env) :
-    OverrideBuilder.new asRefInst path ⦃ (result : OverrideBuilder) =>
-      gitignoreBuilderInvariant env result.builder ∧
-      env.pathBufBytes result.builder.root =
-        (stripPathPrefixBytes (asciiBytes "./") (env.pathBytes p)).getD (env.pathBytes p) ∧
-      obGlobs result = [] ∧
-      result.builder.allow_unclosed_class = false ∧
-      result.builder.case_insensitive = false ⦄ := by
+theorem OverrideBuilder.new_spec {P : Type}
+    (asRefInst : AsRef P FsPath)
+    (env : IgnoreEnv) (path : P) (target : FsPath)
+    (hAsRef : asRefReturns asRefInst path target)
+    (hExt : IgnoreExtBundle env) :
+    OverrideBuilder.new asRefInst path ⦃ (ob : OverrideBuilder) =>
+      gitignoreBuilderInvariant env ob.builder ∧
+      env.pathBufBytes ob.builder.root = env.pathBytes target ∧
+      obGlobs ob = [] ∧
+      ob.builder.case_insensitive = false ∧
+      ob.builder.allow_unclosed_class = false ⦄ := by
   sorry
 
-/-- **Spec theorem for `overrides::OverrideBuilder::build`**
-
-Builds the compiled `Override` matcher from the underlying `GitignoreBuilder`.
-Always succeeds on an empty builder; on `Ok ov`, establishes
-`gitignoreInvariant env ov` and preserves `self.builder.root` and ordered
-`self.builder.globs`.
-Claim: `conditional` on `h_inv`, `h_pool`, `h_gs`, `h_std`, `h_vec`, and `h_core`. -/
+/-- `overrides::OverrideBuilder::build`: compiles accumulated overrides into a
+valid `Override` preserving exact `CompiledGlobSpec`s, ordered globs, and root
+path; an empty builder always succeeds. -/
 @[step]
 theorem OverrideBuilder.build_spec (env : IgnoreEnv) (self : OverrideBuilder)
-    (h_inv : gitignoreBuilderInvariant env self.builder)
-    (h_pool : GitignoreMatchesPoolContract env)
-    (h_gs : IgnoreGlobsetExtContract env)
-    (h_std : IgnoreStdExtContract env)
-    (h_vec : IgnoreSharedAVecExtContract)
-    (h_core : IgnoreCoreExtContract env) :
+    (hInv : gitignoreBuilderInvariant env self.builder)
+    (hExt : IgnoreExtBundle env)
+    (hPool : GitignoreMatchesPoolInitContract env) :
     OverrideBuilder.build self
       ⦃ (res : core.result.Result Override IgnoreError) =>
         match res with
         | .Ok ov =>
           gitignoreInvariant env ov ∧
+          env.globSetSpecs ov.set = env.globSetBuilderSpecs self.builder.builder ∧
           env.pathBufBytes ov.root = env.pathBufBytes self.builder.root ∧
-          ov.globs.val = obGlobs self
+          giGlobs ov = obGlobs self
         | .Err _ => ¬ (obGlobs self).isEmpty ⦄ := by
   sorry
 
-/-- **Spec theorem for `overrides::OverrideBuilder::add`**
-
-Delegates to `GitignoreBuilder::add_line`: leading `#` comments, blank lines,
-and bare `!` are successful no-ops returning `Ok self` unchanged; valid rules
-append one glob to `self.builder.globs` preserving prefix order; malformed glob
-syntax returns `Err (Error::Glob ...)` leaving `self` unchanged. Backward
-write-back returns `ob` on `Ok ob` and restores `self` on `Err _`.
-Note: capacity premise bounds the extracted `Usize` element count.
-Claim: `conditional` on `h_inv`, `h_cap`, and `h_ext`. -/
+/-- `overrides::OverrideBuilder::add`: adds one override glob via
+`GitignoreBuilder::add_line(None, glob)`:
+- Comments and blank lines succeed with `self` unchanged;
+- Valid rules append exact `(original, actual, is_whitelist, is_only_dir)` with
+  `from = none` and exact `CompiledGlobSpec`;
+- Invalid globs return `Err (Error.Glob (some orig) msg)`;
+- Write-back is branch-specific: on `Ok b`, `back (.Ok ob) = ob` and
+  `back (.Err _) = b`; on `Err _`, `∀ r, back r = self`. -/
 @[step]
 theorem OverrideBuilder.add_spec (env : IgnoreEnv)
     (self : OverrideBuilder) (glob : Str)
-    (h_inv : gitignoreBuilderInvariant env self.builder)
-    (h_cap : (obGlobs self).length < Usize.max)
-    (h_ext : IgnoreExtBundle env) :
+    (hInv : gitignoreBuilderInvariant env self.builder)
+    (hUtf8 : env.strIsValidUtf8 glob)
+    (hCap : (obGlobs self).length < Usize.max)
+    (hExt : IgnoreExtBundle env) :
     OverrideBuilder.add self glob
       ⦃ (res : core.result.Result OverrideBuilder IgnoreError)
         (back : core.result.Result OverrideBuilder IgnoreError → OverrideBuilder) =>
-        (∀ ob, back (.Ok ob) = ob) ∧
-        (∀ e, back (.Err e) = self) ∧
-        match parseGitignoreLinePure (env.strText glob), res with
-        | .skip, .Ok ob =>
-          ob = self ∧ gitignoreBuilderInvariant env ob.builder
-        | .skip, .Err _ => False
-        | .rule r, .Ok ob =>
-          gitignoreBuilderInvariant env ob.builder ∧
-          ob.builder.root = self.builder.root ∧
-          (obGlobs ob).take (obGlobs self).length = obGlobs self ∧
-          (obGlobs ob).length = (obGlobs self).length + 1 ∧
-          ∃ g, (obGlobs ob).getLast? = some g ∧
-            g.is_whitelist = r.isWhitelist ∧ g.is_only_dir = r.isOnlyDir
-        | .rule _, .Err e =>
-          match e with | .Glob _ _ => True | _ => False
-        | .invalid, .Ok _ => False
-        | .invalid, .Err e =>
-          match e with | .Glob _ _ => True | _ => False ⦄ := by
+        match compileGiLinePure env.globCompiles self.builder.case_insensitive
+                self.builder.allow_unclosed_class (env.strText glob) with
+        | .skip =>
+          res = .Ok self ∧
+          (∀ ob, back (.Ok ob) = ob) ∧
+          (∀ e, back (.Err e) = self)
+        | .added r spec =>
+          ∃ b, res = .Ok b ∧
+            gitignoreBuilderInvariant env b.builder ∧
+            b.builder.root = self.builder.root ∧
+            b.builder.case_insensitive = self.builder.case_insensitive ∧
+            b.builder.allow_unclosed_class = self.builder.allow_unclosed_class ∧
+            env.globSetBuilderSpecs b.builder.builder =
+              env.globSetBuilderSpecs self.builder.builder ++ [spec] ∧
+            (∃ g, obGlobs b = obGlobs self ++ [g] ∧
+              g.original = r.original ∧
+              g.actual = r.actual ∧
+              g.«from» = none ∧
+              g.is_whitelist = r.isWhitelist ∧
+              g.is_only_dir = r.isOnlyDir) ∧
+            (∀ ob, back (.Ok ob) = ob) ∧
+            (∀ e, back (.Err e) = b)
+        | .globErr orig =>
+          (∃ msg, res = .Err (.Glob (some orig) msg)) ∧
+          (∀ r, back r = self) ⦄ := by
   sorry
 
-/-- **Spec theorem for `overrides::OverrideBuilder::case_insensitive`**
-
-Always succeeds (`Ok { builder := { self.builder with case_insensitive := yes } }`),
-never returning `Err`, with backward write-back returning `ob` on `Ok ob` and
-the updated builder on `Err _`.
-Claim: `exact`. -/
+/-- `overrides::OverrideBuilder::case_insensitive`: updates `case_insensitive`
+for subsequent overrides; always returns `Ok` with branch-specific write-back. -/
 @[step]
 theorem OverrideBuilder.case_insensitive_spec
     (self : OverrideBuilder) (yes : Bool) :
@@ -196,16 +195,13 @@ theorem OverrideBuilder.case_insensitive_spec
         (back : core.result.Result OverrideBuilder IgnoreError → OverrideBuilder) =>
         let expected : OverrideBuilder :=
           { builder := { self.builder with case_insensitive := yes } }
-        (match res with | .Ok b => b = expected | .Err _ => False) ∧
+        res = .Ok expected ∧
         (∀ ob, back (.Ok ob) = ob) ∧
         (∀ e, back (.Err e) = expected) ⦄ := by
   sorry
 
-/-- **Spec theorem for `overrides::OverrideBuilder::allow_unclosed_class`**
-
-Sets `allow_unclosed_class := yes` on the underlying builder with identity
-write-back.
-Claim: `exact`. -/
+/-- `overrides::OverrideBuilder::allow_unclosed_class`: pure `&mut self`
+setter updating `allow_unclosed_class` with identity write-back. -/
 @[step]
 theorem OverrideBuilder.allow_unclosed_class_spec
     (self : OverrideBuilder) (yes : Bool) :

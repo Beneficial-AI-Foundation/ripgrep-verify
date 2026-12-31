@@ -102,6 +102,19 @@ def SharedAsRefModel
     inst.as_ref x ⦃ (u : U) => P u ⦄ →
     fn inst x ⦃ (r : U) => P r ⦄
 
+/-- Target-polymorphic `AsRef` contract fixing the exact returned target. -/
+def asRefReturns {P T : Type _} (inst : core.convert.AsRef P T) (p : P) (out : T) : Prop :=
+  inst.as_ref p ⦃ (r : T) => r = out ⦄
+
+/-- Target-polymorphic `AsRef` returning-only contract. -/
+def asRefOk {P T : Type _} (inst : core.convert.AsRef P T) (p : P) : Prop :=
+  inst.as_ref p ⦃ (_ : T) => True ⦄
+
+/-- Projection from exact `asRefReturns` to returning-only `asRefOk`. -/
+theorem asRefReturns_to_ok {P T : Type _} (inst : core.convert.AsRef P T) (p : P) (out : T)
+    (h : asRefReturns inst p out) : asRefOk inst p :=
+  WP.spec_mono h (fun _ _ => trivial)
+
 /-- Parameterized returning-Unit logging hook model (diagnostic log output is
 erased by the pure `Result Unit` extraction boundary). -/
 def LogHookReturns {α : Type _} (f : α → Result Unit) : Prop :=
@@ -113,6 +126,24 @@ def listNext {α : Type u} : List α → Result (Option α × List α)
   | [] => ok (none, [])
   | x :: xs => ok (some x, xs)
 
+/-- Finite, deterministic iterator trace: stepping `nextFn` from `it` yields
+exactly the elements `xs` in order and terminates with `none`. -/
+def iterYields {It T : Type} (nextFn : It → Result (Option T × It)) :
+    It → List T → Prop
+  | it, [] => nextFn it ⦃ (opt : Option T) (_ : It) => opt = none ⦄
+  | it, x :: xs =>
+    nextFn it ⦃ (opt : Option T) (it' : It) =>
+      opt = some x ∧ iterYields nextFn it' xs ⦄
+
+/-- Concrete 0-`sorry` witness showing `listNext` realizes `iterYields` on every
+finite list. -/
+theorem iterYields_list {T : Type} :
+    ∀ xs : List T, iterYields listNext xs xs
+  | [] => by simp [iterYields, listNext]
+  | x :: xs => by
+    simp only [iterYields, listNext, WP.spec_ok]
+    exact ⟨rfl, iterYields_list xs⟩
+
 /-- Parameterized finite iterator progress model driven by a remaining-list view. -/
 def FindIterModel (It M : Type) (remOf : It → List M)
     (nextFn : It → Result (Option M × It)) : Prop :=
@@ -120,6 +151,21 @@ def FindIterModel (It M : Type) (remOf : It → List M)
     match remOf it with
     | [] => o = none ∧ remOf it' = []
     | m :: rest => o = some m ∧ remOf it' = rest ⦄
+
+/-- Equivalence connecting `FindIterModel` to `iterYields` along the finite
+remaining-element view `remOf`. -/
+theorem findIterModel_to_iterYields {It M : Type} (remOf : It → List M)
+    (nextFn : It → Result (Option M × It))
+    (h : FindIterModel It M remOf nextFn) :
+    ∀ (xs : List M) (it : It), remOf it = xs → iterYields nextFn it xs
+  | [], it, hrem =>
+    WP.spec_mono (h it) (fun ⟨o, _⟩ hpost => by
+      simp only [hrem] at hpost
+      exact hpost.1)
+  | x :: xs, it, hrem =>
+    WP.spec_mono (h it) (fun ⟨o, it'⟩ hpost => by
+      simp only [hrem] at hpost
+      exact ⟨hpost.1, findIterModel_to_iterYields remOf nextFn h xs it' hpost.2⟩)
 
 theorem listNext_satisfies_findIterModel (α : Type) :
     FindIterModel (List α) α (fun xs => xs) listNext := by

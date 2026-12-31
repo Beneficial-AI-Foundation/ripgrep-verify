@@ -3,186 +3,219 @@ import Proofs.Ignore.Types
 open Aeneas Aeneas.Std Result
 open ignore ignore.types
 open core.convert
-open Specs.Defs.Ignore
+open Specs.Defs.AeneasCommon Specs.Memchr Specs.Defs.Ignore
 
 namespace ignore.types
 
 recall Glob.file_type_def_spec (self : TyGlob)
-    (h_ftd : GlobFileTypeDefContract) :
-    Glob.file_type_def self ⦃ (result : Option FileTypeDef) =>
+    (hFtd : GlobFileTypeDefContract) :
+    Glob.file_type_def self ⦃ (res : Option FileTypeDef) =>
       match self with
-      | .UnmatchedIgnore => result = none
-      | .Matched ftd => result = some ftd ⦄
+      | .UnmatchedIgnore => res = none
+      | .Matched ftd => res = some ftd ⦄
 
 recall FileTypeDef.name_spec (env : IgnoreEnv) (self : FileTypeDef)
-    (h_deref : StringDerefClause env) :
-    FileTypeDef.impl.name self ⦃ (result : Str) =>
-      env.strText result = self.«name» ⦄
+    (hFit : StringFitsUsize self.«name»)
+    (hStr : StringDerefClause env) :
+    FileTypeDef.impl.name self ⦃ (res : Str) =>
+      env.strIsValidUtf8 res ∧ env.strText res = self.«name» ∧
+      ValidUtf8 res self.«name» ⦄
 
 recall FileTypeDef.globs_spec (self : FileTypeDef) :
-    FileTypeDef.impl.globs self ⦃ (result : Slice String) =>
-      result.val = self.globs.val ⦄
+    FileTypeDef.impl.globs self ⦃ (res : Slice String) =>
+      res.val = self.globs.val ⦄
 
 recall Types.empty_spec (env : IgnoreEnv)
-    (h_pool : TypesMatchesPoolContract env)
-    (h_gs : IgnoreGlobsetExtContract env) :
-    Types.empty ⦃ (result : Types) =>
-      typesMatcherInvariant env result ∧
-      result.defs.val = [] ∧
-      result.selections.val = [] ∧
-      result.glob_to_selection.val = [] ∧
-      result.has_selected = false ∧
-      env.globSetPatterns result.set = [] ⦄
+    (hExt : IgnoreExtBundle env)
+    (hOpq : IgnoreTypesOpaqueBundle env) :
+    Types.empty ⦃ (ty : Types) =>
+      typesMatcherInvariant env ty ∧
+      ty.defs.val = [] ∧
+      tySelections ty = [] ∧
+      ty.has_selected = false ∧
+      ty.glob_to_selection.val = [] ∧
+      env.globSetSpecs ty.set = [] ⦄
 
 recall Types.is_empty_spec (self : Types) :
-    Types.is_empty self ⦃ (result : Bool) =>
-      result = (tySelections self).isEmpty ⦄
+    Types.is_empty self ⦃ (res : Bool) =>
+      res = (tySelections self).isEmpty ⦄
 
 recall Types.len_spec (self : Types) :
-    Types.len self ⦃ (result : Usize) =>
-      result.val = self.selections.length ⦄
+    Types.len self ⦃ (res : Usize) =>
+      res.val = (tySelections self).length ⦄
 
 recall Types.definitions_spec (self : Types) :
-    Types.definitions self ⦃ (result : Slice FileTypeDef) =>
-      result.val = self.defs.val ⦄
+    Types.definitions self ⦃ (res : Slice FileTypeDef) =>
+      res.val = self.defs.val ⦄
 
-recall Types.matched_dir_spec {P : Type _} (asRefInst : AsRef P FsPath)
-    (self : Types) (path : P) :
-    Types.matched asRefInst self path true ⦃ (result : Match TyGlob) =>
-      result = .None ⦄
+recall Types.matched_dir_spec {P : Type}
+    (asRefInst : AsRef P FsPath) (self : Types) (path : P) :
+    Types.matched asRefInst self path true ⦃ (res : Match TyGlob) =>
+      res = .None ⦄
 
-recall Types.matched_spec {P : Type} (env : IgnoreEnv)
-    (asRefInst : AsRef P FsPath) (self : Types) (path : P) (p : FsPath)
-    (is_dir : Bool)
-    (h_inv : typesMatcherInvariant env self)
-    (h_asref : asRefReturns asRefInst path p)
-    (h_mem : IgnoreMemchrExtContract)
-    (h_std : IgnoreStdExtContract env) :
-    Types.matched asRefInst self path is_dir ⦃ (result : Match TyGlob) =>
-      result = typesMatchDecision env self (env.pathBytes p) is_dir ⦄
+recall Types.matched_spec {P : Type}
+    (asRefInst : AsRef P FsPath)
+    (env : IgnoreEnv) (self : Types) (path : P) (is_dir : Bool)
+    (target : FsPath)
+    (hInv : typesMatcherInvariant env self)
+    (hAsRef : asRefReturns asRefInst path target)
+    (hGs : GlobSetIsEmptyClause env)
+    (hMemchr : IgnoreMemchrExtContract)
+    (hCore : IgnoreCoreExtContract env)
+    (hStd : IgnoreStdExtContract env) :
+    Types.matched asRefInst self path is_dir ⦃ (res : Match TyGlob) =>
+      res = typesMatchDecision env self (env.pathBytes target) is_dir ⦄
 
-recall TypesBuilder.new_spec (env : IgnoreEnv) (h_map : TypesMapContract env) :
-    TypesBuilder.new ⦃ (result : TypesBuilder) =>
-      env.typesMapView result.defs_map = [] ∧
-      result.selections.val = [] ⦄
+recall TypesBuilder.new_spec (env : IgnoreEnv)
+    (hMap : TypesMapReadContract env) :
+    TypesBuilder.new ⦃ (tb : TypesBuilder) =>
+      env.typesMapView tb.defs_map = [] ∧ tb.selections.val = [] ⦄
 
 recall TypesBuilder.definitions_spec (env : IgnoreEnv) (self : TypesBuilder)
-    (h_map : TypesMapContract env) (h_alloc : IgnoreAllocExtContract env)
-    (h_core : IgnoreCoreExtContract env) :
-    TypesBuilder.definitions self ⦃ (result : alloc.vec.Vec FileTypeDef) =>
-      result.length = (env.typesMapView self.defs_map).length ∧
-      (∀ ftd, ftd ∈ result.val ↔
-        (ftd.«name», ftd.globs.val) ∈ env.typesMapView self.defs_map) ∧
-      (∀ (i j : Nat) (hi : i < result.length) (hj : j < result.length),
-        i < j → (result.val[i]'hi).«name» ≤ (result.val[j]'hj).«name») ⦄
+    (hMap : TypesMapReadContract env)
+    (hAlloc : IgnoreAllocExtContract env) :
+    TypesBuilder.definitions self ⦃ (defs : alloc.vec.Vec FileTypeDef) =>
+      defs.length = (env.typesMapView self.defs_map).length ∧
+      ListSortedBy (fun a b => a.«name» < b.«name») defs.val ∧
+      (∀ d, d ∈ defs.val → ListSortedBy (· < ·) d.globs.val) ∧
+      (∃ raw : List (String × List String),
+        List.Perm raw (env.typesMapView self.defs_map) ∧
+        raw.length = defs.length ∧
+        ∀ (i : Nat) (h1 : i < raw.length) (h2 : i < defs.length),
+          (defs.val[i]'h2).«name» = (raw[i]'h1).1 ∧
+          List.Perm (defs.val[i]'h2).globs.val (raw[i]'h1).2) ⦄
 
 recall TypesBuilder.build_spec (env : IgnoreEnv) (self : TypesBuilder)
-    (h_cap : self.selections.length +
-      ((env.typesMapView self.defs_map).map (fun p => p.2.length)).sum *
-      (self.selections.length + 1) < Usize.max)
-    (h_ty : IgnoreTypesOpaqueBundle env) (h_ext : IgnoreExtBundle env) :
+    (hCap : match resolveTypesSelections (env.typesMapView self.defs_map)
+                    env.globCompiles self.selections.val with
+      | .built _ gMap _ => gMap.length ≤ Usize.max
+      | _ => True)
+    (hExt : IgnoreExtBundle env)
+    (hOpq : IgnoreTypesOpaqueBundle env) :
     TypesBuilder.build self
       ⦃ (res : core.result.Result Types IgnoreError) =>
-        match res with
-        | .Ok ty =>
-          typesMatcherInvariant env ty ∧
-          ty.selections.length = self.selections.length ∧
-          (∀ s, s ∈ self.selections.val →
-            match s with
-            | .Select nm _ | .Negate nm _ => tmContains (env.typesMapView self.defs_map) nm = true)
-        | .Err e =>
-          match e with
-          | .UnrecognizedFileType nm => tmContains (env.typesMapView self.defs_map) nm = false
-          | .Glob _ _ => True
-          | _ => False ⦄
+        match resolveTypesSelections (env.typesMapView self.defs_map)
+                env.globCompiles self.selections.val with
+        | .unrecognized nm => res = .Err (.UnrecognizedFileType nm)
+        | .invalidGlob bad => ∃ msg, res = .Err (.Glob (some bad) msg)
+        | .built resolvedSels globToSel specs =>
+          match res with
+          | .Ok ty =>
+            typesMatcherInvariant env ty ∧
+            ty.has_selected = (self.selections.val).any selectionIsPositive ∧
+            (tySelections ty).map selFtdTuple = resolvedSels ∧
+            (ty.glob_to_selection.val).map (fun p => (p.1.val, p.2.val)) = globToSel ∧
+            env.globSetSpecs ty.set = specs ∧
+            ListSortedBy (fun a b => a.«name» < b.«name») ty.defs.val ∧
+            (∀ d, d ∈ ty.defs.val → ListSortedBy (· < ·) d.globs.val)
+          | .Err e =>
+            (∃ msg, e = .Glob none msg) ∧ ¬ specs.isEmpty ⦄
 
-recall TypesBuilder.select_spec (env : IgnoreEnv) (self : TypesBuilder)
-    (typeName : Str)
-    (h_cap : if env.strText typeName = "all" then
-        self.selections.length + (env.typesMapView self.defs_map).length ≤ Usize.max
-      else self.selections.length < Usize.max)
-    (h_map : TypesMapContract env) (h_str : IgnoreStrExtContract env)
-    (h_alloc : IgnoreAllocExtContract env) :
-    TypesBuilder.select self typeName
+recall TypesBuilder.select_spec (env : IgnoreEnv)
+    (self : TypesBuilder) («name» : Str)
+    (hUtf8 : env.strIsValidUtf8 «name»)
+    (hCap : if env.strText «name» = "all" then
+              self.selections.length + (env.typesMapView self.defs_map).length ≤ Usize.max
+            else self.selections.length < Usize.max)
+    (hStr : IgnoreStrExtContract env)
+    (hMap : TypesMapMutContract env) :
+    TypesBuilder.select self «name»
       ⦃ (res : TypesBuilder) (back : TypesBuilder → TypesBuilder) =>
         tbSetterPost (fun b =>
           b.defs_map = self.defs_map ∧
-          if env.strText typeName = "all" then
-            b.selections.val =
-              self.selections.val ++
-                (env.typesMapView self.defs_map).map (fun p => .Select p.1 ())
+          if env.strText «name» = "all" then
+            ∃ added, b.selections.val = self.selections.val ++ added ∧
+              List.Perm added
+                ((env.typesMapView self.defs_map).map (fun p => .Select p.1 ()))
           else
-            b.selections.val = self.selections.val ++ [.Select (env.strText typeName) ()])
+            b.selections.val =
+              self.selections.val ++ [.Select (env.strText «name») ()])
           res back ⦄
 
-recall TypesBuilder.negate_spec (env : IgnoreEnv) (self : TypesBuilder)
-    (typeName : Str)
-    (h_cap : if env.strText typeName = "all" then
-        self.selections.length + (env.typesMapView self.defs_map).length ≤ Usize.max
-      else self.selections.length < Usize.max)
-    (h_map : TypesMapContract env) (h_str : IgnoreStrExtContract env)
-    (h_alloc : IgnoreAllocExtContract env) :
-    TypesBuilder.negate self typeName
+recall TypesBuilder.negate_spec (env : IgnoreEnv)
+    (self : TypesBuilder) («name» : Str)
+    (hUtf8 : env.strIsValidUtf8 «name»)
+    (hCap : if env.strText «name» = "all" then
+              self.selections.length + (env.typesMapView self.defs_map).length ≤ Usize.max
+            else self.selections.length < Usize.max)
+    (hStr : IgnoreStrExtContract env)
+    (hMap : TypesMapMutContract env) :
+    TypesBuilder.negate self «name»
       ⦃ (res : TypesBuilder) (back : TypesBuilder → TypesBuilder) =>
         tbSetterPost (fun b =>
           b.defs_map = self.defs_map ∧
-          if env.strText typeName = "all" then
-            b.selections.val =
-              self.selections.val ++
-                (env.typesMapView self.defs_map).map (fun p => .Negate p.1 ())
+          if env.strText «name» = "all" then
+            ∃ added, b.selections.val = self.selections.val ++ added ∧
+              List.Perm added
+                ((env.typesMapView self.defs_map).map (fun p => .Negate p.1 ()))
           else
-            b.selections.val = self.selections.val ++ [.Negate (env.strText typeName) ()])
+            b.selections.val =
+              self.selections.val ++ [.Negate (env.strText «name») ()])
           res back ⦄
 
-recall TypesBuilder.clear_spec (env : IgnoreEnv) (self : TypesBuilder)
-    (typeName : Str) (h_map : TypesMapContract env) :
-    TypesBuilder.clear self typeName
+recall TypesBuilder.clear_spec (env : IgnoreEnv)
+    (self : TypesBuilder) («name» : Str)
+    (hUtf8 : env.strIsValidUtf8 «name»)
+    (hRem : TypesMapRemoveClause env) :
+    TypesBuilder.clear self «name»
       ⦃ (res : TypesBuilder) (back : TypesBuilder → TypesBuilder) =>
         tbSetterPost (fun b =>
           b.selections = self.selections ∧
           env.typesMapView b.defs_map =
-            tmRemove (env.typesMapView self.defs_map) (env.strText typeName))
+            tmRemove (env.typesMapView self.defs_map) (env.strText «name»))
           res back ⦄
 
-recall TypesBuilder.add_spec (env : IgnoreEnv) (self : TypesBuilder)
-    (typeName glob : Str) (h_map : TypesMapContract env)
-    (h_str : IgnoreStrExtContract env) (h_alloc : IgnoreAllocExtContract env)
-    (h_core : IgnoreCoreExtContract env) :
-    TypesBuilder.add self typeName glob
+recall TypesBuilder.add_spec (env : IgnoreEnv)
+    (self : TypesBuilder) («name» glob : Str)
+    (hUtf8N : env.strIsValidUtf8 «name»)
+    (hUtf8G : env.strIsValidUtf8 glob)
+    (hCap : directAddNameValid env.isAlnum (env.strText «name») = true →
+      tmCanInsert (env.typesMapView self.defs_map) (env.strText «name»))
+    (hExt : IgnoreExtBundle env)
+    (hMap : TypesMapMutContract env) :
+    TypesBuilder.add self «name» glob
       ⦃ (res : core.result.Result Unit IgnoreError) (b : TypesBuilder) =>
-        let nm := env.strText typeName
-        let valid := !nm.isEmpty && nm != "all" && nm.toList.all env.isAlnum
+        b.selections = self.selections ∧
         tbAddResultValid (fun okFlag b' =>
-          okFlag = valid ∧
-          b'.selections = self.selections ∧
-          if okFlag then
-            env.typesMapView b'.defs_map =
-              tmInsertGlob (env.typesMapView self.defs_map) nm (env.strText glob)
-          else
-            b' = self) res b ⦄
+          okFlag = directAddNameValid env.isAlnum (env.strText «name») ∧
+          env.typesMapView b'.defs_map =
+            if okFlag then
+              tmInsertGlob (env.typesMapView self.defs_map)
+                (env.strText «name») (env.strText glob)
+            else env.typesMapView self.defs_map) res b ⦄
 
-recall TypesBuilder.add_def_spec (env : IgnoreEnv) (self : TypesBuilder)
-    (typeDef : Str) (h_map : TypesMapContract env)
-    (h_str : IgnoreStrExtContract env) (h_alloc : IgnoreAllocExtContract env)
-    (h_core : IgnoreCoreExtContract env) :
-    TypesBuilder.add_def self typeDef
+recall TypesBuilder.add_def_spec (env : IgnoreEnv)
+    (self : TypesBuilder) (def_ : Str)
+    (hUtf8 : env.strIsValidUtf8 def_)
+    (hCap : tmApplyDefFits (env.typesMapView self.defs_map)
+      (parseTypeDefPure env.isAlnum (env.strText def_)))
+    (hExt : IgnoreExtBundle env)
+    (hMapR : TypesMapReadContract env)
+    (hMapM : TypesMapMutContract env) :
+    TypesBuilder.add_def self def_
       ⦃ (res : core.result.Result Unit IgnoreError) (b : TypesBuilder) =>
-        let parsed := parseTypeDefPure (env.strText typeDef)
-        tbAddResultValid (fun okFlag b' =>
-          b'.selections = self.selections ∧
-          match tmApplyDef (env.typesMapView self.defs_map) parsed with
-          | some nextMap => okFlag = true ∧ env.typesMapView b'.defs_map = nextMap
-          | none => okFlag = false ∧ b' = self) res b ⦄
+        b.selections = self.selections ∧
+        match tmApplyDef (env.typesMapView self.defs_map)
+                (parseTypeDefPure env.isAlnum (env.strText def_)) with
+        | none =>
+          res = .Err .InvalidDefinition ∧
+          env.typesMapView b.defs_map = env.typesMapView self.defs_map
+        | some m' =>
+          res = .Ok () ∧ env.typesMapView b.defs_map = m' ⦄
 
 recall TypesBuilder.add_defaults_spec (env : IgnoreEnv) (self : TypesBuilder)
-    (h_def : AddDefaultTypesContract env) :
+    (hCap : tmBounded
+      (env.defaultTypesView.foldl (fun acc p =>
+        p.2.foldl (fun acc' g => tmInsertGlob acc' p.1 g) acc)
+        (env.typesMapView self.defs_map)))
+    (hDef : AddDefaultTypesContract env) :
     TypesBuilder.add_defaults self
       ⦃ (res : TypesBuilder) (back : TypesBuilder → TypesBuilder) =>
         tbSetterPost (fun b =>
           b.selections = self.selections ∧
-          ∀ k gs, (k, gs) ∈ env.defaultTypesView →
-            ∀ g, g ∈ gs →
-              ∃ gs', tmLookup (env.typesMapView b.defs_map) k = some gs' ∧ g ∈ gs')
-          res back ⦄
+          env.typesMapView b.defs_map =
+            env.defaultTypesView.foldl (fun acc p =>
+              p.2.foldl (fun acc' g => tmInsertGlob acc' p.1 g) acc)
+              (env.typesMapView self.defs_map)) res back ⦄
 
 end ignore.types

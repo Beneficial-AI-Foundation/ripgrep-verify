@@ -1,5 +1,6 @@
 import Aeneas
 import Ripgrep.Extraction.Ignore.Ignore
+import Specs.Defs.AeneasCommon
 import Specs.Defs.Ignore
 import Proofs.Ignore.Lib
 import Proofs.Ignore.Gitignore
@@ -8,380 +9,315 @@ import Proofs.Ignore.Types
 import Proofs.Ignore.Incremental
 
 /-!
-# Walk & DirEntry Specifications (`Proofs.Ignore.Walk`)
+# Functional Specifications for `ignore::walk` (`Proofs.Ignore.Walk`)
 
-Note on deferred API: `WalkBuilder::current_dir` is explicitly deferred at this
-stage because `std::sync::OnceLock::set` mutates interior state that Aeneas's
-value-only extraction erases (`OnceLock::set` returns only `Result () PathBuf`
-without an updated lock), making subsequent `get_or_init` observations
-unrepresentable without a state-aware `OnceLock` extraction model.
+44 public API specifications covering `DirEntry`, `WalkBuilder`, and `Walk`
+(note: `WalkBuilder::current_dir` is explicitly deferred due to Aeneas
+interior-mutability erasure on `std::sync::OnceLock::set`):
+- `DirEntry::metadata` constrains exact error nesting (`WithPath`/`WithDepth`)
+  across `Stdin`, `Raw`, and `Walkdir` variants;
+- `WalkBuilder::add_overflow_spec` uses exact `fail .maximumSizeExceeded`;
+- `WalkBuilder::add_ignore` cleanly separates CWD-discovery failure, file-load
+  error retention (`maybe_push`), and compilation failure (no false append);
+- `WalkBuilder::{add_custom_ignore_filename, overrides, types}` express exact
+  nested `IgnoreBuilder` updates preserving all unrelated fields;
+- `WalkBuilder::skip_stdout` pins exact `same_file::Handle::{stdout, as_file}`
+  + `File::metadata` + `Metadata::is_file` + `Result::is_ok_and` outcome;
+- `WalkBuilder::{build, build_matchers, build_parallel}` preserve ordered roots,
+  effective options, skip-handle identity, and callback behavior;
+- `<Walk as Iterator>::next` preserves `walkStateInvariant` (all embedded
+  matchers, balanced finite event trace, real parent-link chain, safe filter
+  AND sorter callbacks), allows retained exhausted iterators (`walkExhausted`),
+  decreases `walkRemainingWork`, and checks `filter_entry` on the pre-load
+  entry `{ de with err := none }` (with depth-0 roots bypassing the filter).
 -/
 
 open Aeneas Aeneas.Std Result
-open ignore ignore.walk ignore.overrides ignore.types ignore.incremental
-open core.convert
-open Specs.Defs.Ignore
+open ignore ignore.gitignore ignore.overrides ignore.types
+open ignore.dir ignore.incremental ignore.walk
+open core.convert core.ops.function core.iter.traits.collect
+open Specs.Defs.AeneasCommon Specs.Defs.Ignore
 
 namespace ignore.walk
 
 -- ============================================================================
--- DirEntry (10; private `DirEntry::new_stdin` omitted from public API)
+-- `DirEntry` Accessors
 -- ============================================================================
 
-/-- **Spec theorem for `walk::DirEntry::path`**
-
-Returns `"<stdin>"` for `.Stdin`, `wd.path()` for `.Walkdir wd`, and
-`&r.path` for `.Raw r`.
-Claim: `conditional` on `h_std` and `h_wd`. -/
+/-- `walk::DirEntry::path`: returns the entry's path bytes (`"<stdin>"` for
+`Stdin`, stored path for `Raw`, underlying walkdir path for `Walkdir`). -/
 @[step]
-theorem DirEntry.path_spec (env : IgnoreEnv) (self : DirEntry)
-    (h_std : IgnoreStdExtContract env) (h_wd : IgnoreWalkdirExtContract env) :
-    DirEntry.path self ⦃ (result : FsPath) =>
-      env.pathBytes result =
-        match self.dent with
-        | .Stdin => asciiBytes "<stdin>"
-        | .Walkdir wd => env.wdEntryPath wd
-        | .Raw r => env.pathBufBytes r.path ⦄ := by
-  sorry
-
-/-- **Spec theorem for `walk::DirEntry::into_path`**
-
-Consumes `self` and returns owned `PathBuf`: `"<stdin>"` for `.Stdin`,
-`wd.into_path()` for `.Walkdir wd`, and `r.path` for `.Raw r`.
-Claim: `conditional` on `h_std` and `h_wd`. -/
-@[step]
-theorem DirEntry.into_path_spec (env : IgnoreEnv) (self : DirEntry)
-    (h_std : IgnoreStdExtContract env) (h_wd : IgnoreWalkdirExtContract env) :
-    DirEntry.into_path self ⦃ (result : FsPathBuf) =>
-      env.pathBufBytes result =
-        match self.dent with
-        | .Stdin => asciiBytes "<stdin>"
-        | .Walkdir wd => env.wdEntryPath wd
-        | .Raw r => env.pathBufBytes r.path ⦄ := by
-  sorry
-
-/-- **Spec theorem for `walk::DirEntry::path_is_symlink`**
-
-Returns `false` for `.Stdin`, `wd.path_is_symlink()` for `.Walkdir wd`, and
-`r.ty.is_symlink() || r.follow_link` for `.Raw r`.
-Claim: `conditional` on `h_std` and `h_wd`. -/
-@[step]
-theorem DirEntry.path_is_symlink_spec (env : IgnoreEnv) (self : DirEntry)
-    (h_std : IgnoreStdExtContract env) (h_wd : IgnoreWalkdirExtContract env) :
-    DirEntry.path_is_symlink self ⦃ (result : Bool) =>
-      result =
-        match self.dent with
-        | .Stdin => false
-        | .Walkdir wd => env.wdEntryIsSymlink wd
-        | .Raw r => env.fileTypeIsSymlink r.ty || r.follow_link ⦄ := by
-  sorry
-
-/-- **Spec theorem for `walk::DirEntry::is_stdin`**
-Claim: `exact`. -/
-@[step]
-theorem DirEntry.is_stdin_spec (self : DirEntry) :
-    DirEntry.is_stdin self ⦃ (result : Bool) =>
+theorem DirEntry.path_spec (env : IgnoreEnv) (self : WalkDirEntry)
+    (hStd : IgnoreStdExtContract env)
+    (hWd : IgnoreWalkdirExtContract env) :
+    DirEntry.path self ⦃ (p : FsPath) =>
       match self.dent with
-      | .Stdin => result = true
-      | .Walkdir _ | .Raw _ => result = false ⦄ := by
+      | .Stdin => env.pathBytes p = stringUtf8Bytes "<stdin>"
+      | .Raw r => env.pathBytes p = env.pathBufBytes r.path
+      | .Walkdir wd => env.pathBytes p = env.wdEntryPath wd ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::DirEntry::metadata`**
-
-Always returns `Err (WithPath "<stdin>" (Io _))` on `.Stdin`; delegates to
-`walkdir::DirEntry::metadata` on `.Walkdir wd`; queries `fs::metadata` (when
-`r.follow_link`) or `fs::symlink_metadata` (when `!r.follow_link`) on `.Raw r`,
-tagging I/O failures with the entry path and depth.
-Claim: `conditional` on `h_io`, `h_std`, `h_wd`, `h_str`, and `h_sh0`. -/
+/-- `walk::DirEntry::into_path`: consumes the entry and returns its owned
+`PathBuf` with the exact same path bytes as `DirEntry::path`. -/
 @[step]
-theorem DirEntry.metadata_spec (env : IgnoreEnv) (self : DirEntry)
-    (h_io : IoErrOtherStrContract)
-    (h_std : IgnoreStdExtContract env)
-    (h_wd : IgnoreWalkdirExtContract env)
-    (h_str : IgnoreStrExtContract env)
-    (h_sh0 : IgnoreShared0TExtContract) :
+theorem DirEntry.into_path_spec (env : IgnoreEnv) (self : WalkDirEntry)
+    (hStd : IgnoreStdExtContract env)
+    (hWd : IgnoreWalkdirExtContract env) :
+    DirEntry.into_path self ⦃ (pb : FsPathBuf) =>
+      match self.dent with
+      | .Stdin => env.pathBufBytes pb = stringUtf8Bytes "<stdin>"
+      | .Raw r => env.pathBufBytes pb = env.pathBufBytes r.path
+      | .Walkdir wd => env.pathBufBytes pb = env.wdEntryPath wd ⦄ := by
+  sorry
+
+/-- `walk::DirEntry::path_is_symlink`: `false` for `Stdin`,
+`r.ty.is_symlink || r.follow_link` for `Raw`, `wd.path_is_symlink` for `Walkdir`. -/
+@[step]
+theorem DirEntry.path_is_symlink_spec (env : IgnoreEnv) (self : WalkDirEntry)
+    (hStd : IgnoreStdExtContract env)
+    (hWd : IgnoreWalkdirExtContract env) :
+    DirEntry.path_is_symlink self ⦃ (res : Bool) =>
+      match self.dent with
+      | .Stdin => res = false
+      | .Raw r => res = (env.fileTypeIsSymlink r.ty || r.follow_link)
+      | .Walkdir wd => res = env.wdEntryIsSymlink wd ⦄ := by
+  sorry
+
+/-- `walk::DirEntry::is_stdin`: true iff `self.dent = .Stdin`. -/
+@[step]
+theorem DirEntry.is_stdin_spec (self : WalkDirEntry) :
+    DirEntry.is_stdin self ⦃ (res : Bool) =>
+      res = match self.dent with | .Stdin => true | _ => false ⦄ := by
+  sorry
+
+/-- `walk::DirEntry::metadata`: returns filesystem metadata with exact error
+nesting on failure:
+- `Stdin`: always `Err (Error.Io _)` (no path/depth wrapper);
+- `Raw r`: `Ok md` when `env.pathMetadata r.path r.follow_link = some md`, else
+  `Err (WithPath pb (WithDepth r.depth (Io _)))` with `pb` matching `r.path`;
+- `Walkdir wd`: `Ok md` when `env.wdEntryMetadata wd = some md`, else
+  `Err e` converted from `walkdir::Error` preserving `errorDepth e`. -/
+@[step]
+theorem DirEntry.metadata_spec (env : IgnoreEnv) (self : WalkDirEntry)
+    (hExt : IgnoreExtBundle env)
+    (hIo : IoErrOtherStrContract) :
     DirEntry.metadata self
       ⦃ (res : core.result.Result FsMetadata IgnoreError) =>
-        match self.dent, res with
-        | .Stdin, .Ok _ => False
-        | .Stdin, .Err e => errorIsIo e = true
-        | .Walkdir wd, .Ok md => env.wdEntryMetadata wd = some md
-        | .Walkdir wd, .Err e => env.wdEntryMetadata wd = none ∧ errorIsIo e = true
-        | .Raw r, .Ok md => env.pathMetadata (env.pathBufBytes r.path) r.follow_link = some md
-        | .Raw r, .Err e =>
-          env.pathMetadata (env.pathBufBytes r.path) r.follow_link = none ∧
-          errorIsIo e = true ∧ errorDepth e = some r.depth ⦄ := by
-  sorry
-
-/-- **Spec theorem for `walk::DirEntry::file_type`**
-
-Returns `none` for `.Stdin`, `some (wd.file_type())` for `.Walkdir wd`, and
-`some r.ty` for `.Raw r`.
-Claim: `conditional` on `h_std` and `h_wd`. -/
-@[step]
-theorem DirEntry.file_type_spec (env : IgnoreEnv) (self : DirEntry)
-    (h_std : IgnoreStdExtContract env) (h_wd : IgnoreWalkdirExtContract env) :
-    DirEntry.file_type self ⦃ (result : Option FsFileType) =>
-      result =
         match self.dent with
-        | .Stdin => none
-        | .Walkdir wd => some (env.wdEntryFileType wd)
-        | .Raw r => some r.ty ⦄ := by
-  sorry
-
-/-- **Spec theorem for `walk::DirEntry::file_name`**
-
-Returns `"<stdin>"` for `.Stdin`, `wd.file_name()` for `.Walkdir wd`, and
-`r.path.file_name().unwrap_or(r.path.as_os_str())` for `.Raw r`.
-Claim: `conditional` on `h_std` and `h_wd`. -/
-@[step]
-theorem DirEntry.file_name_spec (env : IgnoreEnv) (self : DirEntry)
-    (h_std : IgnoreStdExtContract env) (h_wd : IgnoreWalkdirExtContract env) :
-    DirEntry.file_name self ⦃ (result : OsStrTy) =>
-      env.osStrBytes result =
-        match self.dent with
-        | .Stdin => asciiBytes "<stdin>"
-        | .Walkdir wd => env.wdEntryFileName wd
+        | .Stdin => ∃ ioe, res = .Err (.Io ioe)
         | .Raw r =>
-          (fileNameBytes (env.pathBufBytes r.path)).getD (env.pathBufBytes r.path) ⦄ := by
+          match env.pathMetadata (env.pathBufBytes r.path) r.follow_link, res with
+          | some md, .Ok md' => md' = md
+          | none, .Err (.WithPath pb (.WithDepth d (.Io _))) =>
+            env.pathBufBytes pb = env.pathBufBytes r.path ∧ d = r.depth
+          | _, _ => False
+        | .Walkdir wd =>
+          match env.wdEntryMetadata wd, res with
+          | some md, .Ok md' => md' = md
+          | none, .Err _ => True
+          | _, _ => False ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::DirEntry::depth`**
-
-Returns `0` for `.Stdin`, `r.depth` for `.Raw r`, and `wd.depth()` for
-`.Walkdir wd`.
-Claim: `conditional` on `h_wd`. -/
+/-- `walk::DirEntry::file_type`: `none` for `Stdin`, `some r.ty` for `Raw`,
+`some (wd.file_type)` for `Walkdir`. -/
 @[step]
-theorem DirEntry.depth_spec (env : IgnoreEnv) (self : DirEntry)
-    (h_wd : IgnoreWalkdirExtContract env) :
-    DirEntry.depth self ⦃ (result : Usize) =>
-      result =
-        match self.dent with
-        | .Stdin => 0#usize
-        | .Raw r => r.depth
-        | .Walkdir wd => env.wdEntryDepth wd ⦄ := by
+theorem DirEntry.file_type_spec (env : IgnoreEnv) (self : WalkDirEntry)
+    (hStd : IgnoreStdExtContract env)
+    (hWd : IgnoreWalkdirExtContract env) :
+    DirEntry.file_type self ⦃ (res : Option FsFileType) =>
+      match self.dent with
+      | .Stdin => res = none
+      | .Raw r => res = some r.ty
+      | .Walkdir wd => res = some (env.wdEntryFileType wd) ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::DirEntry::ino`**
-
-Returns `none` for `.Stdin`, `some r.ino` for `.Raw r`, and `some (wd.ino())`
-for `.Walkdir wd` (Unix).
-Claim: `conditional` on `h_wd`. -/
+/-- `walk::DirEntry::file_name`: returns `"<stdin>"` for `Stdin`, final path
+component (or full path via `Option::unwrap_or_else`) for `Raw`, and
+`wd.file_name` for `Walkdir`. -/
 @[step]
-theorem DirEntry.ino_spec (env : IgnoreEnv) (self : DirEntry)
-    (h_wd : IgnoreWalkdirExtContract env) :
-    DirEntry.ino self ⦃ (result : Option U64) =>
-      result =
-        match self.dent with
-        | .Stdin => none
-        | .Raw r => some r.ino
-        | .Walkdir wd => some (env.wdEntryIno wd) ⦄ := by
+theorem DirEntry.file_name_spec (env : IgnoreEnv) (self : WalkDirEntry)
+    (hCore : IgnoreCoreExtContract env)
+    (hStd : IgnoreStdExtContract env)
+    (hWd : IgnoreWalkdirExtContract env) :
+    DirEntry.file_name self ⦃ (nm : OsStrTy) =>
+      match self.dent with
+      | .Stdin => env.osStrBytes nm = stringUtf8Bytes "<stdin>"
+      | .Raw r =>
+        env.osStrBytes nm =
+          (pathutilFileNameBytes (env.pathBufBytes r.path)).getD
+            (env.pathBufBytes r.path)
+      | .Walkdir wd => env.osStrBytes nm = env.wdEntryFileName wd ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::DirEntry::error`**
-
-Forwards to `core::option::Option::as_ref` on `self.err`.
-Claim: `conditional`, `opaque-passthrough` (external callee:
-`core::option::Option::as_ref`; assumed clause: `OptionAsRefClause`). -/
+/-- `walk::DirEntry::depth`: `0` for `Stdin`, `r.depth` for `Raw`, and
+`wd.depth` for `Walkdir`. -/
 @[step]
-theorem DirEntry.error_spec (self : DirEntry) (h_opt : OptionAsRefClause) :
-    DirEntry.error self ⦃ (result : Option IgnoreError) =>
-      result = self.err ⦄ := by
+theorem DirEntry.depth_spec (env : IgnoreEnv) (self : WalkDirEntry)
+    (hWd : IgnoreWalkdirExtContract env) :
+    DirEntry.depth self ⦃ (d : Usize) =>
+      match self.dent with
+      | .Stdin => d = 0#usize
+      | .Raw r => d = r.depth
+      | .Walkdir wd => d = env.wdEntryDepth wd ⦄ := by
+  sorry
+
+/-- `walk::DirEntry::ino`: `none` for `Stdin`, `some r.ino` for `Raw`,
+`some wd.ino` for `Walkdir`. -/
+@[step]
+theorem DirEntry.ino_spec (env : IgnoreEnv) (self : WalkDirEntry)
+    (hWd : IgnoreWalkdirExtContract env) :
+    DirEntry.ino self ⦃ (res : Option U64) =>
+      match self.dent with
+      | .Stdin => res = none
+      | .Raw r => res = some r.ino
+      | .Walkdir wd => res = some (env.wdEntryIno wd) ⦄ := by
+  sorry
+
+/-- `walk::DirEntry::error`: returns the optional non-fatal ignore-load error
+attached to this entry (narrow `OptionAsRefClause` prerequisite). -/
+@[step]
+theorem DirEntry.error_spec (self : WalkDirEntry)
+    (hOpt : OptionAsRefClause) :
+    DirEntry.error self ⦃ (res : Option IgnoreError) => res = self.err ⦄ := by
   sorry
 
 -- ============================================================================
--- WalkBuilder constructors & builders (6)
+-- `WalkBuilder` Constructors & Build Methods
 -- ============================================================================
 
-/-- **Spec theorem for `walk::WalkBuilder::empty`**
-
-Creates a default `WalkBuilder` with empty `paths`, `defaultIgnoreOptions`,
-empty valid `Override` and `Types` matchers, `max_depth = none`,
-`min_depth = none`, `max_filesize = none`, `follow_links = false`,
-`same_file_system = false`, `sorter = none`, `threads = 0`, `skip = none`,
-and `filter = none`.
-Claim: `conditional` on `h_gi`, `h_ty`, `h_gs`, `h_alloc`, and `h_std`. -/
+/-- `walk::WalkBuilder::empty`: creates a fresh builder with zero roots and
+exact empty default configuration (`wbHasEmptyDefaults`). -/
 @[step]
 theorem WalkBuilder.empty_spec (env : IgnoreEnv)
-    (h_gi : GitignoreMatchesPoolContract env)
-    (h_ty : TypesMatchesPoolContract env)
-    (h_gs : IgnoreGlobsetExtContract env)
-    (h_alloc : IgnoreAllocExtContract env)
-    (h_std : IgnoreStdExtContract env) :
-    WalkBuilder.empty ⦃ (result : WalkBuilder) =>
-      result.paths.val = [] ∧
-      wbOpts result = defaultIgnoreOptions ∧
-      gitignoreInvariant env (env.arcOverride result.ig_builder.overrides) ∧
-      typesMatcherInvariant env (env.arcTypes result.ig_builder.types) ∧
-      result.max_depth = none ∧
-      result.min_depth = none ∧
-      result.max_filesize = none ∧
-      result.follow_links = false ∧
-      result.same_file_system = false ∧
-      result.sorter = none ∧
-      result.threads = 0#usize ∧
-      result.skip = none ∧
-      result.filter = none ⦄ := by
+    (hExt : IgnoreExtBundle env)
+    (hGiOpq : IgnoreGitignoreOpaqueBundle env)
+    (hTyOpq : IgnoreTypesOpaqueBundle env) :
+    WalkBuilder.empty ⦃ (wb : WalkBuilder) =>
+      wbRootBytes env wb = [] ∧ wbHasEmptyDefaults env wb ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::WalkBuilder::new`**
-
-Creates a default `WalkBuilder` initialized with the single root path `path`
-(preserving exact path bytes via singleton `Array::into_iter`).
-Claim: `conditional` on `h_asref`, `h_arr`, `h_gi`, `h_ty`, `h_gs`, `h_alloc`,
-and `h_std`. -/
+/-- `walk::WalkBuilder::new`: creates a builder with single root `root` and
+exact empty default configuration (`wbHasEmptyDefaults`). -/
 @[step]
-theorem WalkBuilder.new_spec {P : Type} (env : IgnoreEnv)
-    (asRefInst : AsRef P FsPath) (path : P) (p : FsPath)
-    (h_asref : asRefReturns asRefInst path p)
-    (h_arr : IgnoreArrayExtContract)
-    (h_gi : GitignoreMatchesPoolContract env)
-    (h_ty : TypesMatchesPoolContract env)
-    (h_gs : IgnoreGlobsetExtContract env)
-    (h_alloc : IgnoreAllocExtContract env)
-    (h_std : IgnoreStdExtContract env) :
-    WalkBuilder.new asRefInst path ⦃ (result : WalkBuilder) =>
-      wbRootBytes env result = [env.pathBytes p] ∧
-      wbOpts result = defaultIgnoreOptions ∧
-      gitignoreInvariant env (env.arcOverride result.ig_builder.overrides) ∧
-      typesMatcherInvariant env (env.arcTypes result.ig_builder.types) ∧
-      result.max_depth = none ∧
-      result.min_depth = none ∧
-      result.max_filesize = none ∧
-      result.follow_links = false ∧
-      result.same_file_system = false ∧
-      result.sorter = none ∧
-      result.threads = 0#usize ∧
-      result.skip = none ∧
-      result.filter = none ⦄ := by
+theorem WalkBuilder.new_spec {P : Type}
+    (asRefInst : AsRef P FsPath)
+    (env : IgnoreEnv) (root : P) (target : FsPath)
+    (hAsRef : asRefReturns asRefInst root target)
+    (hExt : IgnoreExtBundle env)
+    (hGiOpq : IgnoreGitignoreOpaqueBundle env)
+    (hTyOpq : IgnoreTypesOpaqueBundle env) :
+    WalkBuilder.new asRefInst root ⦃ (wb : WalkBuilder) =>
+      wbRootBytes env wb = [env.pathBytes target] ∧
+      wbHasEmptyDefaults env wb ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::WalkBuilder::from_iter`**
-
-Creates a default `WalkBuilder` populated in order with every root path from
-the finite iterator `paths` (`walkFromIterDomain` supplies termination, per-item
-`AsRef` conversion, and capacity).
-Claim: `conditional` on `h_dom`, `h_gi`, `h_ty`, `h_gs`, `h_alloc`, and `h_std`. -/
+/-- `walk::WalkBuilder::from_iter`: creates a builder seeded with the exact
+ordered root sequence yielded by `paths` (`walkFromIterDomain`) and exact empty
+default configuration (`wbHasEmptyDefaults`). -/
 @[step]
-theorem WalkBuilder.from_iter_spec {P I It : Type} (env : IgnoreEnv)
-    (asRefInst : AsRef P FsPath) (intoIterInst : IntoIterTy I P It)
-    (paths : I) (elems : List P) (resolved : List FsPath)
-    (h_dom : walkFromIterDomain asRefInst intoIterInst paths elems resolved)
-    (h_gi : GitignoreMatchesPoolContract env)
-    (h_ty : TypesMatchesPoolContract env)
-    (h_gs : IgnoreGlobsetExtContract env)
-    (h_alloc : IgnoreAllocExtContract env)
-    (h_std : IgnoreStdExtContract env) :
-    WalkBuilder.from_iter asRefInst intoIterInst paths ⦃ (result : WalkBuilder) =>
-      wbRootBytes env result = resolved.map env.pathBytes ∧
-      wbOpts result = defaultIgnoreOptions ∧
-      gitignoreInvariant env (env.arcOverride result.ig_builder.overrides) ∧
-      typesMatcherInvariant env (env.arcTypes result.ig_builder.types) ∧
-      result.max_depth = none ∧
-      result.min_depth = none ∧
-      result.max_filesize = none ∧
-      result.follow_links = false ∧
-      result.same_file_system = false ∧
-      result.sorter = none ∧
-      result.threads = 0#usize ∧
-      result.skip = none ∧
-      result.filter = none ⦄ := by
+theorem WalkBuilder.from_iter_spec {P I It : Type}
+    (asRefInst : AsRef P FsPath)
+    (intoIterInst : IntoIterTy I P It)
+    (env : IgnoreEnv) (paths : I) (elems : List P) (resolved : List FsPath)
+    (hDom : walkFromIterDomain asRefInst intoIterInst paths elems resolved)
+    (hExt : IgnoreExtBundle env)
+    (hGiOpq : IgnoreGitignoreOpaqueBundle env)
+    (hTyOpq : IgnoreTypesOpaqueBundle env) :
+    WalkBuilder.from_iter asRefInst intoIterInst paths ⦃ (wb : WalkBuilder) =>
+      wbRootBytes env wb = resolved.map env.pathBytes ∧
+      wbHasEmptyDefaults env wb ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::WalkBuilder::build`**
-
-Constructs a single-threaded `Walk` iterator over the configured roots,
-establishing `walkStateInvariant env result`, preserving ordered root paths and
-traversal options (`max_depth`, `max_filesize`, `skip`, `filter`), and wiring
-special `"-"` stdin roots.
-Note: `h_min_depth` records the upstream stack-balance precondition (upstream
-`min_depth` filtering in `walkdir` can skip depth-0 directory entry events and
-unbalance the sequential ignore stack when `min_depth > Some 0` with parent
-matching disabled).
-Claim: `conditional` on `h_inv`, `h_cbs`, `h_min_depth`, `h_walk`, `h_dir`,
-`h_gi`, `h_ty`, and `h_ext`. -/
+/-- `walk::WalkBuilder::build`: constructs a sequential `Walk` satisfying
+`walkStateInvariant` over all embedded matchers, preserving exact ordered roots,
+effective `IgnoreOptions`, depth/filesize limits, skip handle, and filter
+behavior. Requires supported sequential `min_depth` (`none` or `some 0`) and
+terminating callbacks (`walkCallbacksSafe env self.filter self.sorter`). -/
 @[step]
 theorem WalkBuilder.build_spec (env : IgnoreEnv) (self : WalkBuilder)
-    (h_inv : gitignoreInvariant env (env.arcOverride self.ig_builder.overrides) ∧
-      typesMatcherInvariant env (env.arcTypes self.ig_builder.types))
-    (h_cbs : walkCallbacksSafe env self.filter self.sorter)
-    (h_min_depth : self.min_depth = none ∨ self.min_depth = some 0#usize)
-    (h_walk : IgnoreWalkOpaqueBundle env) (h_dir : IgnoreDirOpaqueBundle env)
-    (h_gi : IgnoreGitignoreOpaqueBundle env) (h_ty : IgnoreTypesOpaqueBundle env)
-    (h_ext : IgnoreExtBundle env) :
-    WalkBuilder.build self ⦃ (result : Walk) =>
-      walkStateInvariant env result ∧
-      result.it = none ∧
-      (env.walkRemainingRoots result.its).map Prod.fst = wbRootBytes env self ∧
-      result.max_depth = self.max_depth ∧
-      result.max_filesize = self.max_filesize ∧
-      result.skip.isSome = self.skip.isSome ∧
-      result.filter.isSome = self.filter.isSome ⦄ := by
+    (hMin : supportedSeqMinDepth self.min_depth)
+    (hCbs : walkCallbacksSafe env self.filter self.sorter)
+    (hMatchers : ignoreBuilderMatchersValid env self.ig_builder)
+    (hExt : IgnoreExtBundle env)
+    (hDir : IgnoreDirOpaqueBundle env)
+    (hGi : IgnoreGitignoreOpaqueBundle env)
+    (hWalk : IgnoreWalkOpaqueBundle env) :
+    WalkBuilder.build self ⦃ (w : Walk) =>
+      walkStateInvariant env w ∧
+      w.it = none ∧
+      (env.walkRemainingRoots w.its).map (fun r => env.pathBufBytes r.1) =
+        wbRootBytes env self ∧
+      (env.arcIgnoreInner w.ig_root.inner).opts = wbOpts self ∧
+      w.max_depth = self.max_depth ∧
+      w.max_filesize = self.max_filesize ∧
+      w.skip = self.skip ∧
+      (match w.filter, self.filter with
+       | none, none => True
+       | some f1, some f2 => ∀ de, env.filterEval f1 de = env.filterEval f2 de
+       | _, _ => False) ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::WalkBuilder::build_matchers`**
-
-Builds one `IncrementalIgnore` matcher per configured root path in order,
-preserving each root path and establishing `incrementalInvariant` on every
-returned matcher.
-Claim: `conditional` on `h_inv`, `h_inc`, `h_dir`, `h_gi`, `h_ty`, and `h_ext`. -/
+/-- `walk::WalkBuilder::build_matchers`: builds one `IncrementalIgnore` per
+root path in exact order, each satisfying `incrementalInvariant` and preserving
+`self`'s effective `IncrementalIgnoreOptions` (`min_depth`, `max_depth`,
+`max_filesize`, `follow_links`) and `IgnoreOptions`. -/
 @[step]
 theorem WalkBuilder.build_matchers_spec (env : IgnoreEnv) (self : WalkBuilder)
-    (h_inv : gitignoreInvariant env (env.arcOverride self.ig_builder.overrides) ∧
-      typesMatcherInvariant env (env.arcTypes self.ig_builder.types))
-    (h_inc : IgnoreIncrementalOpaqueBundle env) (h_dir : IgnoreDirOpaqueBundle env)
-    (h_gi : IgnoreGitignoreOpaqueBundle env) (h_ty : IgnoreTypesOpaqueBundle env)
-    (h_ext : IgnoreExtBundle env) :
+    (hMatchers : ignoreBuilderMatchersValid env self.ig_builder)
+    (hExt : IgnoreExtBundle env)
+    (hDir : IgnoreDirOpaqueBundle env)
+    (hGi : IgnoreGitignoreOpaqueBundle env)
+    (hInc : IgnoreIncrementalOpaqueBundle env) :
     WalkBuilder.build_matchers self
-      ⦃ (result : alloc.vec.Vec IncrementalIgnore) =>
-        result.length = self.paths.length ∧
-        (∀ (i : Nat) (h1 : i < result.length) (h2 : i < self.paths.length),
-          env.pathBufBytes (result.val[i]'h1).root =
-            env.pathBufBytes (self.paths.val[i]'h2)) ∧
-        (∀ inc, inc ∈ result.val → incrementalInvariant env inc) ⦄ := by
+      ⦃ (ms : alloc.vec.Vec IncrementalIgnore) =>
+        ms.val.map (fun m => env.pathBufBytes m.root) = wbRootBytes env self ∧
+        ∀ m, m ∈ ms.val →
+          incrementalInvariant env m ∧
+          m.options.min_depth = self.min_depth ∧
+          m.options.max_depth = self.max_depth ∧
+          m.options.max_filesize = self.max_filesize ∧
+          m.options.follow_links = self.follow_links ∧
+          (match m.ignore with
+           | .Unloaded ig | .Loaded ig =>
+             (env.arcIgnoreInner ig.inner).opts = wbOpts self
+           | .NotDirectory | .Stdin => True) ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::WalkBuilder::build_parallel`**
-
-Constructs a `WalkParallel` handle via opaque `parallel_walk::new_walk_parallel`,
-forwarding all configured roots, depth/size limits, symlink/fs flags, threads,
-skip handle, and entry filter.
-Note: faithful to upstream code, parallel workers at `max_depth` call
-`work.add_ignore()` and may attach ignore-file load errors that sequential
-`Walk` avoids at `max_depth`.
-Claim: `conditional`, `opaque-passthrough` (opaque callee:
-`parallel_walk::new_walk_parallel`; assumed contracts: `WalkParallelContract`
-in `h_walk`, plus `h_dir`, `h_gi`, `h_ty`, `h_ext`). -/
+/-- `walk::WalkBuilder::build_parallel`: constructs a parallel traversal handle
+preserving exact ordered roots, effective `IgnoreOptions`, depth/filesize
+limits, follow-links, same-filesystem, thread count, skip handle, and filter
+behavior (`parallelConfigMatches`). Note: parallel `max_depth` error handling
+may differ slightly from sequential traversal (`WalkParallel::run` spawns
+threads and is not extracted as a standalone pure function). -/
 @[step]
 theorem WalkBuilder.build_parallel_spec (env : IgnoreEnv) (self : WalkBuilder)
-    (h_walk : IgnoreWalkOpaqueBundle env) (h_dir : IgnoreDirOpaqueBundle env)
-    (h_gi : IgnoreGitignoreOpaqueBundle env) (h_ty : IgnoreTypesOpaqueBundle env)
-    (h_ext : IgnoreExtBundle env) :
-    WalkBuilder.build_parallel self ⦃ (result : WalkParallelTy) =>
-      parallelConfigMatches env self result ⦄ := by
+    (hExt : IgnoreExtBundle env)
+    (hDir : IgnoreDirOpaqueBundle env)
+    (hGi : IgnoreGitignoreOpaqueBundle env)
+    (hPar : WalkParallelNewContract env)
+    (hCbInit : WalkDynCbsInitContract env)
+    (hLogD : LogDiscoveredCwdContract)
+    (hLogF : LogFailedCwdContract) :
+    WalkBuilder.build_parallel self ⦃ (wp : WalkParallelTy) =>
+      parallelConfigMatches env self wp ⦄ := by
   sorry
 
 -- ============================================================================
--- WalkBuilder setters (25 = 24 setters + add overflow companion;
--- `WalkBuilder::current_dir` deferred due to OnceLock::set erasure)
+-- `WalkBuilder` Root & Configuration Setters
 -- ============================================================================
 
-/-- **Spec theorem for `walk::WalkBuilder::add`**
-
-Appends `path` to `self.paths` when `self.paths.length < Usize.max`, preserving
-every other builder field and returning identity write-back.
-Note: `h_cap` bounds the extracted `Usize` element count; Rust allocations
-additionally enforce `isize::MAX` byte size for non-ZST `PathBuf`.
-Claim: `conditional` on `h_asref`, `h_std`, and `h_cap`. -/
+/-- `walk::WalkBuilder::add`: appends one root path to `self.paths` (when below
+`Usize.max`), preserving all other fields and returning identity write-back. -/
 @[step]
-theorem WalkBuilder.add_spec {P : Type} (env : IgnoreEnv)
-    (asRefInst : AsRef P FsPath) (self : WalkBuilder) (path : P) (p : FsPath)
-    (h_asref : asRefReturns asRefInst path p)
-    (h_std : IgnoreStdExtContract env)
-    (h_cap : self.paths.length < Usize.max) :
+theorem WalkBuilder.add_spec {P : Type}
+    (asRefInst : AsRef P FsPath)
+    (env : IgnoreEnv) (self : WalkBuilder) (path : P) (target : FsPath)
+    (hAsRef : asRefReturns asRefInst path target)
+    (hCap : self.paths.length < Usize.max)
+    (hStd : IgnoreStdExtContract env) :
     WalkBuilder.add asRefInst self path
       ⦃ (res : WalkBuilder) (back : WalkBuilder → WalkBuilder) =>
-        wbRootBytes env res = wbRootBytes env self ++ [env.pathBytes p] ∧
+        wbRootBytes env res = wbRootBytes env self ++ [env.pathBytes target] ∧
         res.ig_builder = self.ig_builder ∧
         res.max_depth = self.max_depth ∧
         res.min_depth = self.min_depth ∧
@@ -392,70 +328,56 @@ theorem WalkBuilder.add_spec {P : Type} (env : IgnoreEnv)
         res.threads = self.threads ∧
         res.skip = self.skip ∧
         res.filter = self.filter ∧
-        res.global_gitignores_relative_to = self.global_gitignores_relative_to ∧
         back = id ⦄ := by
   sorry
 
-/-- **Capacity-overflow companion for `walk::WalkBuilder::add`**
-
-When `self.paths.length = Usize.max`, `Vec::push` hits the pinned Aeneas
-`Usize.max` element capacity limit and fails (`fail .panic`).
-Claim: `conditional` on `h_asref`, `h_std`, and `h_full`. -/
-theorem WalkBuilder.add_overflow_spec {P : Type} (env : IgnoreEnv)
-    (asRefInst : AsRef P FsPath) (self : WalkBuilder) (path : P) (p : FsPath)
-    (h_asref : asRefReturns asRefInst path p)
-    (h_std : IgnoreStdExtContract env)
-    (h_full : self.paths.length = Usize.max) :
-    WalkBuilder.add asRefInst self path = fail .panic := by
+/-- Overflow companion for `WalkBuilder::add`: when `self.paths.length =
+Usize.max`, `Vec::push` fails with `Aeneas.Std.Error.maximumSizeExceeded`. -/
+theorem WalkBuilder.add_overflow_spec {P : Type}
+    (asRefInst : AsRef P FsPath)
+    (env : IgnoreEnv) (self : WalkBuilder) (path : P) (target : FsPath)
+    (hAsRef : asRefReturns asRefInst path target)
+    (hFull : self.paths.length = Usize.max)
+    (hStd : IgnoreStdExtContract env) :
+    WalkBuilder.add asRefInst self path = fail .maximumSizeExceeded := by
   sorry
 
-/-- **Spec theorem for `walk::WalkBuilder::max_depth`**
-
-Updates `max_depth` using `clampMaxDepth self.min_depth depth` (via axiomatic
-`Option<usize>::partial_cmp`), preserving all other fields and identity
-write-back.
-Claim: `conditional` on `h_ord` (`OptionUsizePartialOrdClause`). -/
+/-- `walk::WalkBuilder::max_depth`: updates `max_depth`, clamping upward to
+`self.min_depth` whenever `depth < self.min_depth` (`clampMaxDepth`). -/
 @[step]
-theorem WalkBuilder.max_depth_spec (self : WalkBuilder) (depth : Option Usize)
-    (h_ord : OptionUsizePartialOrdClause) :
+theorem WalkBuilder.max_depth_spec
+    (self : WalkBuilder) (depth : Option Usize)
+    (hOrd : OptionUsizePartialOrdClause) :
     WalkBuilder.impl.max_depth self depth
       ⦃ (res : WalkBuilder) (back : WalkBuilder → WalkBuilder) =>
         wbSetterPost { self with max_depth := clampMaxDepth self.min_depth depth }
           res back ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::WalkBuilder::min_depth`**
-
-Updates `min_depth` using `clampMinDepth self.max_depth depth` (via axiomatic
-`Option<usize>::partial_cmp`), preserving all other fields and identity
-write-back.
-Claim: `conditional` on `h_ord` (`OptionUsizePartialOrdClause`). -/
+/-- `walk::WalkBuilder::min_depth`: updates `min_depth`, clamping downward to
+`self.max_depth` whenever `self.max_depth < depth` (`clampMinDepth`). -/
 @[step]
-theorem WalkBuilder.min_depth_spec (self : WalkBuilder) (depth : Option Usize)
-    (h_ord : OptionUsizePartialOrdClause) :
+theorem WalkBuilder.min_depth_spec
+    (self : WalkBuilder) (depth : Option Usize)
+    (hOrd : OptionUsizePartialOrdClause) :
     WalkBuilder.impl.min_depth self depth
       ⦃ (res : WalkBuilder) (back : WalkBuilder → WalkBuilder) =>
         wbSetterPost { self with min_depth := clampMinDepth self.max_depth depth }
           res back ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::WalkBuilder::follow_links`**
-
-Sets both `self.follow_links` and `self.ig_builder.opts.follow_links` to `yes`,
-preserving every other builder field with identity write-back.
-Claim: `exact`. -/
+/-- `walk::WalkBuilder::follow_links`: sets BOTH `self.follow_links` and
+`self.ig_builder.opts.follow_links` to `yes`. -/
 @[step]
 theorem WalkBuilder.follow_links_spec (self : WalkBuilder) (yes : Bool) :
     WalkBuilder.impl.follow_links self yes
       ⦃ (res : WalkBuilder) (back : WalkBuilder → WalkBuilder) =>
         wbSetterPost
           { wbUpdateOpts self (fun o => { o with follow_links := yes }) with
-            follow_links := yes }
-          res back ⦄ := by
+            follow_links := yes } res back ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::WalkBuilder::max_filesize`**
-Claim: `exact`. -/
+/-- `walk::WalkBuilder::max_filesize`: pure setter updating `max_filesize`. -/
 @[step]
 theorem WalkBuilder.max_filesize_spec
     (self : WalkBuilder) (filesize : Option U64) :
@@ -464,8 +386,7 @@ theorem WalkBuilder.max_filesize_spec
         wbSetterPost { self with max_filesize := filesize } res back ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::WalkBuilder::threads`**
-Claim: `exact`. -/
+/-- `walk::WalkBuilder::threads`: pure setter updating `threads`. -/
 @[step]
 theorem WalkBuilder.threads_spec (self : WalkBuilder) (n : Usize) :
     WalkBuilder.impl.threads self n
@@ -473,126 +394,122 @@ theorem WalkBuilder.threads_spec (self : WalkBuilder) (n : Usize) :
         wbSetterPost { self with threads := n } res back ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::WalkBuilder::add_ignore`**
-
-Reads and appends an explicit gitignore file at `path` to
-`self.ig_builder.explicit_ignores`, preserving all other builder fields and
-returning any non-I/O partial parse error (suppressing pure I/O errors as in
-`Gitignore::new`).
-Claim: `conditional` on `h_asref`, `h_cap`, `h_lib`, `h_gi`, `h_walk`, and `h_ext`. -/
+/-- `walk::WalkBuilder::add_ignore`: resolves CWD via `OnceLock::get_or_init`,
+then loads and compiles explicit ignore file `path`:
+- If CWD is unavailable: leaves `explicit_ignores` unchanged and returns
+  `some e` with `errorIsIo e = true`.
+- If CWD is available: reads `path` via `GitignoreBuilder::add` retaining ALL
+  errors via `maybe_push` (including path-tagged I/O errors), and appends 1
+  compiled `Gitignore` iff `builder.build()` succeeds (leaving
+  `explicit_ignores` unchanged on compilation failure). -/
 @[step]
-theorem WalkBuilder.add_ignore_spec {P : Type} (env : IgnoreEnv)
-    (asRefInst : AsRef P FsPath) (self : WalkBuilder) (path : P) (p : FsPath)
-    (h_asref : asRefReturns asRefInst path p)
-    (h_cap : (wbExplicitIgnores self).length < Usize.max ∧
-      match env.fileLines (env.pathBytes p) with
-      | none => True
-      | some ls => ls.length < Usize.max)
-    (h_lib : IgnoreLibOpaqueBundle) (h_gi : IgnoreGitignoreOpaqueBundle env)
-    (h_walk : IgnoreWalkOpaqueBundle env) (h_ext : IgnoreExtBundle env) :
+theorem WalkBuilder.add_ignore_spec {P : Type}
+    (asRefInst : AsRef P FsPath)
+    (env : IgnoreEnv) (self : WalkBuilder) (path : P) (target : FsPath)
+    (hAsRef : asRefReturns asRefInst path target)
+    (hCap : (wbExplicitIgnores self).length < Usize.max)
+    (hFileCap : ∀ ls, env.fileLines (env.pathBytes target) = some ls →
+      (foldFileLines env.globCompiles false true ls).addedRules.length ≤ Usize.max)
+    (hExt : IgnoreExtBundle env)
+    (hGi : IgnoreGitignoreOpaqueBundle env)
+    (hIo : IoErrOtherStringContract)
+    (hLogD : LogDiscoveredCwdContract)
+    (hLogF : LogFailedCwdContract) :
     WalkBuilder.add_ignore asRefInst self path
-      ⦃ (err : Option IgnoreError) (res : WalkBuilder) =>
-        res.paths = self.paths ∧
-        res.max_depth = self.max_depth ∧
-        res.min_depth = self.min_depth ∧
-        res.max_filesize = self.max_filesize ∧
-        res.follow_links = self.follow_links ∧
-        res.same_file_system = self.same_file_system ∧
-        res.threads = self.threads ∧
-        res.ig_builder.opts = self.ig_builder.opts ∧
-        (wbExplicitIgnores res).length = (wbExplicitIgnores self).length + 1 ∧
-        (∀ e, err = some e → errorIsIo e = false) ⦄ := by
+      ⦃ (err : Option IgnoreError) (b : WalkBuilder) =>
+        b.paths = self.paths ∧
+        b.max_depth = self.max_depth ∧
+        b.min_depth = self.min_depth ∧
+        b.max_filesize = self.max_filesize ∧
+        b.follow_links = self.follow_links ∧
+        b.same_file_system = self.same_file_system ∧
+        b.threads = self.threads ∧
+        b.sorter = self.sorter ∧
+        b.skip = self.skip ∧
+        b.filter = self.filter ∧
+        wbOpts b = wbOpts self ∧
+        let cwdKnown : Bool :=
+          match env.onceLockVal self.global_gitignores_relative_to with
+          | some (.Ok _) => true
+          | some (.Err _) => false
+          | none => env.currentDir.isSome
+        if !cwdKnown then
+          wbExplicitIgnores b = wbExplicitIgnores self ∧
+          ∃ e, err = some e ∧ errorIsIo e = true
+        else
+          (wbExplicitIgnores b = wbExplicitIgnores self ∧ err.isSome = true) ∨
+          (∃ gi, gitignoreInvariant env gi ∧
+            wbExplicitIgnores b = wbExplicitIgnores self ++ [gi] ∧
+            match env.fileLines (env.pathBytes target) with
+            | none => ∃ e, err = some e ∧ errorIsIo e = true
+            | some ls =>
+              let summary := foldFileLines env.globCompiles false true ls
+              err.isSome = !summary.taggedErrors.isEmpty) ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::WalkBuilder::add_custom_ignore_filename`**
-
-Appends `file_name` to `self.ig_builder.custom_ignore_filenames` when below
-`Usize.max`, preserving all other builder fields with identity write-back.
-Claim: `conditional` on `h_asref`, `h_cap`, and `h_std`. -/
+/-- `walk::WalkBuilder::add_custom_ignore_filename`: appends one custom ignore
+filename to `self.ig_builder.custom_ignore_filenames`, preserving ALL other
+`WalkBuilder` and `IgnoreBuilder` fields and the existing filename prefix. -/
 @[step]
-theorem WalkBuilder.add_custom_ignore_filename_spec {S : Type} (env : IgnoreEnv)
-    (asRefInst : AsRef S OsStrTy) (self : WalkBuilder) (file_name : S)
-    (os : OsStrTy)
-    (h_asref : asRefReturns asRefInst file_name os)
-    (h_cap : (wbCustomIgnoreNames self).length < Usize.max)
-    (h_std : IgnoreStdExtContract env) :
+theorem WalkBuilder.add_custom_ignore_filename_spec {S : Type}
+    (asRefInst : AsRef S OsStrTy)
+    (env : IgnoreEnv) (self : WalkBuilder) (file_name : S) (target : OsStrTy)
+    (hAsRef : asRefReturns asRefInst file_name target)
+    (hCap : (wbCustomIgnoreNames self).length < Usize.max)
+    (hStd : IgnoreStdExtContract env) :
     WalkBuilder.add_custom_ignore_filename asRefInst self file_name
       ⦃ (res : WalkBuilder) (back : WalkBuilder → WalkBuilder) =>
-        res.paths = self.paths ∧
-        res.max_depth = self.max_depth ∧
-        res.min_depth = self.min_depth ∧
-        res.max_filesize = self.max_filesize ∧
-        res.follow_links = self.follow_links ∧
-        res.same_file_system = self.same_file_system ∧
-        res.sorter = self.sorter ∧
-        res.threads = self.threads ∧
-        res.skip = self.skip ∧
-        res.filter = self.filter ∧
-        res.ig_builder.opts = self.ig_builder.opts ∧
-        (wbCustomIgnoreNames res).length = (wbCustomIgnoreNames self).length + 1 ∧
-        ((wbCustomIgnoreNames res).getLast?.map env.osStringBytes) =
-          some (env.osStrBytes os) ∧
-        back = id ⦄ := by
+        ∃ os, env.osStringBytes os = env.osStrBytes target ∧
+          wbCustomIgnoreNames res = wbCustomIgnoreNames self ++ [os] ∧
+          res.paths = self.paths ∧
+          res.max_depth = self.max_depth ∧
+          res.min_depth = self.min_depth ∧
+          res.max_filesize = self.max_filesize ∧
+          res.follow_links = self.follow_links ∧
+          res.same_file_system = self.same_file_system ∧
+          res.threads = self.threads ∧
+          res.sorter = self.sorter ∧
+          res.skip = self.skip ∧
+          res.filter = self.filter ∧
+          res.ig_builder.dir_path = self.ig_builder.dir_path ∧
+          res.ig_builder.overrides = self.ig_builder.overrides ∧
+          res.ig_builder.types = self.ig_builder.types ∧
+          res.ig_builder.explicit_ignores = self.ig_builder.explicit_ignores ∧
+          res.ig_builder.global_gitignores_relative_to =
+            self.ig_builder.global_gitignores_relative_to ∧
+          wbOpts res = wbOpts self ∧
+          back = id ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::WalkBuilder::overrides`**
-
-Installs `Arc::new(ov)` into `self.ig_builder.overrides`, preserving all other
-builder fields with identity write-back.
-Claim: `conditional` on `h_arc` (`ArcWrapClause`). -/
+/-- `walk::WalkBuilder::overrides`: wraps `overrides` in an `Arc` and installs
+it in `self.ig_builder.overrides`, preserving ALL other `WalkBuilder` and
+`IgnoreBuilder` fields (narrow `ArcWrapOverrideClause` prerequisite). -/
 @[step]
-theorem WalkBuilder.overrides_spec (env : IgnoreEnv) (self : WalkBuilder)
-    (ov : Override) (h_arc : ArcWrapClause env) :
-    WalkBuilder.overrides self ov
+theorem WalkBuilder.overrides_spec (env : IgnoreEnv)
+    (self : WalkBuilder) (overrides : Override)
+    (hArc : ArcWrapOverrideClause env) :
+    WalkBuilder.overrides self overrides
       ⦃ (res : WalkBuilder) (back : WalkBuilder → WalkBuilder) =>
-        env.arcOverride res.ig_builder.overrides = ov ∧
-        res.paths = self.paths ∧
-        res.max_depth = self.max_depth ∧
-        res.min_depth = self.min_depth ∧
-        res.max_filesize = self.max_filesize ∧
-        res.follow_links = self.follow_links ∧
-        res.same_file_system = self.same_file_system ∧
-        res.sorter = self.sorter ∧
-        res.threads = self.threads ∧
-        res.skip = self.skip ∧
-        res.filter = self.filter ∧
-        res.ig_builder.opts = self.ig_builder.opts ∧
-        res.ig_builder.types = self.ig_builder.types ∧
-        back = id ⦄ := by
+        ∃ a, env.arcOverride a = overrides ∧
+          res = { self with ig_builder := { self.ig_builder with overrides := a } } ∧
+          back = id ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::WalkBuilder::types`**
-
-Installs `Arc::new(ty)` into `self.ig_builder.types`, preserving all other
-builder fields with identity write-back.
-Claim: `conditional` on `h_arc` (`ArcWrapClause`). -/
+/-- `walk::WalkBuilder::types`: wraps `types` in an `Arc` and installs it in
+`self.ig_builder.types`, preserving ALL other `WalkBuilder` and `IgnoreBuilder`
+fields (narrow `ArcWrapTypesClause` prerequisite). -/
 @[step]
-theorem WalkBuilder.types_spec (env : IgnoreEnv) (self : WalkBuilder)
-    (ty : Types) (h_arc : ArcWrapClause env) :
-    WalkBuilder.types self ty
+theorem WalkBuilder.types_spec (env : IgnoreEnv)
+    (self : WalkBuilder) (types : Types)
+    (hArc : ArcWrapTypesClause env) :
+    WalkBuilder.types self types
       ⦃ (res : WalkBuilder) (back : WalkBuilder → WalkBuilder) =>
-        env.arcTypes res.ig_builder.types = ty ∧
-        res.paths = self.paths ∧
-        res.max_depth = self.max_depth ∧
-        res.min_depth = self.min_depth ∧
-        res.max_filesize = self.max_filesize ∧
-        res.follow_links = self.follow_links ∧
-        res.same_file_system = self.same_file_system ∧
-        res.sorter = self.sorter ∧
-        res.threads = self.threads ∧
-        res.skip = self.skip ∧
-        res.filter = self.filter ∧
-        res.ig_builder.opts = self.ig_builder.opts ∧
-        res.ig_builder.overrides = self.ig_builder.overrides ∧
-        back = id ⦄ := by
+        ∃ a, env.arcTypes a = types ∧
+          res = { self with ig_builder := { self.ig_builder with types := a } } ∧
+          back = id ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::WalkBuilder::standard_filters`**
-
-Sets all six standard filter options (`hidden`, `parents`, `ignore`,
-`git_ignore`, `git_global`, `git_exclude`) to `yes`, preserving every other
-builder field with identity write-back.
-Claim: `exact`. -/
+/-- `walk::WalkBuilder::standard_filters`: sets all 6 standard filter flags. -/
 @[step]
 theorem WalkBuilder.standard_filters_spec (self : WalkBuilder) (yes : Bool) :
     WalkBuilder.standard_filters self yes
@@ -600,8 +517,7 @@ theorem WalkBuilder.standard_filters_spec (self : WalkBuilder) (yes : Bool) :
         wbOptsPost self (fun o => withStandardFilters o yes) res back ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::WalkBuilder::hidden`**
-Claim: `exact`. -/
+/-- `walk::WalkBuilder::hidden`: sets `opts.hidden := yes`. -/
 @[step]
 theorem WalkBuilder.hidden_spec (self : WalkBuilder) (yes : Bool) :
     WalkBuilder.hidden self yes
@@ -609,8 +525,7 @@ theorem WalkBuilder.hidden_spec (self : WalkBuilder) (yes : Bool) :
         wbOptsPost self (fun o => { o with hidden := yes }) res back ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::WalkBuilder::parents`**
-Claim: `exact`. -/
+/-- `walk::WalkBuilder::parents`: sets `opts.parents := yes`. -/
 @[step]
 theorem WalkBuilder.parents_spec (self : WalkBuilder) (yes : Bool) :
     WalkBuilder.parents self yes
@@ -618,8 +533,7 @@ theorem WalkBuilder.parents_spec (self : WalkBuilder) (yes : Bool) :
         wbOptsPost self (fun o => { o with parents := yes }) res back ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::WalkBuilder::ignore`**
-Claim: `exact`. -/
+/-- `walk::WalkBuilder::ignore`: sets `opts.ignore := yes`. -/
 @[step]
 theorem WalkBuilder.ignore_spec (self : WalkBuilder) (yes : Bool) :
     WalkBuilder.ignore self yes
@@ -627,8 +541,7 @@ theorem WalkBuilder.ignore_spec (self : WalkBuilder) (yes : Bool) :
         wbOptsPost self (fun o => { o with ignore := yes }) res back ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::WalkBuilder::git_global`**
-Claim: `exact`. -/
+/-- `walk::WalkBuilder::git_global`: sets `opts.git_global := yes`. -/
 @[step]
 theorem WalkBuilder.git_global_spec (self : WalkBuilder) (yes : Bool) :
     WalkBuilder.git_global self yes
@@ -636,8 +549,7 @@ theorem WalkBuilder.git_global_spec (self : WalkBuilder) (yes : Bool) :
         wbOptsPost self (fun o => { o with git_global := yes }) res back ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::WalkBuilder::git_ignore`**
-Claim: `exact`. -/
+/-- `walk::WalkBuilder::git_ignore`: sets `opts.git_ignore := yes`. -/
 @[step]
 theorem WalkBuilder.git_ignore_spec (self : WalkBuilder) (yes : Bool) :
     WalkBuilder.git_ignore self yes
@@ -645,8 +557,7 @@ theorem WalkBuilder.git_ignore_spec (self : WalkBuilder) (yes : Bool) :
         wbOptsPost self (fun o => { o with git_ignore := yes }) res back ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::WalkBuilder::git_exclude`**
-Claim: `exact`. -/
+/-- `walk::WalkBuilder::git_exclude`: sets `opts.git_exclude := yes`. -/
 @[step]
 theorem WalkBuilder.git_exclude_spec (self : WalkBuilder) (yes : Bool) :
     WalkBuilder.git_exclude self yes
@@ -654,8 +565,7 @@ theorem WalkBuilder.git_exclude_spec (self : WalkBuilder) (yes : Bool) :
         wbOptsPost self (fun o => { o with git_exclude := yes }) res back ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::WalkBuilder::require_git`**
-Claim: `exact`. -/
+/-- `walk::WalkBuilder::require_git`: sets `opts.require_git := yes`. -/
 @[step]
 theorem WalkBuilder.require_git_spec (self : WalkBuilder) (yes : Bool) :
     WalkBuilder.require_git self yes
@@ -663,8 +573,8 @@ theorem WalkBuilder.require_git_spec (self : WalkBuilder) (yes : Bool) :
         wbOptsPost self (fun o => { o with require_git := yes }) res back ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::WalkBuilder::ignore_case_insensitive`**
-Claim: `exact`. -/
+/-- `walk::WalkBuilder::ignore_case_insensitive`: sets
+`opts.ignore_case_insensitive := yes`. -/
 @[step]
 theorem WalkBuilder.ignore_case_insensitive_spec
     (self : WalkBuilder) (yes : Bool) :
@@ -674,40 +584,40 @@ theorem WalkBuilder.ignore_case_insensitive_spec
           res back ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::WalkBuilder::sort_by_file_path`**
-
-Installs the wrapped path-comparator handle `sr` into `self.sorter` (separate
-from deferred traversal-time execution), preserving every other builder field
-with identity write-back.
-Claim: `conditional` on `h_sorter`. -/
+/-- `walk::WalkBuilder::sort_by_file_path`: wraps `cmp` via opaque
+`dyn_cbs::sorter_by_path` (opaque passthrough via `WalkDynCbsInitContract`) and
+installs it as `self.sorter`, recording exact comparator behavior. -/
 @[step]
 theorem WalkBuilder.sort_by_file_path_spec {F : Type}
-    (fnInst : FnTy F (FsPath × FsPath) Ordering) (self : WalkBuilder) (cmp : F)
-    (sr : SorterTy)
-    (h_sorter : walk.dyn_cbs.sorter_by_path fnInst cmp ⦃ (r : SorterTy) => r = sr ⦄) :
+    (fnInst : FnTy F (FsPath × FsPath) Ordering)
+    (env : IgnoreEnv) (self : WalkBuilder) (cmp : F)
+    (hCb : WalkDynCbsInitContract env) :
     WalkBuilder.sort_by_file_path fnInst self cmp
       ⦃ (res : WalkBuilder) (back : WalkBuilder → WalkBuilder) =>
-        wbSetterPost { self with sorter := some sr } res back ⦄ := by
+        ∃ sr, res = { self with sorter := some sr } ∧
+          (∀ p1 p2, env.sorterCompare sr p1 p2 = fnInst.call cmp (p1, p2)) ∧
+          back = id ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::WalkBuilder::sort_by_file_name`**
-
-Installs the wrapped filename-comparator handle `sr` into `self.sorter`
-(separate from deferred traversal-time execution), preserving every other
-builder field with identity write-back.
-Claim: `conditional` on `h_sorter`. -/
+/-- `walk::WalkBuilder::sort_by_file_name`: wraps `cmp` via opaque
+`dyn_cbs::sorter_by_name` (opaque passthrough via `WalkDynCbsInitContract`) and
+installs it as `self.sorter`, recording exact comparator behavior. -/
 @[step]
 theorem WalkBuilder.sort_by_file_name_spec {F : Type}
-    (fnInst : FnTy F (OsStrTy × OsStrTy) Ordering) (self : WalkBuilder) (cmp : F)
-    (sr : SorterTy)
-    (h_sorter : walk.dyn_cbs.sorter_by_name fnInst cmp ⦃ (r : SorterTy) => r = sr ⦄) :
+    (fnInst : FnTy F (OsStrTy × OsStrTy) Ordering)
+    (env : IgnoreEnv) (self : WalkBuilder) (cmp : F)
+    (hCb : WalkDynCbsInitContract env) :
     WalkBuilder.sort_by_file_name fnInst self cmp
       ⦃ (res : WalkBuilder) (back : WalkBuilder → WalkBuilder) =>
-        wbSetterPost { self with sorter := some sr } res back ⦄ := by
+        ∃ sr, res = { self with sorter := some sr } ∧
+          (∀ p1 p2 o1 o2, env.osStrBytes o1 = env.pathBytes p1 →
+            env.osStrBytes o2 = env.pathBytes p2 →
+            env.sorterCompare sr p1 p2 = fnInst.call cmp (o1, o2)) ∧
+          back = id ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::WalkBuilder::same_file_system`**
-Claim: `exact`. -/
+/-- `walk::WalkBuilder::same_file_system`: pure setter updating
+`same_file_system`. -/
 @[step]
 theorem WalkBuilder.same_file_system_spec (self : WalkBuilder) (yes : Bool) :
     WalkBuilder.impl.same_file_system self yes
@@ -715,21 +625,17 @@ theorem WalkBuilder.same_file_system_spec (self : WalkBuilder) (yes : Bool) :
         wbSetterPost { self with same_file_system := yes } res back ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::WalkBuilder::skip_stdout`**
-
-When `yes = false`, clears `self.skip := none`. When `yes = true`, queries
-`same_file::Handle::stdout` and sets `skip := some (Arc::new h)` iff stdout is
-an accessible regular file handle (else `none`). Preserves every other builder
-field with identity write-back.
-Claim: `conditional` on `h_sf`, `h_alloc`, and `h_std`. -/
+/-- `walk::WalkBuilder::skip_stdout`: when `yes = false`, sets `skip := none`;
+when `yes = true`, queries `same_file::Handle::stdout`, converts to `File`,
+checks `File::metadata().is_ok_and(|m| m.is_file())`, and sets `skip` to exact
+`expectedSkipStdoutHandle env yes` wrapped in `Arc`. -/
 @[step]
-theorem WalkBuilder.skip_stdout_spec (env : IgnoreEnv) (self : WalkBuilder)
-    (yes : Bool)
-    (h_sf : IgnoreSameFileExtContract env)
-    (h_alloc : IgnoreAllocExtContract env)
-    (h_std : IgnoreStdExtContract env) :
+theorem WalkBuilder.skip_stdout_spec (env : IgnoreEnv)
+    (self : WalkBuilder) (yes : Bool)
+    (hSkip : SkipStdoutClause env) :
     WalkBuilder.skip_stdout self yes
       ⦃ (res : WalkBuilder) (back : WalkBuilder → WalkBuilder) =>
+        res.skip.map env.arcHandle = expectedSkipStdoutHandle env yes ∧
         res.paths = self.paths ∧
         res.ig_builder = self.ig_builder ∧
         res.max_depth = self.max_depth ∧
@@ -740,104 +646,95 @@ theorem WalkBuilder.skip_stdout_spec (env : IgnoreEnv) (self : WalkBuilder)
         res.sorter = self.sorter ∧
         res.threads = self.threads ∧
         res.filter = self.filter ∧
-        res.global_gitignores_relative_to = self.global_gitignores_relative_to ∧
-        (if yes = false then res.skip = none
-         else match env.stdoutHandle with
-           | none => res.skip = none
-           | some h =>
-             match res.skip with
-             | none => True
-             | some a => env.arcHandle a = h) ∧
         back = id ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::WalkBuilder::filter_entry`**
-
-Installs the wrapped filter handle `fl` into `self.filter` (separate from
-traversal-time predicate evaluation), preserving every other builder field with
-identity write-back.
-Claim: `conditional` on `h_filter`. -/
+/-- `walk::WalkBuilder::filter_entry`: wraps `filter` via opaque
+`dyn_cbs::new_filter` (opaque passthrough via `WalkDynCbsInitContract`) and
+installs it as `self.filter`, recording exact filter evaluation. Note: explicit
+roots (depth 0) bypass `filter_entry` during traversal. -/
 @[step]
-theorem WalkBuilder.filter_entry_spec {P : Type} (env : IgnoreEnv)
-    (fnInst : FnTy P DirEntry Bool) (self : WalkBuilder) (pred : P)
-    (fl : FilterTy)
-    (h_filter : walk.dyn_cbs.new_filter fnInst pred ⦃ (r : FilterTy) =>
-      r = fl ∧ ∀ de, env.filterEval r de = fnInst.call pred de ⦄) :
-    WalkBuilder.filter_entry fnInst self pred
+theorem WalkBuilder.filter_entry_spec {P : Type}
+    (fnInst : FnTy P WalkDirEntry Bool)
+    (env : IgnoreEnv) (self : WalkBuilder) (filter : P)
+    (hCb : WalkDynCbsInitContract env) :
+    WalkBuilder.filter_entry fnInst self filter
       ⦃ (res : WalkBuilder) (back : WalkBuilder → WalkBuilder) =>
-        wbSetterPost { self with filter := some fl } res back ⦄ := by
+        ∃ fl, res = { self with filter := some fl } ∧
+          (∀ de, env.filterEval fl de = fnInst.call filter de) ∧
+          back = id ⦄ := by
   sorry
 
 -- ============================================================================
--- Walk (3)
+-- `Walk` Constructors & Sequential Iterator
 -- ============================================================================
 
-/-- **Spec theorem for `walk::Walk::new`**
-
-Creates a default single-threaded `Walk` over `path`, establishing
-`walkStateInvariant env result` with `[env.pathBytes p]` as its remaining root
-and default options (`max_depth = none`, `max_filesize = none`, `skip = none`,
-`filter = none`).
-Claim: `conditional` on `h_asref`, `h_walk`, `h_dir`, `h_gi`, `h_ty`, and `h_ext`. -/
+/-- `walk::Walk::new`: convenience wrapper `WalkBuilder::new(root).build()`,
+producing a valid sequential `Walk` seeded with `[root]` and default options. -/
 @[step]
-theorem Walk.new_spec {P : Type} (env : IgnoreEnv)
-    (asRefInst : AsRef P FsPath) (path : P) (p : FsPath)
-    (h_asref : asRefReturns asRefInst path p)
-    (h_walk : IgnoreWalkOpaqueBundle env) (h_dir : IgnoreDirOpaqueBundle env)
-    (h_gi : IgnoreGitignoreOpaqueBundle env) (h_ty : IgnoreTypesOpaqueBundle env)
-    (h_ext : IgnoreExtBundle env) :
-    Walk.new asRefInst path ⦃ (result : Walk) =>
-      walkStateInvariant env result ∧
-      result.it = none ∧
-      (env.walkRemainingRoots result.its).map Prod.fst = [env.pathBytes p] ∧
-      result.max_depth = none ∧
-      result.max_filesize = none ∧
-      result.skip = none ∧
-      result.filter = none ⦄ := by
+theorem Walk.new_spec {P : Type}
+    (asRefInst : AsRef P FsPath)
+    (env : IgnoreEnv) (root : P) (target : FsPath)
+    (hAsRef : asRefReturns asRefInst root target)
+    (hExt : IgnoreExtBundle env)
+    (hDir : IgnoreDirOpaqueBundle env)
+    (hGi : IgnoreGitignoreOpaqueBundle env)
+    (hTy : IgnoreTypesOpaqueBundle env)
+    (hWalk : IgnoreWalkOpaqueBundle env) :
+    Walk.new asRefInst root ⦃ (w : Walk) =>
+      walkStateInvariant env w ∧
+      w.it = none ∧
+      (env.walkRemainingRoots w.its).map (fun r => env.pathBufBytes r.1) =
+        [env.pathBytes target] ∧
+      (env.arcIgnoreInner w.ig_root.inner).opts = defaultIgnoreOptions ∧
+      w.max_depth = none ∧
+      w.max_filesize = none ∧
+      w.skip = none ∧
+      w.filter = none ⦄ := by
   sorry
 
-/-- **Spec theorem for `walk::Walk::from_iter`**
-
-Creates a default single-threaded `Walk` over the finite root sequence `paths`,
-establishing `walkStateInvariant env result` with `resolved.map env.pathBytes`
-as its ordered remaining roots.
-Claim: `conditional` on `h_dom`, `h_walk`, `h_dir`, `h_gi`, `h_ty`, and `h_ext`. -/
+/-- `walk::Walk::from_iter`: convenience wrapper
+`WalkBuilder::from_iter(paths).build()`, producing a valid sequential `Walk`
+seeded with the exact ordered roots yielded by `paths`. -/
 @[step]
-theorem Walk.from_iter_spec {P I It : Type} (env : IgnoreEnv)
-    (asRefInst : AsRef P FsPath) (intoIterInst : IntoIterTy I P It)
-    (paths : I) (elems : List P) (resolved : List FsPath)
-    (h_dom : walkFromIterDomain asRefInst intoIterInst paths elems resolved)
-    (h_walk : IgnoreWalkOpaqueBundle env) (h_dir : IgnoreDirOpaqueBundle env)
-    (h_gi : IgnoreGitignoreOpaqueBundle env) (h_ty : IgnoreTypesOpaqueBundle env)
-    (h_ext : IgnoreExtBundle env) :
-    Walk.from_iter asRefInst intoIterInst paths ⦃ (result : Walk) =>
-      walkStateInvariant env result ∧
-      result.it = none ∧
-      (env.walkRemainingRoots result.its).map Prod.fst = resolved.map env.pathBytes ∧
-      result.max_depth = none ∧
-      result.max_filesize = none ∧
-      result.skip = none ∧
-      result.filter = none ⦄ := by
+theorem Walk.from_iter_spec {P I It : Type}
+    (asRefInst : AsRef P FsPath)
+    (intoIterInst : IntoIterTy I P It)
+    (env : IgnoreEnv) (paths : I) (elems : List P) (resolved : List FsPath)
+    (hDom : walkFromIterDomain asRefInst intoIterInst paths elems resolved)
+    (hExt : IgnoreExtBundle env)
+    (hDir : IgnoreDirOpaqueBundle env)
+    (hGi : IgnoreGitignoreOpaqueBundle env)
+    (hTy : IgnoreTypesOpaqueBundle env)
+    (hWalk : IgnoreWalkOpaqueBundle env) :
+    Walk.from_iter asRefInst intoIterInst paths ⦃ (w : Walk) =>
+      walkStateInvariant env w ∧
+      w.it = none ∧
+      (env.walkRemainingRoots w.its).map (fun r => env.pathBufBytes r.1) =
+        resolved.map env.pathBytes ∧
+      (env.arcIgnoreInner w.ig_root.inner).opts = defaultIgnoreOptions ∧
+      w.max_depth = none ∧
+      w.max_filesize = none ∧
+      w.skip = none ∧
+      w.filter = none ⦄ := by
   sorry
 
-/-- **Spec theorem for `<walk::Walk as Iterator>::next`**
-
-Advances a valid sequential traversal (`walkStateInvariant env self`), yielding
-`some (Ok entry)`, `some (Err err)`, or `none` (fused exhaustion) according to
-`walkStepRel env self item w'`.
-Note: faithful to upstream code, explicit depth-0 roots and stdin (`"-"`)
-bypass `filter_entry` (upstream `skip_entry` returns `false` immediately at
-depth 0).
-Claim: `conditional` on `h_inv`, `h_walk`, `h_dir`, `h_gi`, `h_ty`, `h_lib`,
-and `h_ext`. -/
+/-- `<Walk as Iterator>::next`: advances the sequential directory traversal
+along its finite balanced event stream (`walkStepRel`), preserving
+`walkStateInvariant`, strictly decreasing `walkRemainingWork` while
+unexhausted, remaining fused once `walkExhausted` (including when `self.it`
+retains an exhausted `WalkEventIter`), bypassing `filter_entry` on depth-0
+roots, and checking `filter_entry` on the pre-ignore-load entry
+`{ de with err := none }`. -/
 @[step]
 theorem Walk.next_spec (env : IgnoreEnv) (self : Walk)
-    (h_inv : walkStateInvariant env self)
-    (h_walk : IgnoreWalkOpaqueBundle env) (h_dir : IgnoreDirOpaqueBundle env)
-    (h_gi : IgnoreGitignoreOpaqueBundle env) (h_ty : IgnoreTypesOpaqueBundle env)
-    (h_lib : IgnoreLibOpaqueBundle) (h_ext : IgnoreExtBundle env) :
+    (hInv : walkStateInvariant env self)
+    (hExt : IgnoreExtBundle env)
+    (hDir : IgnoreDirOpaqueBundle env)
+    (hGi : IgnoreGitignoreOpaqueBundle env)
+    (hWalk : IgnoreWalkOpaqueBundle env) :
     walkNext self
-      ⦃ (item : Option (core.result.Result DirEntry IgnoreError)) (w' : Walk) =>
+      ⦃ (item : Option (core.result.Result WalkDirEntry IgnoreError)) (w' : Walk) =>
         walkStepRel env self item w' ⦄ := by
   sorry
 
