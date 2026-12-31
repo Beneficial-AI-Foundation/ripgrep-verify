@@ -24,7 +24,7 @@ interior-mutability modeling loss on `Summary.wtr : RefCell<CounterWriter<W>>`.
 namespace Proofs.GrepPrinter.Summary
 
 open Aeneas Aeneas.Std Result
-open grep_printer grep_printer.summary
+open grep_printer grep_printer.summary grep_printer.std.time
 open Specs.Defs.GrepPrinter
 
 /-- Complete default-configuration predicate for `SummaryBuilder::new` and `Summary::new*`. -/
@@ -44,11 +44,29 @@ def summaryDefaultConfigPost
   cfg.escape_path = false ∧
   cfg.path_terminator = none
 
+/-- Exact config-clone preservation predicate for `SummaryBuilder::build` and `build_no_color`. -/
+def summaryConfigEquiv
+    (colorView : PrinterColorSpec → ColorSpecView)
+    (hArcVal : PrinterArc hyperlink.HyperlinkConfigInner → hyperlink.HyperlinkConfigInner)
+    (sepArcVal : PrinterArc (alloc.vec.Vec Std.U8) → alloc.vec.Vec Std.U8)
+    (c1 c2 : summary.Config) : Prop :=
+  c1.kind = c2.kind ∧
+  colorSpecsViewOf colorView c1.colors = colorSpecsViewOf colorView c2.colors ∧
+  hArcVal c1.hyperlink = hArcVal c2.hyperlink ∧
+  c1.stats = c2.stats ∧
+  c1.path = c2.path ∧
+  c1.exclude_zero = c2.exclude_zero ∧
+  sepArcVal c1.separator_field = sepArcVal c2.separator_field ∧
+  c1.separator_path = c2.separator_path ∧
+  c1.escape_path = c2.escape_path ∧
+  c1.path_terminator = c2.path_terminator
+
 /-- Shared initialization postcondition for `Summary::sink` and `Summary::sink_with_path`,
-covering all 7 zeroed `Stats` fields when enabled, exact `kind`/`invert_match_result`,
-initialized `interpolator`, and printer write-back. -/
+covering all 7 zeroed `Stats` fields when enabled, exact `start_time`, `kind`,
+`invert_match_result`, initialized `interpolator`, and printer write-back. -/
 def summarySinkInitPost {M W C E : Type _}
     (nanos : PrinterDuration → Nat)
+    (nowVal : PrinterInstant)
     (hArcVal : PrinterArc hyperlink.HyperlinkConfigInner → hyperlink.HyperlinkConfigInner)
     (bufVal : PrinterRefCell (alloc.vec.Vec Std.U8) → alloc.vec.Vec Std.U8)
     (self : summary.Summary W) (matcher : M)
@@ -59,6 +77,7 @@ def summarySinkInitPost {M W C E : Type _}
   hArcVal out.interpolator.config = hArcVal self.config.hyperlink ∧
   (bufVal out.interpolator.buf).val = [] ∧
   pathPred out.path ∧
+  out.start_time = nowVal ∧
   out.match_count = 0#u64 ∧
   out.binary_byte_offset = none ∧
   (match out.stats with
@@ -69,7 +88,7 @@ def summarySinkInitPost {M W C E : Type _}
      (self.config.stats || summaryKindRequiresStats self.config.kind) = false) ∧
   out.kind = self.config.kind ∧
   out.invert_match_result = summaryKindInvertsMatch self.config.kind ∧
-  ∀ s' : SummarySink M W C E, back s' = s'.printer
+  ∀ (s' : SummarySink M W C E), back s' = s'.printer
 
 @[step]
 theorem SummaryBuilder.new_spec
@@ -98,16 +117,7 @@ theorem SummaryBuilder.build_spec
     (hRc : RefCellOpsContract rcVal)
     (hCore : GrepPrinterCoreContract) :
     SummaryBuilder.build wInst self wtr ⦃ (s : summary.Summary W) =>
-      s.config.kind = self.config.kind ∧
-      colorSpecsViewOf colorView s.config.colors = colorSpecsViewOf colorView self.config.colors ∧
-      hArcVal s.config.hyperlink = hArcVal self.config.hyperlink ∧
-      s.config.stats = self.config.stats ∧
-      s.config.path = self.config.path ∧
-      s.config.exclude_zero = self.config.exclude_zero ∧
-      sepArcVal s.config.separator_field = sepArcVal self.config.separator_field ∧
-      s.config.separator_path = self.config.separator_path ∧
-      s.config.escape_path = self.config.escape_path ∧
-      s.config.path_terminator = self.config.path_terminator ∧
+      summaryConfigEquiv colorView hArcVal sepArcVal s.config self.config ∧
       (rcVal s.wtr).wtr = wtr ∧
       (rcVal s.wtr).count = 0#u64 ∧
       (rcVal s.wtr).total_count = 0#u64 ⦄ := by
@@ -131,16 +141,7 @@ theorem SummaryBuilder.build_no_color_spec
     (hRc : RefCellOpsContract rcVal)
     (hCore : GrepPrinterCoreContract) :
     SummaryBuilder.build_no_color wInst self wtr ⦃ (s : summary.Summary (PrinterNoColor W)) =>
-      s.config.kind = self.config.kind ∧
-      colorSpecsViewOf colorView s.config.colors = colorSpecsViewOf colorView self.config.colors ∧
-      hArcVal s.config.hyperlink = hArcVal self.config.hyperlink ∧
-      s.config.stats = self.config.stats ∧
-      s.config.path = self.config.path ∧
-      s.config.exclude_zero = self.config.exclude_zero ∧
-      sepArcVal s.config.separator_field = sepArcVal self.config.separator_field ∧
-      s.config.separator_path = self.config.separator_path ∧
-      s.config.escape_path = self.config.escape_path ∧
-      s.config.path_terminator = self.config.path_terminator ∧
+      summaryConfigEquiv colorView hArcVal sepArcVal s.config self.config ∧
       noColInner (rcVal s.wtr).wtr = wtr ∧
       (rcVal s.wtr).count = 0#u64 ∧
       (rcVal s.wtr).total_count = 0#u64 ⦄ := by
@@ -195,9 +196,8 @@ theorem SummaryBuilder.separator_field_spec
     (hSepArc : ArcOpsContract sepArcVal) :
     SummaryBuilder.separator_field self sep
       ⦃ ((out, back) : SummaryBuilder × (SummaryBuilder → SummaryBuilder)) =>
-        sepArcVal out.config.separator_field = sep ∧
-        out.config = { self.config with separator_field := out.config.separator_field } ∧
-        ∀ b' : SummaryBuilder, back b' = b' ⦄ := by
+        arcBuilderSetterPost (·.config) (·.separator_field)
+          (fun sf => { self.config with separator_field := sf }) sepArcVal sep out back ⦄ := by
   sorry
 
 @[step]
@@ -268,16 +268,17 @@ theorem SummaryNoColor.new_no_color_spec
 theorem summary_sink_spec
     {W M C E : Type _} (wInst : PrinterWriteColor W) (mInst : PrinterMatcher M C E)
     (self : summary.Summary W) (matcher : M)
-    (nanos : PrinterDuration → Nat)
+    (nanos : PrinterDuration → Nat) (nowVal : PrinterInstant)
     (hArcVal : PrinterArc hyperlink.HyperlinkConfigInner → hyperlink.HyperlinkConfigInner)
     (bufVal : PrinterRefCell (alloc.vec.Vec Std.U8) → alloc.vec.Vec Std.U8)
     (hDur : DurationOpsContract nanos)
+    (hNow : Instant.now ⦃ (t : PrinterInstant) => t = nowVal ⦄)
     (hHArc : ArcOpsContract hArcVal)
-    (hBufRc : RefCellOpsContract bufVal)
-    (hStd : GrepPrinterStdContract) :
+    (hBufRc : RefCellOpsContract bufVal) :
     summary.Summary.sink wInst mInst self matcher
       ⦃ ((out, back) : SummarySink M W C E × (SummarySink M W C E → summary.Summary W)) =>
-        summarySinkInitPost nanos hArcVal bufVal self matcher (fun o => o = none) out back ⦄ := by
+        summarySinkInitPost nanos nowVal hArcVal bufVal self matcher (fun o => o = none)
+          out back ⦄ := by
   sorry
 
 @[step]
@@ -285,12 +286,14 @@ theorem summary_sink_with_path_spec
     {W M P C E : Type _} (wInst : PrinterWriteColor W) (mInst : PrinterMatcher M C E)
     (asRef : PrinterAsRefPath P)
     (self : summary.Summary W) (matcher : M) (path : P) (pathVal : PrinterPathT)
-    (nanos : PrinterDuration → Nat)
+    (nanos : PrinterDuration → Nat) (nowVal : PrinterInstant)
     (hArcVal : PrinterArc hyperlink.HyperlinkConfigInner → hyperlink.HyperlinkConfigInner)
     (bufVal : PrinterRefCell (alloc.vec.Vec Std.U8) → alloc.vec.Vec Std.U8)
     (pathBytes : PrinterPathT → List Std.U8)
-    (hAsRef : asRef.as_ref path ⦃ (q : PrinterPathT) => q = pathVal ⦄)
+    (hAsRef : (self.config.path || summaryKindRequiresPath self.config.kind) = true →
+      asRef.as_ref path ⦃ (q : PrinterPathT) => q = pathVal ⦄)
     (hDur : DurationOpsContract nanos)
+    (hNow : Instant.now ⦃ (t : PrinterInstant) => t = nowVal ⦄)
     (hHArc : ArcOpsContract hArcVal)
     (hBufRc : RefCellOpsContract bufVal)
     (hPath : PathBytesModel pathBytes)
@@ -298,36 +301,34 @@ theorem summary_sink_with_path_spec
     (hAlloc : GrepPrinterAllocContract)
     (hStd : GrepPrinterStdContract)
     (hBstr : GrepPrinterBstrContract)
-    (hShared : GrepPrinterShared0TContract)
-    (hSlice : GrepPrinterSliceContract)
     (hCap :
       (self.config.path || summaryKindRequiresPath self.config.kind) = true →
       (printerPathDisplayBytes self.config.separator_path self.config.escape_path
-        (pathBytes pathVal)).length ≤ Usize.max) :
+        (pathBytes pathVal)).length ≤ Isize.max.toNat) :
     summary.Summary.sink_with_path wInst mInst asRef self matcher path
       ⦃ ((out, back) : SummarySink M W C E × (SummarySink M W C E → summary.Summary W)) =>
-        summarySinkInitPost nanos hArcVal bufVal self matcher
+        summarySinkInitPost nanos nowVal hArcVal bufVal self matcher
           (fun o =>
             match o with
             | some pp =>
               (self.config.path || summaryKindRequiresPath self.config.kind) = true ∧
-              cowBytesOf pp.bytes =
-                replaceSeparatorBytes self.config.separator_path (pathBytes pathVal)
+              PrinterPathInitPost self.config.separator_path self.config.escape_path
+                (pathBytes pathVal) pp
             | none =>
               (self.config.path || summaryKindRequiresPath self.config.kind) = false)
           out back ⦄ := by
   sorry
 
-/-- Conditional specification for `Summary::has_written`: borrows the inner `CounterWriter` via
-`RefCell` and tests `total_count + count > 0` under checked-arithmetic representability. -/
+/-- Bounded conditional specification for `Summary::has_written`: borrows the inner
+`CounterWriter` via `RefCell` and tests `total_count + count > 0` under `CounterTotalFits`. -/
 @[step]
 theorem summary_has_written_spec
     {W : Type _} (self : summary.Summary W)
     (rcVal : PrinterRefCell (PrinterCounterWriter W) → PrinterCounterWriter W)
     (hRc : RefCellOpsContract rcVal)
-    (hNoOv : (rcVal self.wtr).total_count.val + (rcVal self.wtr).count.val ≤ U64.max) :
+    (hNoOv : CounterTotalFits (rcVal self.wtr)) :
     summary.Summary.has_written self ⦃ (b : Bool) =>
-      b = decide ((rcVal self.wtr).total_count.val + (rcVal self.wtr).count.val > 0) ⦄ := by
+      b = CounterHasWrittenBool (rcVal self.wtr) ⦄ := by
   sorry
 
 /-- Checked-arithmetic overflow equation for `Summary::has_written`. -/
@@ -348,7 +349,7 @@ theorem summary_get_mut_spec
     (hRc : RefCellOpsContract rcVal) :
     summary.Summary.get_mut self ⦃ ((w, back) : W × (W → summary.Summary W)) =>
       w = (rcVal self.wtr).wtr ∧
-      ∀ w' : W,
+      ∀ (w' : W),
         let s' := back w'
         s'.config = self.config ∧
         rcVal s'.wtr = { rcVal self.wtr with wtr := w' } ⦄ := by
@@ -377,7 +378,10 @@ theorem SummarySink.binary_byte_offset_spec
     {M W C E : Type _} (mInst : PrinterMatcher M C E) (wInst : PrinterWriteColor W)
     (self : SummarySink M W C E) :
     SummarySink.impl.binary_byte_offset mInst wInst self ⦃ (o : Option Std.U64) =>
-      o = self.binary_byte_offset ⦄ := by
+      match o, self.binary_byte_offset with
+      | none, none => True
+      | some a, some b => a = b
+      | _, _ => False ⦄ := by
   sorry
 
 /-- `opaque-passthrough` (conditional): `SummarySink::stats` delegates directly to opaque
@@ -388,7 +392,10 @@ theorem SummarySink.stats_spec
     (self : SummarySink M W C E)
     (hCore : GrepPrinterCoreContract) :
     SummarySink.impl.stats mInst wInst self ⦃ (st : Option PrinterStats) =>
-      st = self.stats ⦄ := by
+      match st, self.stats with
+      | none, none => True
+      | some a, some b => a = b
+      | _, _ => False ⦄ := by
   sorry
 
 end Proofs.GrepPrinter.Summary

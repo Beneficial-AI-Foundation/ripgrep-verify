@@ -10,7 +10,7 @@ Recalled specification statements for `crates/printer/src/json.rs`.
 namespace Specs.GrepPrinter.Json
 
 open Aeneas Aeneas.Std Result
-open grep_printer grep_printer.json grep_printer.stats
+open grep_printer grep_printer.json grep_printer.stats grep_printer.std.time
 open Specs.Defs.GrepPrinter
 open Proofs.GrepPrinter.Json
 
@@ -51,10 +51,8 @@ recall JSONBuilder.replacement_spec
     (hArc : ArcOpsContract repVal) :
     JSONBuilder.replacement self rep
       ⦃ ((out, back) : JSONBuilder × (JSONBuilder → JSONBuilder)) =>
-        out.config.pretty = self.config.pretty ∧
-        out.config.always_begin_end = self.config.always_begin_end ∧
-        repVal out.config.replacement = rep ∧
-        ∀ b' : JSONBuilder, back b' = b' ⦄
+        arcBuilderSetterPost (·.config) (·.replacement)
+          (fun r => { self.config with replacement := r }) repVal rep out back ⦄
 
 recall JSON.new_spec
     {W : Type _} (wInst : PrinterWrite W) (wtr : W)
@@ -72,41 +70,40 @@ recall JSON.new_spec
 recall JSON.sink_spec
     {W M C E : Type _} (wInst : PrinterWrite W) (mInst : PrinterMatcher M C E)
     (self : json.JSON W) (matcher : M)
-    (nanos : PrinterDuration → Nat)
+    (nanos : PrinterDuration → Nat) (nowVal : PrinterInstant)
     (hDur : DurationOpsContract nanos)
-    (hStd : GrepPrinterStdContract) :
+    (hNow : Instant.now ⦃ (t : PrinterInstant) => t = nowVal ⦄) :
     json.JSON.sink wInst mInst self matcher
       ⦃ ((out, back) : JSONSink M W C E × (JSONSink M W C E → json.JSON W)) =>
-        jsonSinkInitPost nanos self matcher none out back ⦄
+        jsonSinkInitPost nanos nowVal self matcher none out back ⦄
 
 recall JSON.sink_with_path_spec
     {W M P C E : Type _} (wInst : PrinterWrite W) (mInst : PrinterMatcher M C E)
     (asRef : PrinterAsRefPath P)
     (self : json.JSON W) (matcher : M) (path : P) (pathVal : PrinterPathT)
-    (nanos : PrinterDuration → Nat)
+    (nanos : PrinterDuration → Nat) (nowVal : PrinterInstant)
     (hAsRef : asRef.as_ref path ⦃ (q : PrinterPathT) => q = pathVal ⦄)
     (hDur : DurationOpsContract nanos)
-    (hStd : GrepPrinterStdContract) :
+    (hNow : Instant.now ⦃ (t : PrinterInstant) => t = nowVal ⦄) :
     json.JSON.sink_with_path wInst mInst asRef self matcher path
       ⦃ ((out, back) : JSONSink M W C E × (JSONSink M W C E → json.JSON W)) =>
-        jsonSinkInitPost nanos self matcher (some pathVal) out back ⦄
+        jsonSinkInitPost nanos nowVal self matcher (some pathVal) out back ⦄
 
 recall JSON.has_written_spec
     {W : Type _} (self : json.JSON W)
-    (hNoOv : let cw := self.wtr; cw.total_count.val + cw.count.val ≤ U64.max) :
+    (hNoOv : CounterTotalFits self.wtr) :
     json.JSON.has_written self ⦃ (b : Bool) =>
-      let cw := self.wtr
-      b = decide (cw.total_count.val + cw.count.val > 0) ⦄
+      b = CounterHasWrittenBool self.wtr ⦄
 
 recall JSON.has_written_overflow
     {W : Type _} (self : json.JSON W)
-    (hOv : let cw := self.wtr; U64.max < cw.total_count.val + cw.count.val) :
+    (hOv : ¬ CounterTotalFits self.wtr) :
     json.JSON.has_written self = fail .integerOverflow
 
 recall JSON.get_mut_spec {W : Type _} (self : json.JSON W) :
     json.JSON.get_mut self ⦃ ((w, back) : W × (W → json.JSON W)) =>
       w = self.wtr.wtr ∧
-      ∀ w' : W, back w' = { self with wtr := { self.wtr with wtr := w' } } ⦄
+      ∀ (w' : W), back w' = { self with wtr := { self.wtr with wtr := w' } } ⦄
 
 recall JSON.into_inner_spec {W : Type _} (self : json.JSON W) :
     json.JSON.into_inner self ⦃ (w : W) => w = self.wtr.wtr ⦄
@@ -126,7 +123,10 @@ recall JSONSink.binary_byte_offset_spec
     {M W C E : Type _} (mInst : PrinterMatcher M C E) (wInst : PrinterWrite W)
     (self : JSONSink M W C E) :
     JSONSink.impl.binary_byte_offset mInst wInst self ⦃ (o : Option Std.U64) =>
-      o = self.binary_byte_offset ⦄
+      match o, self.binary_byte_offset with
+      | none, none => True
+      | some a, some b => a = b
+      | _, _ => False ⦄
 
 recall JSONSink.stats_spec
     {M W C E : Type _} (mInst : PrinterMatcher M C E) (wInst : PrinterWrite W)

@@ -10,8 +10,10 @@ import Proofs.GrepPrinter.Util
 
 Stage 2 specification statements for `PathPrinterBuilder` and `PathPrinter`, importing sibling
 specifications from `Color`, `Hyperlink`, and `Util`. `PathPrinter<W>` holds `wtr : W` directly
-without `RefCell`, so `PathPrinter::write` receives a full byte- and event-trace specification
-over `WriteColorTraceModel`.
+without `RefCell`, so `PathPrinter::write` receives a complete relational step-execution and
+payload-prefix specification over `WriteColorModel` (supporting both ordinary no-op `NoColor`
+writers and colored/hyperlink writers, exact `OnceCell` + canonicalization + hyperlink open/close
+framing, `out.interpolator` state, and exact failing-operation `PrinterIoErr` propagation).
 -/
 
 namespace Proofs.GrepPrinter.Path
@@ -102,63 +104,74 @@ theorem PathPrinterBuilder.terminator_spec
         builderSetterPost (·.config) { self.config with terminator := term } out back ⦄ := by
   sorry
 
-/-- Conditional specification for `PathPrinter::write` over `WriteColorTraceModel W wInst`:
-computes `displayBytes = printerPathDisplayBytes self.config.separator self.config.escape
-(pathBytes p)`.
-- When `supportsColor self.wtr = false`, emits `displayBytes` followed by `[terminator]` with no
-  color or hyperlink calls; on `Ok ()` the writer trace appends `[.write displayBytes,
-  .write [terminator]]` verbatim.
-- When `supportsColor self.wtr = true`, emits optional hyperlink open, `setColor` on the path
-  color spec, `write displayBytes`, `reset`, optional hyperlink close, and `write [terminator]`;
-  on `Ok ()`, the net payload bytes equal
-  `traceBytes (wm.trace self.wtr) ++ displayBytes ++ [terminator]`.
-- On `Err _`, a writer step failed and the emitted payload bytes remain a prefix of the expected
-  output. Joint returning witness: `writerAndCounter_joint_witness`. -/
+/-- Conditional specification for `PathPrinter::write` over relational `WriteColorModel`:
+- Threads all reached boundaries including `GrepPrinterU32Contract` (for multibyte C1 checks
+  in `HyperlinkPath::encode`), `GrepPrinterAllocContract` (`Vec.clear` + `String.as_bytes`),
+  aligned Unix `PathStdOpsModelFor` + `PathBytesModel`, `OnceCell` initialization, and
+  `HyperlinkSpecContract`.
+- Bounds display bytes, canonicalized percent-encoded path bytes, `env` strings (`host`,
+  `wsl_prefix`), and the full interpolated hyperlink URI within Rust's `isize::MAX` ceiling.
+- Establishes exact `PathWriteExecution` (2-step plain path or 6-step colored path with
+  hyperlink open/close iff `expectedPathHyperlinkUri = some uri`, exact `out.interpolator`
+  buffer state, and exact failing-step `PrinterIoErr` propagation), plus exact payload bytes on
+  `Ok ()` and an actual byte prefix (`pre ++ suf = disp ++ [term]`) on `Err e`.
+Joint returning witness: `grepPrinter_master_joint_witness`. -/
 @[step]
 theorem PathPrinter.write_spec
     {W : Type _} (wInst : PrinterWriteColor W)
-    (wm : WriteColorTraceModel W wInst)
-    (self : PathPrinter W) (p : PrinterPathT)
+    (colorView : PrinterColorSpec → ColorSpecView)
+    (hspecView : PrinterHyperlinkSpec → Option (List Std.U8))
+    (hArcVal : PrinterArc hyperlink.HyperlinkConfigInner → hyperlink.HyperlinkConfigInner)
+    (bufVal : PrinterRefCell (alloc.vec.Vec Std.U8) → alloc.vec.Vec Std.U8)
     (pathBytes : PrinterPathT → List Std.U8)
+    (pathBufBytes : PrinterPathBuf → List Std.U8)
+    (osStrBytes : PrinterOsStr → List Std.U8)
+    (canonFn : List Std.U8 → PrinterRes (List Std.U8) PrinterIoErr)
+    (wm : WriteColorModel W wInst colorView hspecView)
+    (self : PathPrinter W) (p : PrinterPathT)
+    (hInterpSync : hArcVal self.interpolator.config = hArcVal self.config.hyperlink)
+    (hSpec : ColorSpecOpsContract colorView)
+    (hHspec : HyperlinkSpecContract hspecView)
+    (hArc : ArcOpsContract hArcVal)
+    (hBufRc : RefCellOpsContract bufVal)
+    (hPathStd : PathStdOpsContract pathBytes pathBufBytes osStrBytes canonFn)
     (hPath : PathBytesModel pathBytes)
     (hCore : GrepPrinterCoreContract)
     (hAlloc : GrepPrinterAllocContract)
-    (hStd : GrepPrinterStdContract)
     (hBstr : GrepPrinterBstrContract)
-    (hShared : GrepPrinterShared0TContract)
-    (hSlice : GrepPrinterSliceContract)
+    (hU32 : GrepPrinterU32Contract)
     (hMut : GrepPrinterMutATContract)
-    (hTerm : GrepPrinterTermcolorContract)
     (hLogCanon : GrepPrinterLogCanonErrContract)
     (hLogSlash : GrepPrinterLogNoLeadingSlashContract)
-    (hCap :
+    (hDispCap :
       (printerPathDisplayBytes self.config.separator self.config.escape (pathBytes p)).length ≤
-        Usize.max) :
+        Isize.max.toNat)
+    (hHyperCap :
+      wm.supportsColor self.wtr = true →
+      ∀ (canonBytes : List Std.U8),
+        canonFn (replaceSeparatorBytes self.config.separator (pathBytes p)) = .Ok canonBytes →
+        canonBytes.head? = some 47#u8 →
+        let encoded := percentEncodePathBytes canonBytes
+        let inner := hArcVal self.config.hyperlink
+        let parts := inner.format.parts
+        encoded.length ≤ Isize.max.toNat ∧
+        (wm.supportsHyperlinks self.wtr = true →
+         parts.val.isEmpty = false →
+         (∀ (s : String), inner.env.host = some s → StringRepresentable s) ∧
+         (∀ (s : String), inner.env.wsl_prefix = some s → StringRepresentable s) ∧
+         (interpolatePartsBytes parts.val inner.env encoded none none).length ≤
+           Isize.max.toNat)) :
     PathPrinter.write wInst self p
       ⦃ ((res, out) : PrinterRes Unit PrinterIoErr × PathPrinter W) =>
-        let displayBytes :=
-          printerPathDisplayBytes self.config.separator self.config.escape (pathBytes p)
-        out.config = self.config ∧
+        let disp := printerPathDisplayBytes self.config.separator self.config.escape (pathBytes p)
+        PathWriteExecution wm hArcVal bufVal canonFn self out (pathBytes p) res ∧
         match res with
         | .Ok () =>
-          traceBytes (wm.trace out.wtr) =
-            traceBytes (wm.trace self.wtr) ++ displayBytes ++ [self.config.terminator] ∧
-          (wm.supportsColor self.wtr = false →
-            wm.trace out.wtr =
-              wm.trace self.wtr ++ [.write displayBytes, .write [self.config.terminator]]) ∧
-          (wm.supportsColor self.wtr = true →
-            ∃ hOpen hClose : List WriteColorOp,
-              (∀ op ∈ hOpen, ∃ hs, op = .setHyperlink hs) ∧
-              (∀ op ∈ hClose, ∃ hs, op = .setHyperlink hs) ∧
-              let pathCols := self.config.colors
-              wm.trace out.wtr =
-                wm.trace self.wtr ++ hOpen ++
-                [.setColor pathCols.path, .write displayBytes, .reset] ++
-                hClose ++ [.write [self.config.terminator]])
+          wm.writtenBytes out.wtr = wm.writtenBytes self.wtr ++ disp ++ [self.config.terminator]
         | .Err _ =>
-          ∃ suf : List Std.U8,
-            traceBytes (wm.trace out.wtr) ++ suf =
-              traceBytes (wm.trace self.wtr) ++ displayBytes ++ [self.config.terminator] ⦄ := by
+          ∃ pre suf : List Std.U8,
+            pre ++ suf = disp ++ [self.config.terminator] ∧
+            wm.writtenBytes out.wtr = wm.writtenBytes self.wtr ++ pre ⦄ := by
   sorry
 
 end Proofs.GrepPrinter.Path

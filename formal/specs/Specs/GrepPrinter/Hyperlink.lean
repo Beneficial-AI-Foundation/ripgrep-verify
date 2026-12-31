@@ -10,6 +10,7 @@ Recalled specification statements for `crates/printer/src/hyperlink/mod.rs`.
 namespace Specs.GrepPrinter.Hyperlink
 
 open Aeneas Aeneas.Std Result alloc.vec
+open Specs.Utf8
 open grep_printer grep_printer.hyperlink
 open Specs.Defs.GrepPrinter
 open Proofs.GrepPrinter.Hyperlink
@@ -26,14 +27,14 @@ recall HyperlinkEnvironment.host_spec
     (self : HyperlinkEnvironment) (host : Option String) :
     HyperlinkEnvironment.impl.host self host
       ⦃ ((out, back) : HyperlinkEnvironment × (HyperlinkEnvironment → HyperlinkEnvironment)) =>
-        out = { self with host := host } ∧ ∀ e' : HyperlinkEnvironment, back e' = e' ⦄
+        out = { self with host := host } ∧ ∀ (e' : HyperlinkEnvironment), back e' = e' ⦄
 
 recall HyperlinkEnvironment.wsl_prefix_spec
     (self : HyperlinkEnvironment) (prefix_ : Option String) :
     HyperlinkEnvironment.impl.wsl_prefix self prefix_
       ⦃ ((out, back) : HyperlinkEnvironment × (HyperlinkEnvironment → HyperlinkEnvironment)) =>
         out = { self with wsl_prefix := prefix_ } ∧
-        ∀ e' : HyperlinkEnvironment, back e' = e' ⦄
+        ∀ (e' : HyperlinkEnvironment), back e' = e' ⦄
 
 recall HyperlinkFormat.default_spec (hAlloc : GrepPrinterAllocContract) :
     hFormatDefault ⦃ (f : HyperlinkFormat) =>
@@ -86,7 +87,8 @@ recall Interpolator.new_spec
 
 recall parse_hyperlink_format_spec
     (input : Str) (cs : List Char)
-    (hUtf8 : decodeUtf8Exact input.val = some cs)
+    (hUtf8 : decodeUtf8Chars input.val = some cs)
+    (hCap : input.val.length ≤ Isize.max.toNat)
     (hCore : GrepPrinterCoreContract)
     (hAlloc : GrepPrinterAllocContract)
     (hStr : GrepPrinterStrContract) :
@@ -96,17 +98,35 @@ recall parse_hyperlink_format_spec
 
 recall HyperlinkFormat.from_str_spec
     (s : Str) (cs : List Char)
-    (hUtf8 : decodeUtf8Exact s.val = some cs)
+    (hUtf8 : decodeUtf8Chars s.val = some cs)
+    (hCap : s.val.length ≤ Isize.max.toNat)
     (hCore : GrepPrinterCoreContract)
     (hAlloc : GrepPrinterAllocContract)
     (hStr : GrepPrinterStrContract)
     (hAlias : GrepPrinterFindAliasContract) :
     hFormatFromStr s ⦃ (res : PrinterRes HyperlinkFormat HyperlinkFormatError) =>
       let effectiveChars :=
-        match lookupUnixHyperlinkAlias s.val with
+        match lookupHyperlinkAlias (String.ofList cs) with
         | some fmt => fmt.toList
         | none => cs
       HyperlinkParsePost effectiveChars res ⦄
+
+recall HyperlinkFormat.fmt_spec
+    (self : HyperlinkFormat) (f : core.fmt.Formatter)
+    (hAlloc : GrepPrinterAllocContract)
+    (hTextCap : ∀ (v : alloc.vec.Vec Std.U8),
+      hyperlink.Part.Text v ∈ self.parts.val →
+      (lossyUtf8Bytes v.val).length ≤ Isize.max.toNat) :
+    hFormatFmt self f
+      ⦃ (res : PrinterRes Unit core.fmt.Error × core.fmt.Formatter) =>
+        printerAeneasFmtStubPost f res ⦄
+
+recall HyperlinkFormatError.fmt_spec
+    (self : HyperlinkFormatError) (f : core.fmt.Formatter)
+    (hAliasNames : GrepPrinterFormatAliasNamesContract) :
+    hFormatErrorFmt self f
+      ⦃ (res : PrinterRes Unit core.fmt.Error × core.fmt.Formatter) =>
+        printerAeneasFmtStubPost f res ⦄
 
 recall HyperlinkAlias.name_spec (self : HyperlinkAlias) :
     HyperlinkAlias.impl.name self ⦃ (n : Str) => n = self.«name» ⦄
@@ -116,17 +136,17 @@ recall HyperlinkAlias.description_spec (self : HyperlinkAlias) :
 
 recall HyperlinkAlias.display_priority_spec (self : HyperlinkAlias) :
     HyperlinkAlias.impl.display_priority self ⦃ (p : Option Std.I16) =>
-      p = self.display_priority ⦄
+      match p, self.display_priority with
+      | none, none => True
+      | some a, some b => a = b
+      | _, _ => False ⦄
 
 recall hyperlink_aliases_spec (hAliases : GrepPrinterHyperlinkAliasesContract) :
     hyperlink.hyperlink_aliases ⦃ (v : alloc.vec.Vec HyperlinkAlias) =>
-      v.val.length = unixHyperlinkAliases.length ∧
-      ∀ (i : Nat) (h1 : i < v.val.length) (h2 : i < unixHyperlinkAliases.length),
-        let a := v.val[i]'h1
-        let e := unixHyperlinkAliases[i]'h2
-        a.«name».val = stringUtf8Bytes e.aliasName ∧
-        a.description.val = stringUtf8Bytes e.description ∧
-        a.format.val = stringUtf8Bytes e.format ∧
-        a.display_priority = e.displayPriority ⦄
+      ∃ (sl : Slice HyperlinkAlias),
+        hyperlink.aliases.HYPERLINK_PATTERN_ALIASES = ok sl ∧
+        v.val = sl.val ∧
+        v.val.map extractedAliasToTuple =
+          unixHyperlinkAliases.map HyperlinkAliasEntry.toTuple ⦄
 
 end Specs.GrepPrinter.Hyperlink

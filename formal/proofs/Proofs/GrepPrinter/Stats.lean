@@ -5,8 +5,9 @@ import Specs.Defs.GrepPrinter
 /-!
 # Proof Stubs for `grep_printer::stats`
 
-Stage 2 specification statements for `Stats` constructors, getters, single-field additive
-mutators, `Add` / `AddAssign` trait implementations, and checked-arithmetic overflow boundaries.
+Stage 2 specification statements for `Stats` constructors, getters, `Clone`, `PartialEq`,
+single-field additive mutators, `Add` / `AddAssign` trait implementations, and checked-arithmetic
+overflow boundaries.
 
 ## Checked-Arithmetic Scope Note
 
@@ -15,7 +16,7 @@ corresponds to Rust's checked / debug arithmetic profile (whereas release builds
 counters while `core::time::Duration` addition still panics in both debug and release builds).
 The overflow equations below characterize the extracted checked-arithmetic semantics in exact
 Rust evaluation order (`elapsed` first -> `fail .panic`, then the six `u64` counters ->
-`fail .integerOverflow`). Joint returning witness: `durationOps_joint_witness`.
+`fail .integerOverflow`). Joint returning witness: `grepPrinter_master_joint_witness`.
 -/
 
 namespace Proofs.GrepPrinter.Stats
@@ -25,7 +26,7 @@ open grep_printer grep_printer.stats
 open Specs.Defs.GrepPrinter
 
 /-- Conditional specification for `Stats::default`: all 6 `u64` counters are `0` and `elapsed`
-has `nanos s.elapsed = 0` under the caller's `DurationOpsContract nanos`. -/
+has `nanos s.elapsed = 0` under the caller's faithful `DurationOpsContract nanos`. -/
 @[step]
 theorem default_spec
     (nanos : PrinterDuration → Nat)
@@ -39,6 +40,23 @@ theorem new_spec
     (nanos : PrinterDuration → Nat)
     (hDur : DurationOpsContract nanos) :
     stats.Stats.new ⦃ (s : PrinterStats) => StatsZeroPost nanos s ⦄ := by
+  sorry
+
+/-- Exact specification for `<Stats as core::clone::Clone>::clone`: copies all 7 fields verbatim. -/
+@[step]
+theorem clone_spec (self : PrinterStats) :
+    statsClone self ⦃ (s : PrinterStats) => s = self ⦄ := by
+  sorry
+
+/-- Conditional specification for `<Stats as core::cmp::PartialEq>::eq`: compares all 6 `u64`
+counters and `elapsed` (equivalent to structural equality `self = other` by injectivity of
+faithful `DurationOpsContract nanos`). -/
+@[step]
+theorem eq_spec
+    (self other : PrinterStats)
+    (nanos : PrinterDuration → Nat)
+    (hDur : DurationOpsContract nanos) :
+    statsEq self other ⦃ (b : Bool) => b = true ↔ self = other ⦄ := by
   sorry
 
 @[step]
@@ -76,13 +94,13 @@ theorem matches_spec (self : PrinterStats) :
     Stats.impl.matches self ⦃ (n : Std.U64) => n = self.«matches» ⦄ := by
   sorry
 
-/-- Conditional specification for `Stats::add_elapsed` within `maxDurationNanos`. -/
+/-- Bounded conditional specification for `Stats::add_elapsed` within `durationMaxNanos`. -/
 @[step]
 theorem add_elapsed_spec
     (self : PrinterStats) (d : PrinterDuration)
     (nanos : PrinterDuration → Nat)
     (hDur : DurationOpsContract nanos)
-    (hBound : nanos self.elapsed + nanos d ≤ maxDurationNanos) :
+    (hBound : nanos self.elapsed + nanos d ≤ durationMaxNanos) :
     stats.Stats.add_elapsed self d ⦃ (s : PrinterStats) =>
       nanos s.elapsed = nanos self.elapsed + nanos d ∧
       s = { self with elapsed := s.elapsed } ⦄ := by
@@ -93,7 +111,7 @@ theorem add_elapsed_overflow
     (self : PrinterStats) (d : PrinterDuration)
     (nanos : PrinterDuration → Nat)
     (hDur : DurationOpsContract nanos)
-    (hOv : maxDurationNanos < nanos self.elapsed + nanos d) :
+    (hOv : durationMaxNanos < nanos self.elapsed + nanos d) :
     stats.Stats.add_elapsed self d = fail .panic := by
   sorry
 
@@ -199,7 +217,7 @@ theorem add_ref_spec
 theorem add_ref_elapsed_overflow
     (self rhs : PrinterStats) (nanos : PrinterDuration → Nat)
     (hDur : DurationOpsContract nanos)
-    (hOv : maxDurationNanos < nanos self.elapsed + nanos rhs.elapsed) :
+    (hOv : durationMaxNanos < nanos self.elapsed + nanos rhs.elapsed) :
     statsAddRef self rhs = fail .panic := by
   sorry
 
@@ -208,14 +226,8 @@ valid `elapsed` addition returns `fail .integerOverflow`. -/
 theorem add_ref_counter_overflow
     (self rhs : PrinterStats) (nanos : PrinterDuration → Nat)
     (hDur : DurationOpsContract nanos)
-    (hEl : nanos self.elapsed + nanos rhs.elapsed ≤ maxDurationNanos)
-    (hCounterOv :
-      U64.max < self.searches.val + rhs.searches.val ∨
-      U64.max < self.searches_with_match.val + rhs.searches_with_match.val ∨
-      U64.max < self.bytes_searched.val + rhs.bytes_searched.val ∨
-      U64.max < self.bytes_printed.val + rhs.bytes_printed.val ∨
-      U64.max < self.matched_lines.val + rhs.matched_lines.val ∨
-      U64.max < self.«matches».val + rhs.«matches».val) :
+    (hEl : nanos self.elapsed + nanos rhs.elapsed ≤ durationMaxNanos)
+    (hCounterOv : StatsCounterOverflowDomain self rhs) :
     statsAddRef self rhs = fail .integerOverflow := by
   sorry
 
@@ -230,21 +242,15 @@ theorem add_spec
 theorem add_elapsed_overflow_eq
     (self rhs : PrinterStats) (nanos : PrinterDuration → Nat)
     (hDur : DurationOpsContract nanos)
-    (hOv : maxDurationNanos < nanos self.elapsed + nanos rhs.elapsed) :
+    (hOv : durationMaxNanos < nanos self.elapsed + nanos rhs.elapsed) :
     statsAdd self rhs = fail .panic := by
   sorry
 
 theorem add_counter_overflow
     (self rhs : PrinterStats) (nanos : PrinterDuration → Nat)
     (hDur : DurationOpsContract nanos)
-    (hEl : nanos self.elapsed + nanos rhs.elapsed ≤ maxDurationNanos)
-    (hCounterOv :
-      U64.max < self.searches.val + rhs.searches.val ∨
-      U64.max < self.searches_with_match.val + rhs.searches_with_match.val ∨
-      U64.max < self.bytes_searched.val + rhs.bytes_searched.val ∨
-      U64.max < self.bytes_printed.val + rhs.bytes_printed.val ∨
-      U64.max < self.matched_lines.val + rhs.matched_lines.val ∨
-      U64.max < self.«matches».val + rhs.«matches».val) :
+    (hEl : nanos self.elapsed + nanos rhs.elapsed ≤ durationMaxNanos)
+    (hCounterOv : StatsCounterOverflowDomain self rhs) :
     statsAdd self rhs = fail .integerOverflow := by
   sorry
 
@@ -259,21 +265,15 @@ theorem add_assign_ref_spec
 theorem add_assign_ref_elapsed_overflow
     (self rhs : PrinterStats) (nanos : PrinterDuration → Nat)
     (hDur : DurationOpsContract nanos)
-    (hOv : maxDurationNanos < nanos self.elapsed + nanos rhs.elapsed) :
+    (hOv : durationMaxNanos < nanos self.elapsed + nanos rhs.elapsed) :
     statsAddAssignRef self rhs = fail .panic := by
   sorry
 
 theorem add_assign_ref_counter_overflow
     (self rhs : PrinterStats) (nanos : PrinterDuration → Nat)
     (hDur : DurationOpsContract nanos)
-    (hEl : nanos self.elapsed + nanos rhs.elapsed ≤ maxDurationNanos)
-    (hCounterOv :
-      U64.max < self.searches.val + rhs.searches.val ∨
-      U64.max < self.searches_with_match.val + rhs.searches_with_match.val ∨
-      U64.max < self.bytes_searched.val + rhs.bytes_searched.val ∨
-      U64.max < self.bytes_printed.val + rhs.bytes_printed.val ∨
-      U64.max < self.matched_lines.val + rhs.matched_lines.val ∨
-      U64.max < self.«matches».val + rhs.«matches».val) :
+    (hEl : nanos self.elapsed + nanos rhs.elapsed ≤ durationMaxNanos)
+    (hCounterOv : StatsCounterOverflowDomain self rhs) :
     statsAddAssignRef self rhs = fail .integerOverflow := by
   sorry
 
@@ -288,21 +288,15 @@ theorem add_assign_spec
 theorem add_assign_elapsed_overflow
     (self rhs : PrinterStats) (nanos : PrinterDuration → Nat)
     (hDur : DurationOpsContract nanos)
-    (hOv : maxDurationNanos < nanos self.elapsed + nanos rhs.elapsed) :
+    (hOv : durationMaxNanos < nanos self.elapsed + nanos rhs.elapsed) :
     statsAddAssign self rhs = fail .panic := by
   sorry
 
 theorem add_assign_counter_overflow
     (self rhs : PrinterStats) (nanos : PrinterDuration → Nat)
     (hDur : DurationOpsContract nanos)
-    (hEl : nanos self.elapsed + nanos rhs.elapsed ≤ maxDurationNanos)
-    (hCounterOv :
-      U64.max < self.searches.val + rhs.searches.val ∨
-      U64.max < self.searches_with_match.val + rhs.searches_with_match.val ∨
-      U64.max < self.bytes_searched.val + rhs.bytes_searched.val ∨
-      U64.max < self.bytes_printed.val + rhs.bytes_printed.val ∨
-      U64.max < self.matched_lines.val + rhs.matched_lines.val ∨
-      U64.max < self.«matches».val + rhs.«matches».val) :
+    (hEl : nanos self.elapsed + nanos rhs.elapsed ≤ durationMaxNanos)
+    (hCounterOv : StatsCounterOverflowDomain self rhs) :
     statsAddAssign self rhs = fail .integerOverflow := by
   sorry
 

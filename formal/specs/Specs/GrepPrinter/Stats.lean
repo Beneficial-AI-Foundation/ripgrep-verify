@@ -24,6 +24,15 @@ recall new_spec
     (hDur : DurationOpsContract nanos) :
     stats.Stats.new ⦃ (s : PrinterStats) => StatsZeroPost nanos s ⦄
 
+recall clone_spec (self : PrinterStats) :
+    statsClone self ⦃ (s : PrinterStats) => s = self ⦄
+
+recall eq_spec
+    (self other : PrinterStats)
+    (nanos : PrinterDuration → Nat)
+    (hDur : DurationOpsContract nanos) :
+    statsEq self other ⦃ (b : Bool) => b = true ↔ self = other ⦄
+
 recall elapsed_spec (self : PrinterStats) :
     Stats.impl.elapsed self ⦃ (d : PrinterDuration) => d = self.elapsed ⦄
 
@@ -49,7 +58,7 @@ recall add_elapsed_spec
     (self : PrinterStats) (d : PrinterDuration)
     (nanos : PrinterDuration → Nat)
     (hDur : DurationOpsContract nanos)
-    (hBound : nanos self.elapsed + nanos d ≤ maxDurationNanos) :
+    (hBound : nanos self.elapsed + nanos d ≤ durationMaxNanos) :
     stats.Stats.add_elapsed self d ⦃ (s : PrinterStats) =>
       nanos s.elapsed = nanos self.elapsed + nanos d ∧
       s = { self with elapsed := s.elapsed } ⦄
@@ -58,7 +67,7 @@ recall add_elapsed_overflow
     (self : PrinterStats) (d : PrinterDuration)
     (nanos : PrinterDuration → Nat)
     (hDur : DurationOpsContract nanos)
-    (hOv : maxDurationNanos < nanos self.elapsed + nanos d) :
+    (hOv : durationMaxNanos < nanos self.elapsed + nanos d) :
     stats.Stats.add_elapsed self d = fail .panic
 
 recall add_searches_spec
@@ -140,20 +149,14 @@ recall add_ref_spec
 recall add_ref_elapsed_overflow
     (self rhs : PrinterStats) (nanos : PrinterDuration → Nat)
     (hDur : DurationOpsContract nanos)
-    (hOv : maxDurationNanos < nanos self.elapsed + nanos rhs.elapsed) :
+    (hOv : durationMaxNanos < nanos self.elapsed + nanos rhs.elapsed) :
     statsAddRef self rhs = fail .panic
 
 recall add_ref_counter_overflow
     (self rhs : PrinterStats) (nanos : PrinterDuration → Nat)
     (hDur : DurationOpsContract nanos)
-    (hEl : nanos self.elapsed + nanos rhs.elapsed ≤ maxDurationNanos)
-    (hCounterOv :
-      U64.max < self.searches.val + rhs.searches.val ∨
-      U64.max < self.searches_with_match.val + rhs.searches_with_match.val ∨
-      U64.max < self.bytes_searched.val + rhs.bytes_searched.val ∨
-      U64.max < self.bytes_printed.val + rhs.bytes_printed.val ∨
-      U64.max < self.matched_lines.val + rhs.matched_lines.val ∨
-      U64.max < self.«matches».val + rhs.«matches».val) :
+    (hEl : nanos self.elapsed + nanos rhs.elapsed ≤ durationMaxNanos)
+    (hCounterOv : StatsCounterOverflowDomain self rhs) :
     statsAddRef self rhs = fail .integerOverflow
 
 recall add_spec
@@ -165,20 +168,14 @@ recall add_spec
 recall add_elapsed_overflow_eq
     (self rhs : PrinterStats) (nanos : PrinterDuration → Nat)
     (hDur : DurationOpsContract nanos)
-    (hOv : maxDurationNanos < nanos self.elapsed + nanos rhs.elapsed) :
+    (hOv : durationMaxNanos < nanos self.elapsed + nanos rhs.elapsed) :
     statsAdd self rhs = fail .panic
 
 recall add_counter_overflow
     (self rhs : PrinterStats) (nanos : PrinterDuration → Nat)
     (hDur : DurationOpsContract nanos)
-    (hEl : nanos self.elapsed + nanos rhs.elapsed ≤ maxDurationNanos)
-    (hCounterOv :
-      U64.max < self.searches.val + rhs.searches.val ∨
-      U64.max < self.searches_with_match.val + rhs.searches_with_match.val ∨
-      U64.max < self.bytes_searched.val + rhs.bytes_searched.val ∨
-      U64.max < self.bytes_printed.val + rhs.bytes_printed.val ∨
-      U64.max < self.matched_lines.val + rhs.matched_lines.val ∨
-      U64.max < self.«matches».val + rhs.«matches».val) :
+    (hEl : nanos self.elapsed + nanos rhs.elapsed ≤ durationMaxNanos)
+    (hCounterOv : StatsCounterOverflowDomain self rhs) :
     statsAdd self rhs = fail .integerOverflow
 
 recall add_assign_ref_spec
@@ -190,20 +187,14 @@ recall add_assign_ref_spec
 recall add_assign_ref_elapsed_overflow
     (self rhs : PrinterStats) (nanos : PrinterDuration → Nat)
     (hDur : DurationOpsContract nanos)
-    (hOv : maxDurationNanos < nanos self.elapsed + nanos rhs.elapsed) :
+    (hOv : durationMaxNanos < nanos self.elapsed + nanos rhs.elapsed) :
     statsAddAssignRef self rhs = fail .panic
 
 recall add_assign_ref_counter_overflow
     (self rhs : PrinterStats) (nanos : PrinterDuration → Nat)
     (hDur : DurationOpsContract nanos)
-    (hEl : nanos self.elapsed + nanos rhs.elapsed ≤ maxDurationNanos)
-    (hCounterOv :
-      U64.max < self.searches.val + rhs.searches.val ∨
-      U64.max < self.searches_with_match.val + rhs.searches_with_match.val ∨
-      U64.max < self.bytes_searched.val + rhs.bytes_searched.val ∨
-      U64.max < self.bytes_printed.val + rhs.bytes_printed.val ∨
-      U64.max < self.matched_lines.val + rhs.matched_lines.val ∨
-      U64.max < self.«matches».val + rhs.«matches».val) :
+    (hEl : nanos self.elapsed + nanos rhs.elapsed ≤ durationMaxNanos)
+    (hCounterOv : StatsCounterOverflowDomain self rhs) :
     statsAddAssignRef self rhs = fail .integerOverflow
 
 recall add_assign_spec
@@ -215,20 +206,14 @@ recall add_assign_spec
 recall add_assign_elapsed_overflow
     (self rhs : PrinterStats) (nanos : PrinterDuration → Nat)
     (hDur : DurationOpsContract nanos)
-    (hOv : maxDurationNanos < nanos self.elapsed + nanos rhs.elapsed) :
+    (hOv : durationMaxNanos < nanos self.elapsed + nanos rhs.elapsed) :
     statsAddAssign self rhs = fail .panic
 
 recall add_assign_counter_overflow
     (self rhs : PrinterStats) (nanos : PrinterDuration → Nat)
     (hDur : DurationOpsContract nanos)
-    (hEl : nanos self.elapsed + nanos rhs.elapsed ≤ maxDurationNanos)
-    (hCounterOv :
-      U64.max < self.searches.val + rhs.searches.val ∨
-      U64.max < self.searches_with_match.val + rhs.searches_with_match.val ∨
-      U64.max < self.bytes_searched.val + rhs.bytes_searched.val ∨
-      U64.max < self.bytes_printed.val + rhs.bytes_printed.val ∨
-      U64.max < self.matched_lines.val + rhs.matched_lines.val ∨
-      U64.max < self.«matches».val + rhs.«matches».val) :
+    (hEl : nanos self.elapsed + nanos rhs.elapsed ≤ durationMaxNanos)
+    (hCounterOv : StatsCounterOverflowDomain self rhs) :
     statsAddAssign self rhs = fail .integerOverflow
 
 end Specs.GrepPrinter.Stats

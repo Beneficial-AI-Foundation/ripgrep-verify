@@ -10,48 +10,44 @@ Recalled specification statements for `crates/printer/src/color.rs`.
 namespace Specs.GrepPrinter.Color
 
 open Aeneas Aeneas.Std Result
+open Specs.Utf8
 open grep_printer grep_printer.color
 open Specs.Defs.GrepPrinter
 open Proofs.GrepPrinter.Color
 
 recall UserColorSpec.from_str_spec
-    (s : Str)
-    (toLower : List Std.U8 → List Std.U8)
-    (toStrFn : List Std.U8 → String)
-    (parseErrMsg : List Std.U8 → String)
-    (hUtf8 : IsValidUtf8 s.val)
-    (hSpanCap : s.val.length + 1 ≤ Usize.max)
+    (s : Str) (orig : String)
+    (lowerFn : String → String)
+    (errGiven : PrinterParseColorErr → String)
+    (hUtf8 : s.val = stringUtf8Bytes orig)
+    (hLowerCap : 2 * s.val.length ≤ Isize.max.toNat)
+    (hSpanCap : (splitByteOn 58#u8 s.val).length ≤ usizePairVecCap)
     (hCore : GrepPrinterCoreContract)
     (hStr : GrepPrinterStrContract)
-    (hStrOps : StringAllocOpsModel toLower toStrFn)
-    (hParseCol : TermcolorParseColorModel parseErrMsg) :
+    (hStrOps : StringAllocOpsContract lowerFn)
+    (hParseCol : TermcolorParseColorContract errGiven) :
     userColorFromStr s ⦃ (res : PrinterRes color.UserColorSpec color.ColorError) =>
-      let parseCol : List Std.U8 → Except (String × String) PrinterColor := fun bs =>
-        match parseTermcolorColorVal bs with
-        | some c => .ok c
-        | none => .error (toStrFn bs, parseErrMsg bs)
-      match res, parseUserColorSpecPure toLower toStrFn parseCol s.val with
-      | .Ok spec, .ok expected => spec = expected
-      | .Err err, .error expected => err = expected
+      match res, parseUserColorSpecStr orig with
+      | .Ok spec, .Ok expected => spec = expected
+      | .Err err, .Err expected => err = expected
       | _, _ => False ⦄
 
 recall default_color_specs_spec
-    (toLower : List Std.U8 → List Std.U8)
-    (toStrFn : List Std.U8 → String)
-    (parseErrMsg : List Std.U8 → String)
+    (lowerFn : String → String)
+    (errGiven : PrinterParseColorErr → String)
     (hCore : GrepPrinterCoreContract)
     (hStr : GrepPrinterStrContract)
-    (hStrOps : StringAllocOpsModel toLower toStrFn)
-    (hParseCol : TermcolorParseColorModel parseErrMsg) :
+    (hStrOps : StringAllocOpsContract lowerFn)
+    (hParseCol : TermcolorParseColorContract errGiven) :
     color.default_color_specs ⦃ (specs : alloc.vec.Vec color.UserColorSpec) =>
-      specs.val = defaultColorSpecsModel ⦄
+      specs.val = unixDefaultColorSpecs ⦄
 
 recall UserColorSpec.to_color_spec_spec
     (self : color.UserColorSpec)
     (view : PrinterColorSpec → ColorSpecView)
     (hSpec : ColorSpecOpsContract view) :
     color.UserColorSpec.to_color_spec self ⦃ (cs : PrinterColorSpec) =>
-      view cs = applySpecValue self.value ColorSpecView.empty ⦄
+      view cs = applySpecValue self.value {} ⦄
 
 recall ColorSpecs.default_spec
     (view : PrinterColorSpec → ColorSpecView)
@@ -64,20 +60,19 @@ recall ColorSpecs.new_spec
     (view : PrinterColorSpec → ColorSpecView)
     (hSpec : ColorSpecOpsContract view) :
     color.ColorSpecs.new specs ⦃ (cs : color.ColorSpecs) =>
-      colorSpecsViewOf view cs = mergeColorSpecs specs.val ⦄
+      colorSpecsViewOf view cs = applyUserColorSpecs specs.val ⦄
 
 recall ColorSpecs.default_with_color_spec
     (view : PrinterColorSpec → ColorSpecView)
-    (toLower : List Std.U8 → List Std.U8)
-    (toStrFn : List Std.U8 → String)
-    (parseErrMsg : List Std.U8 → String)
+    (lowerFn : String → String)
+    (errGiven : PrinterParseColorErr → String)
     (hCore : GrepPrinterCoreContract)
     (hStr : GrepPrinterStrContract)
-    (hStrOps : StringAllocOpsModel toLower toStrFn)
-    (hParseCol : TermcolorParseColorModel parseErrMsg)
+    (hStrOps : StringAllocOpsContract lowerFn)
+    (hParseCol : TermcolorParseColorContract errGiven)
     (hSpec : ColorSpecOpsContract view) :
     color.ColorSpecs.default_with_color ⦃ (cs : color.ColorSpecs) =>
-      colorSpecsViewOf view cs = mergeColorSpecs defaultColorSpecsModel ⦄
+      colorSpecsViewOf view cs = unixDefaultColorSpecsView ⦄
 
 recall ColorSpecs.clone_spec
     (self : color.ColorSpecs)
@@ -85,6 +80,11 @@ recall ColorSpecs.clone_spec
     (hSpec : ColorSpecOpsContract view) :
     colorSpecsClone self ⦃ (cs : color.ColorSpecs) =>
       colorSpecsViewOf view cs = colorSpecsViewOf view self ⦄
+
+recall ColorError.fmt_spec (self : color.ColorError) (f : core.fmt.Formatter) :
+    colorErrorFmt self f
+      ⦃ (res : PrinterRes Unit core.fmt.Error × core.fmt.Formatter) =>
+        printerAeneasFmtStubPost f res ⦄
 
 recall ColorSpecs.path_spec (self : ColorSpecs) :
     ColorSpecs.impl.path self ⦃ (c : PrinterColorSpec) => c = self.path ⦄

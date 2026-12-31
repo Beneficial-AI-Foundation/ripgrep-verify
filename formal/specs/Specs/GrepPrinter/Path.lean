@@ -80,47 +80,58 @@ recall PathPrinterBuilder.terminator_spec
 
 recall PathPrinter.write_spec
     {W : Type _} (wInst : PrinterWriteColor W)
-    (wm : WriteColorTraceModel W wInst)
-    (self : PathPrinter W) (p : PrinterPathT)
+    (colorView : PrinterColorSpec → ColorSpecView)
+    (hspecView : PrinterHyperlinkSpec → Option (List Std.U8))
+    (hArcVal : PrinterArc hyperlink.HyperlinkConfigInner → hyperlink.HyperlinkConfigInner)
+    (bufVal : PrinterRefCell (alloc.vec.Vec Std.U8) → alloc.vec.Vec Std.U8)
     (pathBytes : PrinterPathT → List Std.U8)
+    (pathBufBytes : PrinterPathBuf → List Std.U8)
+    (osStrBytes : PrinterOsStr → List Std.U8)
+    (canonFn : List Std.U8 → PrinterRes (List Std.U8) PrinterIoErr)
+    (wm : WriteColorModel W wInst colorView hspecView)
+    (self : PathPrinter W) (p : PrinterPathT)
+    (hInterpSync : hArcVal self.interpolator.config = hArcVal self.config.hyperlink)
+    (hSpec : ColorSpecOpsContract colorView)
+    (hHspec : HyperlinkSpecContract hspecView)
+    (hArc : ArcOpsContract hArcVal)
+    (hBufRc : RefCellOpsContract bufVal)
+    (hPathStd : PathStdOpsContract pathBytes pathBufBytes osStrBytes canonFn)
     (hPath : PathBytesModel pathBytes)
     (hCore : GrepPrinterCoreContract)
     (hAlloc : GrepPrinterAllocContract)
-    (hStd : GrepPrinterStdContract)
     (hBstr : GrepPrinterBstrContract)
-    (hShared : GrepPrinterShared0TContract)
-    (hSlice : GrepPrinterSliceContract)
+    (hU32 : GrepPrinterU32Contract)
     (hMut : GrepPrinterMutATContract)
-    (hTerm : GrepPrinterTermcolorContract)
     (hLogCanon : GrepPrinterLogCanonErrContract)
     (hLogSlash : GrepPrinterLogNoLeadingSlashContract)
-    (hCap :
+    (hDispCap :
       (printerPathDisplayBytes self.config.separator self.config.escape (pathBytes p)).length ≤
-        Usize.max) :
+        Isize.max.toNat)
+    (hHyperCap :
+      wm.supportsColor self.wtr = true →
+      ∀ (canonBytes : List Std.U8),
+        canonFn (replaceSeparatorBytes self.config.separator (pathBytes p)) = .Ok canonBytes →
+        canonBytes.head? = some 47#u8 →
+        let encoded := percentEncodePathBytes canonBytes
+        let inner := hArcVal self.config.hyperlink
+        let parts := inner.format.parts
+        encoded.length ≤ Isize.max.toNat ∧
+        (wm.supportsHyperlinks self.wtr = true →
+         parts.val.isEmpty = false →
+         (∀ (s : String), inner.env.host = some s → StringRepresentable s) ∧
+         (∀ (s : String), inner.env.wsl_prefix = some s → StringRepresentable s) ∧
+         (interpolatePartsBytes parts.val inner.env encoded none none).length ≤
+           Isize.max.toNat)) :
     PathPrinter.write wInst self p
       ⦃ ((res, out) : PrinterRes Unit PrinterIoErr × PathPrinter W) =>
-        let displayBytes :=
-          printerPathDisplayBytes self.config.separator self.config.escape (pathBytes p)
-        out.config = self.config ∧
+        let disp := printerPathDisplayBytes self.config.separator self.config.escape (pathBytes p)
+        PathWriteExecution wm hArcVal bufVal canonFn self out (pathBytes p) res ∧
         match res with
         | .Ok () =>
-          traceBytes (wm.trace out.wtr) =
-            traceBytes (wm.trace self.wtr) ++ displayBytes ++ [self.config.terminator] ∧
-          (wm.supportsColor self.wtr = false →
-            wm.trace out.wtr =
-              wm.trace self.wtr ++ [.write displayBytes, .write [self.config.terminator]]) ∧
-          (wm.supportsColor self.wtr = true →
-            ∃ hOpen hClose : List WriteColorOp,
-              (∀ op ∈ hOpen, ∃ hs, op = .setHyperlink hs) ∧
-              (∀ op ∈ hClose, ∃ hs, op = .setHyperlink hs) ∧
-              let pathCols := self.config.colors
-              wm.trace out.wtr =
-                wm.trace self.wtr ++ hOpen ++
-                [.setColor pathCols.path, .write displayBytes, .reset] ++
-                hClose ++ [.write [self.config.terminator]])
+          wm.writtenBytes out.wtr = wm.writtenBytes self.wtr ++ disp ++ [self.config.terminator]
         | .Err _ =>
-          ∃ suf : List Std.U8,
-            traceBytes (wm.trace out.wtr) ++ suf =
-              traceBytes (wm.trace self.wtr) ++ displayBytes ++ [self.config.terminator] ⦄
+          ∃ pre suf : List Std.U8,
+            pre ++ suf = disp ++ [self.config.terminator] ∧
+            wm.writtenBytes out.wtr = wm.writtenBytes self.wtr ++ pre ⦄
 
 end Specs.GrepPrinter.Path

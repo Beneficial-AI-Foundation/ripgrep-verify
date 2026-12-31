@@ -10,7 +10,7 @@ Recalled specification statements for `crates/printer/src/standard.rs`.
 namespace Specs.GrepPrinter.Standard
 
 open Aeneas Aeneas.Std Result
-open grep_printer grep_printer.standard
+open grep_printer grep_printer.standard grep_printer.std.time
 open Specs.Defs.GrepPrinter
 open Proofs.GrepPrinter.Standard
 
@@ -118,9 +118,8 @@ recall StandardBuilder.replacement_spec
     (hOptArc : ArcOpsContract optArcVal) :
     StandardBuilder.replacement self rep
       ⦃ ((out, back) : StandardBuilder × (StandardBuilder → StandardBuilder)) =>
-        optArcVal out.config.replacement = rep ∧
-        out.config = { self.config with replacement := out.config.replacement } ∧
-        ∀ b' : StandardBuilder, back b' = b' ⦄
+        arcBuilderSetterPost (·.config) (·.replacement)
+          (fun r => { self.config with replacement := r }) optArcVal rep out back ⦄
 
 recall StandardBuilder.max_columns_spec (self : StandardBuilder) (lim : Option Std.U64) :
     StandardBuilder.max_columns self lim
@@ -154,9 +153,8 @@ recall StandardBuilder.separator_search_spec
     (hOptArc : ArcOpsContract optArcVal) :
     StandardBuilder.separator_search self sep
       ⦃ ((out, back) : StandardBuilder × (StandardBuilder → StandardBuilder)) =>
-        optArcVal out.config.separator_search = sep ∧
-        out.config = { self.config with separator_search := out.config.separator_search } ∧
-        ∀ b' : StandardBuilder, back b' = b' ⦄
+        arcBuilderSetterPost (·.config) (·.separator_search)
+          (fun ss => { self.config with separator_search := ss }) optArcVal sep out back ⦄
 
 recall StandardBuilder.separator_context_spec
     (self : StandardBuilder) (sep : Option (alloc.vec.Vec Std.U8))
@@ -164,9 +162,8 @@ recall StandardBuilder.separator_context_spec
     (hOptArc : ArcOpsContract optArcVal) :
     StandardBuilder.separator_context self sep
       ⦃ ((out, back) : StandardBuilder × (StandardBuilder → StandardBuilder)) =>
-        optArcVal out.config.separator_context = sep ∧
-        out.config = { self.config with separator_context := out.config.separator_context } ∧
-        ∀ b' : StandardBuilder, back b' = b' ⦄
+        arcBuilderSetterPost (·.config) (·.separator_context)
+          (fun sc => { self.config with separator_context := sc }) optArcVal sep out back ⦄
 
 recall StandardBuilder.separator_field_match_spec
     (self : StandardBuilder) (sep : alloc.vec.Vec Std.U8)
@@ -174,10 +171,9 @@ recall StandardBuilder.separator_field_match_spec
     (hVecArc : ArcOpsContract vecArcVal) :
     StandardBuilder.separator_field_match self sep
       ⦃ ((out, back) : StandardBuilder × (StandardBuilder → StandardBuilder)) =>
-        vecArcVal out.config.separator_field_match = sep ∧
-        out.config =
-          { self.config with separator_field_match := out.config.separator_field_match } ∧
-        ∀ b' : StandardBuilder, back b' = b' ⦄
+        arcBuilderSetterPost (·.config) (·.separator_field_match)
+          (fun sf => { self.config with separator_field_match := sf })
+          vecArcVal sep out back ⦄
 
 recall StandardBuilder.separator_field_context_spec
     (self : StandardBuilder) (sep : alloc.vec.Vec Std.U8)
@@ -185,10 +181,9 @@ recall StandardBuilder.separator_field_context_spec
     (hVecArc : ArcOpsContract vecArcVal) :
     StandardBuilder.separator_field_context self sep
       ⦃ ((out, back) : StandardBuilder × (StandardBuilder → StandardBuilder)) =>
-        vecArcVal out.config.separator_field_context = sep ∧
-        out.config =
-          { self.config with separator_field_context := out.config.separator_field_context } ∧
-        ∀ b' : StandardBuilder, back b' = b' ⦄
+        arcBuilderSetterPost (·.config) (·.separator_field_context)
+          (fun sf => { self.config with separator_field_context := sf })
+          vecArcVal sep out back ⦄
 
 recall StandardBuilder.separator_path_spec (self : StandardBuilder) (sep : Option Std.U8) :
     StandardBuilder.separator_path self sep
@@ -254,7 +249,7 @@ recall StandardNoColor.new_no_color_spec
 recall standard_sink_spec
     {W M C E : Type _} (wInst : PrinterWriteColor W) (mInst : PrinterMatcher M C E)
     (self : standard.Standard W) (matcher : M)
-    (nanos : PrinterDuration → Nat)
+    (nanos : PrinterDuration → Nat) (nowVal : PrinterInstant)
     (colorView : PrinterColorSpec → ColorSpecView)
     (hArcVal : PrinterArc hyperlink.HyperlinkConfigInner → hyperlink.HyperlinkConfigInner)
     (optArcVal : PrinterArc (Option (alloc.vec.Vec Std.U8)) → Option (alloc.vec.Vec Std.U8))
@@ -262,23 +257,23 @@ recall standard_sink_spec
     (bufVal : PrinterRefCell (alloc.vec.Vec Std.U8) → alloc.vec.Vec Std.U8)
     (supportsColor : Bool)
     (hDur : DurationOpsContract nanos)
+    (hNow : Instant.now ⦃ (t : PrinterInstant) => t = nowVal ⦄)
     (hSpec : ColorSpecOpsContract colorView)
     (hHArc : ArcOpsContract hArcVal)
     (hOptArc : ArcOpsContract optArcVal)
     (hRc : RefCellOpsContract rcVal)
     (hBufRc : RefCellOpsContract bufVal)
-    (hSupp : wInst.supports_color (rcVal self.wtr).wtr ⦃ (b : Bool) => b = supportsColor ⦄)
-    (hStd : GrepPrinterStdContract) :
+    (hSupp : wInst.supports_color (rcVal self.wtr).wtr ⦃ (b : Bool) => b = supportsColor ⦄) :
     standard.Standard.sink wInst mInst self matcher
       ⦃ ((out, back) : StandardSink M W C E × (StandardSink M W C E → standard.Standard W)) =>
-        standardSinkInitPost nanos colorView hArcVal optArcVal bufVal supportsColor
+        standardSinkInitPost nanos nowVal colorView hArcVal optArcVal bufVal supportsColor
           self matcher (fun o => o = none) out back ⦄
 
 recall standard_sink_with_path_spec
     {W M P C E : Type _} (wInst : PrinterWriteColor W) (mInst : PrinterMatcher M C E)
     (asRef : PrinterAsRefPath P)
     (self : standard.Standard W) (matcher : M) (path : P) (pathVal : PrinterPathT)
-    (nanos : PrinterDuration → Nat)
+    (nanos : PrinterDuration → Nat) (nowVal : PrinterInstant)
     (colorView : PrinterColorSpec → ColorSpecView)
     (hArcVal : PrinterArc hyperlink.HyperlinkConfigInner → hyperlink.HyperlinkConfigInner)
     (optArcVal : PrinterArc (Option (alloc.vec.Vec Std.U8)) → Option (alloc.vec.Vec Std.U8))
@@ -286,8 +281,9 @@ recall standard_sink_with_path_spec
     (bufVal : PrinterRefCell (alloc.vec.Vec Std.U8) → alloc.vec.Vec Std.U8)
     (pathBytes : PrinterPathT → List Std.U8)
     (supportsColor : Bool)
-    (hAsRef : asRef.as_ref path ⦃ (q : PrinterPathT) => q = pathVal ⦄)
+    (hAsRef : self.config.path = true → asRef.as_ref path ⦃ (q : PrinterPathT) => q = pathVal ⦄)
     (hDur : DurationOpsContract nanos)
+    (hNow : Instant.now ⦃ (t : PrinterInstant) => t = nowVal ⦄)
     (hSpec : ColorSpecOpsContract colorView)
     (hHArc : ArcOpsContract hArcVal)
     (hOptArc : ArcOpsContract optArcVal)
@@ -299,22 +295,20 @@ recall standard_sink_with_path_spec
     (hAlloc : GrepPrinterAllocContract)
     (hStd : GrepPrinterStdContract)
     (hBstr : GrepPrinterBstrContract)
-    (hShared : GrepPrinterShared0TContract)
-    (hSlice : GrepPrinterSliceContract)
     (hCap :
       self.config.path = true →
       (printerPathDisplayBytes self.config.separator_path self.config.escape_path
-        (pathBytes pathVal)).length ≤ Usize.max) :
+        (pathBytes pathVal)).length ≤ Isize.max.toNat) :
     standard.Standard.sink_with_path wInst mInst asRef self matcher path
       ⦃ ((out, back) : StandardSink M W C E × (StandardSink M W C E → standard.Standard W)) =>
-        standardSinkInitPost nanos colorView hArcVal optArcVal bufVal supportsColor
+        standardSinkInitPost nanos nowVal colorView hArcVal optArcVal bufVal supportsColor
           self matcher
           (fun o =>
             match o with
             | some pp =>
               self.config.path = true ∧
-              cowBytesOf pp.bytes =
-                replaceSeparatorBytes self.config.separator_path (pathBytes pathVal)
+              PrinterPathInitPost self.config.separator_path self.config.escape_path
+                (pathBytes pathVal) pp
             | none => self.config.path = false)
           out back ⦄
 
@@ -322,9 +316,9 @@ recall standard_has_written_spec
     {W : Type _} (self : standard.Standard W)
     (rcVal : PrinterRefCell (PrinterCounterWriter W) → PrinterCounterWriter W)
     (hRc : RefCellOpsContract rcVal)
-    (hNoOv : (rcVal self.wtr).total_count.val + (rcVal self.wtr).count.val ≤ U64.max) :
+    (hNoOv : CounterTotalFits (rcVal self.wtr)) :
     standard.Standard.has_written self ⦃ (b : Bool) =>
-      b = decide ((rcVal self.wtr).total_count.val + (rcVal self.wtr).count.val > 0) ⦄
+      b = CounterHasWrittenBool (rcVal self.wtr) ⦄
 
 recall standard_has_written_overflow
     {W : Type _} (self : standard.Standard W)
@@ -339,7 +333,7 @@ recall standard_get_mut_spec
     (hRc : RefCellOpsContract rcVal) :
     standard.Standard.get_mut self ⦃ ((w, back) : W × (W → standard.Standard W)) =>
       w = (rcVal self.wtr).wtr ∧
-      ∀ w' : W,
+      ∀ (w' : W),
         let s' := back w'
         s'.config = self.config ∧
         s'.«matches» = self.«matches» ∧
@@ -366,13 +360,19 @@ recall StandardSink.binary_byte_offset_spec
     {M W C E : Type _} (mInst : PrinterMatcher M C E) (wInst : PrinterWriteColor W)
     (self : StandardSink M W C E) :
     StandardSink.impl.binary_byte_offset mInst wInst self ⦃ (o : Option Std.U64) =>
-      o = self.binary_byte_offset ⦄
+      match o, self.binary_byte_offset with
+      | none, none => True
+      | some a, some b => a = b
+      | _, _ => False ⦄
 
 recall StandardSink.stats_spec
     {M W C E : Type _} (mInst : PrinterMatcher M C E) (wInst : PrinterWriteColor W)
     (self : StandardSink M W C E)
     (hCore : GrepPrinterCoreContract) :
     StandardSink.impl.stats mInst wInst self ⦃ (st : Option PrinterStats) =>
-      st = self.stats ⦄
+      match st, self.stats with
+      | none, none => True
+      | some a, some b => a = b
+      | _, _ => False ⦄
 
 end Specs.GrepPrinter.Standard
