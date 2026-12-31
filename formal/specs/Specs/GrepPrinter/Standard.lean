@@ -1,0 +1,60 @@
+import Aeneas
+import Proofs.GrepPrinter.Standard
+
+/-!
+# Public API Specifications for `grep_printer::standard`
+
+Recalled public API specification statements for `StandardBuilder`, `Standard`, and `StandardSink`
+(`crates/printer/src/standard.rs`).
+-/
+
+namespace Specs.GrepPrinter.Standard
+
+open Aeneas Aeneas.Std Result
+open grep_printer
+open Specs.Defs.GrepPrinter
+open Proofs.GrepPrinter.Standard
+
+recall StandardBuilder.new_spec
+recall StandardBuilder.build_spec
+recall StandardBuilder.build_no_color_spec
+recall StandardBuilder.color_specs_spec
+recall StandardBuilder.hyperlink_spec
+recall StandardBuilder.stats_spec
+recall StandardBuilder.heading_spec
+recall StandardBuilder.path_spec
+recall StandardBuilder.only_matching_spec
+recall StandardBuilder.per_match_spec
+recall StandardBuilder.per_match_one_line_spec
+recall StandardBuilder.replacement_spec
+recall StandardBuilder.max_columns_spec
+recall StandardBuilder.max_columns_preview_spec
+recall StandardBuilder.column_spec
+recall StandardBuilder.byte_offset_spec
+recall StandardBuilder.trim_ascii_spec
+recall StandardBuilder.separator_search_spec
+recall StandardBuilder.separator_context_spec
+recall StandardBuilder.separator_field_match_spec
+recall StandardBuilder.separator_field_context_spec
+recall StandardBuilder.separator_path_spec
+recall StandardBuilder.escape_path_spec
+recall StandardBuilder.path_terminator_spec
+recall standard_new_spec
+recall StandardNoColor.new_no_color_spec
+recall standard_sink_spec
+recall standard_sink_with_path_spec
+recall standard_has_written_spec
+recall standard_get_mut_spec
+recall standard_into_inner_spec
+recall StandardSink.has_match_spec
+recall StandardSink.match_count_spec
+recall StandardSink.binary_byte_offset_spec
+recall StandardSink.stats_spec
+recall StandardSink.begin_impl_spec
+recall StandardSink.binary_data_impl_spec
+recall StandardSink.context_break_impl_spec
+recall StandardSink.matched_impl_spec
+recall StandardSink.context_impl_spec
+recall StandardSink.finish_impl_spec
+
+end Specs.GrepPrinter.Standard
