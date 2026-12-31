@@ -978,7 +978,7 @@ theorem matcher.RegexMatcher.try_find_iter_trace_refinement_spec {F E RBase : Ty
     (h_span : Pcre2MatchSpanModel v.matchSpan Match.start Match.end)
     (h_err_tostr : Pcre2ErrToStringModel v.errStr pcre2ErrToString)
     (h_match : GrepPcre2MatchModel mkMatch matchRange consumerMatchNew) :
-    let trace := pcre2TryFindIterTrace mkMatch cbFn
+    (let trace := pcre2TryFindIterTrace mkMatch cbFn
       (v.regexFindIter self.regex haystack) matched
     let obsInst := pcre2TraceObserverFnMut matchRange cbFn trace.delivered.length
     Grep_matcherMatcherRegexCapturesError.try_find_iter obsInst self haystack
@@ -991,7 +991,7 @@ theorem matcher.RegexMatcher.try_find_iter_trace_refinement_spec {F E RBase : Ty
         log = trace.delivered ∧ st' = trace.finalState ∧ trace.status = .Ok (.Ok ())
       | .Ok (.Err (some e, log, st')) =>
         log = trace.delivered ∧ st' = trace.finalState ∧ trace.status = .Ok (.Err e)
-      | .Err err => trace.status = .Err err ⦄ := by
+      | .Err err => trace.status = .Err err ⦄) := by
   sorry
 
 /-- **Deterministic JIT-stack allocation panic spec for `<RegexMatcher as Matcher>::try_find_iter`**
