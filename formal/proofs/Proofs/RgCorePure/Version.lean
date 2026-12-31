@@ -2,6 +2,16 @@ import Aeneas
 import Ripgrep.Extraction.RgCorePure.RgCorePure
 import Specs.Defs.RgCorePure
 
+/-!
+# Version Specifications for `RgCorePure` (`rg::flags::doc::version`)
+
+Covers the formatting-independent version helpers (`sign`, `join_comma`,
+`generate_pcre2`). The six `format!`-dependent functions (`generate_digits`,
+`generate_short`, `features`, `compile_cpu_features`, `runtime_cpu_features`,
+`generate_long`) are intentionally deferred because pinned Aeneas erases
+`core::fmt::Arguments` to `Unit`.
+-/
+
 open Aeneas Aeneas.Std Result
 open rg rg.flags.doc.version
 open Specs.Defs.RgCorePure
@@ -20,79 +30,29 @@ theorem sign_spec (enabled : Bool) :
 
 /-- **Spec theorem for `rg::flags::doc::version::join_comma`**
 
-Joins the slice elements with `","`, returning `joinCommaModel xs.val`.
-Claim: `conditional` on `h_std` (`String::{new, push, push_str, deref}`). -/
+Joins a slice of representable Rust strings (`StringFitsUsize`) with `","`
+whenever the joined UTF-8 byte length fits in `isize::MAX`
+(`StringFitsIsize`), returning `joinCommaModel xs.val`.
+Claim: `conditional` on `h_alloc` (`String::{new, deref, push, push_str}` on
+representable inputs/output). -/
 @[step]
-theorem join_comma_spec (xs : Slice String) (h_std : RgStdExtContract) :
+theorem join_comma_spec (xs : Slice String)
+    (h_elem : ∀ s ∈ xs.val, StringFitsUsize s)
+    (h_out : StringFitsIsize (joinCommaModel xs.val))
+    (h_alloc : RgAllocContract) :
     join_comma xs ⦃ (result : String) =>
       result = joinCommaModel xs.val ⦄ := by
   sorry
 
-/-- **Spec theorem for `rg::flags::doc::version::generate_digits`**
-
-Formats the semver and short git revision (`16.0.0 (rev 496a9db8af)`).
-Claim: `conditional` on `h_std` (`alloc::fmt::format`). -/
-@[step]
-theorem generate_digits_spec (h_std : RgStdExtContract) :
-    generate_digits ⦃ (_ : String) => True ⦄ := by
-  sorry
-
-/-- **Spec theorem for `rg::flags::doc::version::generate_short`**
-
-Formats `"ripgrep " ++ generate_digits`.
-Claim: `conditional` on `h_std`. -/
-@[step]
-theorem generate_short_spec (h_std : RgStdExtContract) :
-    generate_short ⦃ (_ : String) => True ⦄ := by
-  sorry
-
-/-- **Spec theorem for `rg::flags::doc::version::features`**
-
-Returns the 1-element feature list `["-pcre2"]` in this default build.
-Claim: `conditional` on `h_std`. -/
-@[step]
-theorem features_spec (h_std : RgStdExtContract) :
-    features ⦃ (result : alloc.vec.Vec String) =>
-      result.val.length = 1 ⦄ := by
-  sorry
-
-/-- **Spec theorem for `rg::flags::doc::version::compile_cpu_features`**
-
-Returns the 1-element compile-time SIMD feature list on this target.
-Claim: `conditional` on `h_std`. -/
-@[step]
-theorem compile_cpu_features_spec (h_std : RgStdExtContract) :
-    compile_cpu_features ⦃ (result : alloc.vec.Vec String) =>
-      result.val.length = 1 ⦄ := by
-  sorry
-
-/-- **Spec theorem for `rg::flags::doc::version::runtime_cpu_features`**
-
-Returns the 1-element runtime SIMD feature list on this target.
-Claim: `conditional` on `h_std`. -/
-@[step]
-theorem runtime_cpu_features_spec (h_std : RgStdExtContract) :
-    runtime_cpu_features ⦃ (result : alloc.vec.Vec String) =>
-      result.val.length = 1 ⦄ := by
-  sorry
-
 /-- **Spec theorem for `rg::flags::doc::version::generate_pcre2`**
 
-In this default (non-PCRE2) build, reports PCRE2 unavailable with `false`.
-Claim: `conditional` on `h_std` (`String::{new, push_str}`). -/
+In this default (non-PCRE2) build, allocates and returns the exact
+unavailability message `pcre2UnavailableMsg` paired with `false`.
+Claim: `conditional` on `h_alloc` (`String::{new, push_str}`). -/
 @[step]
-theorem generate_pcre2_spec (h_std : RgStdExtContract) :
-    generate_pcre2 ⦃ (_ : String) (avail : Bool) => avail = false ⦄ := by
-  sorry
-
-/-- **Spec theorem for `rg::flags::doc::version::generate_long`**
-
-Assembles the full `--version` report (short version, features, compile/runtime
-SIMD features, and PCRE2 availability).
-Claim: `conditional` on `h_std`. -/
-@[step]
-theorem generate_long_spec (h_std : RgStdExtContract) :
-    generate_long ⦃ (_ : String) => True ⦄ := by
+theorem generate_pcre2_spec (h_alloc : RgAllocContract) :
+    generate_pcre2 ⦃ (out : String) (avail : Bool) =>
+      out = pcre2UnavailableMsg ∧ avail = false ⦄ := by
   sorry
 
 end rg.flags.doc.version

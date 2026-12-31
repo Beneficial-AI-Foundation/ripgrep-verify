@@ -2,6 +2,17 @@ import Aeneas
 import Ripgrep.Extraction.RgCorePure.RgCorePure
 import Specs.Defs.RgCorePure
 
+/-!
+# Flag Configuration, Conversion, Suggestion & LowArgs Specifications (`rg::flags`)
+
+Pure return-value specifications for `flags::config`, `flags::defs::convert`,
+`flags::hiargs`, and `flags::lowargs`. Diagnostic logging and stderr error
+emission hooks (`log_no_config_env`, `log_loaded_args`, `emit_read_err`,
+`emit_parse_err`) are scoped to the non-broken-pipe stderr domain; broken-pipe
+exits and global `ERRORED` side-effects occur inside those opaque `Result Unit`
+hooks and are outside the pure functional return postconditions.
+-/
+
 open Aeneas Aeneas.Std Result
 open rg rg.flags.config rg.flags.defs.convert rg.flags.hiargs rg.flags.lowargs
 open core.convert
@@ -15,75 +26,118 @@ namespace rg.flags
 
 /-- **Spec theorem for `rg::flags::config::parse_line`**
 
-Trims whitespace from `line`; ignores empty lines and `#`-comment lines
-(byte `35`), otherwise decodes as UTF-8 `OsString` (pushing onto `args`) or
-records a line parse error (pushing onto `errs`).
-Claim: `conditional` on `h_cfg`, `h_std`, and `args`/`errs` capacity. -/
+Trims ASCII whitespace from `line`; leaves `(args, errs)` unchanged on empty
+or `#`-comment lines (leading byte `35`), and otherwise converts the trimmed
+bytes via the platform-dependent `bytes_to_os_str` helper (preserving arbitrary
+non-UTF-8 bytes such as `0xFF` verbatim on Unix, and returning a UTF-8 error on
+non-Unix platforms), appending the resulting `OsString` to `args` or the
+formatted `err_line` diagnostic to `errs` while preserving all prior elements.
+Guarded by Rust byte-capacity limits (`VecPushFitsIsize`).
+Claim: `conditional` on `h_args`, `h_errs`, `h_trim`, `h_b2os`, `h_err`, and
+`h_std`. -/
 @[step]
 theorem config.parse_line_spec (line_number : I32) (line : Slice U8)
     (args : alloc.vec.Vec OsStringTy) (errs : alloc.vec.Vec AnyhowErr)
-    (h_cfg : RgConfigOpaqueContract) (h_std : RgStdExtContract)
-    (h_args : args.val.length < Usize.max) (h_errs : errs.val.length < Usize.max) :
+    (h_args : VecPushFitsIsize args 24)
+    (h_errs : VecPushFitsIsize errs 16)
+    (h_trim : RgTrimBytesContract)
+    (h_b2os : RgBytesToOsStrContract)
+    (h_err : RgErrLineContract)
+    (h_std : RgStdContract) :
     config.parse_line line_number line args errs
       ⦃ (args' : alloc.vec.Vec OsStringTy) (errs' : alloc.vec.Vec AnyhowErr) =>
-        args'.val.length + errs'.val.length ≤ args.val.length + errs.val.length + 1 ∧
-        args.val.length ≤ args'.val.length ∧
-        errs.val.length ≤ errs'.val.length ⦄ := by
+        let trimmed := trimAsciiBytes line.val
+        if trimmed.isEmpty || trimmed.head? == some 35#u8 then
+          args' = args ∧ errs' = errs
+        else
+          ∃ sl : Slice U8, trimmedSliceView line = some sl ∧ sl.val = trimmed ∧
+            match bytesToOsStrView sl with
+            | some (.Ok osstr) =>
+              ∃ os : OsStringTy, osStrToOsStringView osstr = some os ∧
+                args'.val = args.val ++ [os] ∧ errs' = errs
+            | some (.Err uerr) =>
+              ∃ e : AnyhowErr, errLineView line_number uerr = some e ∧
+                args' = args ∧ errs'.val = errs.val ++ [e]
+            | none => False ⦄ := by
   sorry
 
 /-- **Spec theorem for `rg::flags::config::parse_reader`**
 
-Wraps `rdr` in a `BufReader` and invokes `read_config_lines`, returning
-`Ok (args, errs)` on clean read or `Err err` on I/O failure.
-Claim: `conditional`, `opaque-passthrough` (opaque callee: `read_config_lines`;
-assumed contracts: `h_read`, `h_std`). -/
+Wraps a bounded reader `rdr` (`readerIsBounded readInst rdr`) in a `BufReader`
+and invokes `read_config_lines` from empty `(args, errs)` vectors, returning
+`Ok (outArgs, outErrs)` iff `read_config_lines` ends with `Ok ()` and `Err _`
+iff it returns an I/O error.
+Claim: `conditional`, `opaque-passthrough` (opaque callee:
+`rg::flags::config::read_config_lines`; assumed contracts: `h_bounded`,
+`h_read`, `h_alloc`, `h_anyhow`). -/
 @[step]
 theorem config.parse_reader_spec {R : Type _} (readInst : IoRead R) (rdr : R)
-    (h_read : ∀ (br : BufRdr R) (a : alloc.vec.Vec OsStringTy)
-      (e : alloc.vec.Vec AnyhowErr),
-      config.read_config_lines readInst br a e
-        ⦃ (_ : core.result.Result Unit IoError) (_ : BufRdr R)
-          (_ : alloc.vec.Vec OsStringTy) (_ : alloc.vec.Vec AnyhowErr) => True ⦄)
-    (h_std : RgStdExtContract) :
+    (h_bounded : readerIsBounded readInst rdr)
+    (h_read : RgReadConfigLinesContract)
+    (h_alloc : RgAllocContract)
+    (h_anyhow : RgAnyhowContract) :
     config.parse_reader readInst rdr
-      ⦃ (_ : core.result.Result
-          (alloc.vec.Vec OsStringTy × alloc.vec.Vec AnyhowErr) AnyhowErr) => True ⦄ := by
+      ⦃ (res : CoreResult
+          (alloc.vec.Vec OsStringTy × alloc.vec.Vec AnyhowErr) AnyhowErr) =>
+        match parseReaderOutcome readInst rdr, res with
+        | some (.Ok (), outArgs, outErrs), .Ok (a, e) =>
+          a = outArgs ∧ e = outErrs
+        | some (.Err _, _, _), .Err _ => True
+        | _, _ => False ⦄ := by
   sorry
 
 /-- **Spec theorem for `rg::flags::config::parse`**
 
-Opens `path` and delegates to `parse_reader`, or wraps the open I/O error via
-`err_open_file`.
-Claim: `conditional` on `h_asref`, `h_cfg`, `h_std`, and `h_read`. -/
+Resolves `path` via `asRefInst`, opens the file, and delegates to
+`parse_reader` on a bounded config file (`fileReaderIsBounded`), exhaustively
+returning `Ok (outArgs, outErrs)` on clean open+read or `Err _` on open/read
+I/O failure.
+Claim: `conditional` on `h_asref`, `h_file`, `h_open_err`, `h_read`, `h_alloc`,
+`h_anyhow`, and `h_std`. -/
 @[step]
 theorem config.parse_spec {P : Type _} (asRefInst : AsRef P FsPath) (path : P)
     (h_asref : asRefInst.as_ref path ⦃ (_ : FsPath) => True ⦄)
-    (h_cfg : RgConfigOpaqueContract) (h_std : RgStdExtContract)
-    (h_read : ∀ (br : BufRdr FsFile) (a : alloc.vec.Vec OsStringTy)
-      (e : alloc.vec.Vec AnyhowErr),
-      config.read_config_lines fileReadInst br a e
-        ⦃ (_ : core.result.Result Unit IoError) (_ : BufRdr FsFile)
-          (_ : alloc.vec.Vec OsStringTy) (_ : alloc.vec.Vec AnyhowErr) => True ⦄) :
+    (h_file : ∀ p : FsPath, asRefInst.as_ref path ⦃ (p' : FsPath) => p' = p ⦄ →
+      fileReaderIsBounded p)
+    (h_open_err : RgErrOpenFileContract)
+    (h_read : RgReadConfigLinesContract)
+    (h_alloc : RgAllocContract)
+    (h_anyhow : RgAnyhowContract)
+    (h_std : RgStdContract) :
     config.parse asRefInst path
-      ⦃ (_ : core.result.Result
-          (alloc.vec.Vec OsStringTy × alloc.vec.Vec AnyhowErr) AnyhowErr) => True ⦄ := by
+      ⦃ (res : CoreResult
+          (alloc.vec.Vec OsStringTy × alloc.vec.Vec AnyhowErr) AnyhowErr) =>
+        ∀ p : FsPath, asRefInst.as_ref path ⦃ (p' : FsPath) => p' = p ⦄ →
+          match parseFileOutcome p, res with
+          | some (.Ok (a, e)), .Ok (a', e') => a' = a ∧ e' = e
+          | some (.Err ()), .Err _ => True
+          | _, _ => False ⦄ := by
   sorry
 
 /-- **Spec theorem for `rg::flags::config::args`**
 
 Reads `RIPGREP_CONFIG_PATH`; returns an empty `Vec` if unset, empty, or
-unreadable (emitting diagnostic via `emit_read_err`), otherwise parses the
-config file, emits any line parse errors, and returns the loaded args.
-Claim: `conditional` on `h_cfg`, `h_std`, and `h_read`. -/
+unreadable, and otherwise parses the bounded config file and returns the exact
+accumulated `configArgsExpected` vector. Scoped to non-broken-pipe stderr for
+diagnostic/error emission hooks.
+Claim: `conditional` on `h_env`, `h_open_err`, `h_read`, `h_log_none`,
+`h_log_loaded`, `h_emit_read`, `h_emit_parse`, `h_alloc`, `h_anyhow`,
+`h_shared`, and `h_std`. -/
 @[step]
 theorem config.args_spec
-    (h_cfg : RgConfigOpaqueContract) (h_std : RgStdExtContract)
-    (h_read : ∀ (br : BufRdr FsFile) (a : alloc.vec.Vec OsStringTy)
-      (e : alloc.vec.Vec AnyhowErr),
-      config.read_config_lines fileReadInst br a e
-        ⦃ (_ : core.result.Result Unit IoError) (_ : BufRdr FsFile)
-          (_ : alloc.vec.Vec OsStringTy) (_ : alloc.vec.Vec AnyhowErr) => True ⦄) :
-    config.args ⦃ (_ : alloc.vec.Vec OsStringTy) => True ⦄ := by
+    (h_env : configEnvFileBounded)
+    (h_open_err : RgErrOpenFileContract)
+    (h_read : RgReadConfigLinesContract)
+    (h_log_none : RgLogNoConfigEnvContract)
+    (h_log_loaded : RgLogLoadedArgsContract)
+    (h_emit_read : RgEmitReadErrContract)
+    (h_emit_parse : RgEmitParseErrContract)
+    (h_alloc : RgAllocContract)
+    (h_anyhow : RgAnyhowContract)
+    (h_shared : RgSharedAsRefContract)
+    (h_std : RgStdContract) :
+    config.args ⦃ (result : alloc.vec.Vec OsStringTy) =>
+      result = configArgsExpected ⦄ := by
   sorry
 
 -- ============================================================================
@@ -92,77 +146,126 @@ theorem config.args_spec
 
 /-- **Spec theorem for `rg::flags::defs::convert::str`**
 
-Converts an `OsStr` to `Str` via `OsStr::to_str`, returning `Ok s` if valid
-UTF-8 or `Err` otherwise.
-Claim: `conditional` on `h_flags` and `h_std`. -/
+Converts `v : OsStr` to `Str` via `OsStr::to_str`, exhaustively returning
+`Ok s` iff `osStrToStrView v = some s` and `Err _` iff `v` is non-UTF-8.
+Claim: `conditional` on `h_err` and `h_std`. -/
 @[step]
 theorem defs.convert.str_spec (v : OsStrTy)
-    (h_flags : RgFlagsOpaqueContract) (h_std : RgStdExtContract) :
+    (h_err : RgErrMsgContract) (h_std : RgStdContract) :
     defs.convert.str v
-      ⦃ (res : core.result.Result Str AnyhowErr) =>
-        match res with
-        | .Ok _ => True
-        | .Err _ => True ⦄ := by
+      ⦃ (res : CoreResult Str AnyhowErr) =>
+        match osStrToStrView v, res with
+        | some s, .Ok s' => s' = s
+        | none, .Err _ => True
+        | _, _ => False ⦄ := by
   sorry
 
 /-- **Spec theorem for `rg::flags::defs::convert::string`**
 
-Converts an `OsString` to `String` via `OsString::into_string`, returning
-`Ok s` if valid UTF-8 or `Err` otherwise.
-Claim: `conditional` on `h_flags` and `h_std`. -/
+Converts `v : OsString` to `String` via `OsString::into_string`, exhaustively
+returning `Ok s` iff `osStringIntoStrView v = some s` and `Err _` iff `v` is
+non-UTF-8.
+Claim: `conditional` on `h_err` and `h_std`. -/
 @[step]
 theorem defs.convert.string_spec (v : OsStringTy)
-    (h_flags : RgFlagsOpaqueContract) (h_std : RgStdExtContract) :
+    (h_err : RgErrMsgContract) (h_std : RgStdContract) :
     defs.convert.string v
-      ⦃ (res : core.result.Result String AnyhowErr) =>
-        match res with
-        | .Ok _ => True
-        | .Err _ => True ⦄ := by
+      ⦃ (res : CoreResult String AnyhowErr) =>
+        match osStringIntoStrView v, res with
+        | some s, .Ok s' => s' = s
+        | none, .Err _ => True
+        | _, _ => False ⦄ := by
   sorry
 
 /-- **Spec theorem for `rg::flags::defs::convert::usize`**
 
-Parses an `OsStr` as UTF-8 and then as a base-10 `Usize`.
-Claim: `conditional` on `h_flags` and `h_std`. -/
+Parses `v` as UTF-8 and unsigned base-10 `Usize`, exhaustively returning
+`Ok u` with `u.val = n` iff `v` is valid UTF-8 denoting decimal `n ≤ Usize.max`,
+and `Err _` otherwise.
+Claim: `conditional` on `h_err`, `h_std`, `h_core`, `h_anyhow`, and `h_usize`. -/
 @[step]
 theorem defs.convert.usize_spec (v : OsStrTy)
-    (h_flags : RgFlagsOpaqueContract) (h_std : RgStdExtContract) :
+    (h_err : RgErrMsgContract) (h_std : RgStdContract)
+    (h_core : RgCoreContract) (h_anyhow : RgAnyhowContract)
+    (h_usize : RgUsizeContract) :
     defs.convert.usize v
-      ⦃ (_ : core.result.Result Usize AnyhowErr) => True ⦄ := by
+      ⦃ (res : CoreResult Usize AnyhowErr) =>
+        match osStrToStrView v with
+        | none => match res with | .Err _ => True | .Ok _ => False
+        | some s =>
+          match parseDecimalBytes s.val, res with
+          | some n, .Ok u => n ≤ Usize.max ∧ u.val = n
+          | some n, .Err _ => n > Usize.max
+          | none, .Err _ => True
+          | _, _ => False ⦄ := by
   sorry
 
 /-- **Spec theorem for `rg::flags::defs::convert::u64`**
 
-Parses an `OsStr` as UTF-8 and then as a base-10 `U64`.
-Claim: `conditional` on `h_flags` and `h_std`. -/
+Parses `v` as UTF-8 and unsigned base-10 `U64`, exhaustively returning `Ok u`
+with `u.val = n` iff `v` is valid UTF-8 denoting decimal `n ≤ U64.max`, and
+`Err _` otherwise.
+Claim: `conditional` on `h_err`, `h_std`, `h_core`, `h_anyhow`, and `h_u64`. -/
 @[step]
 theorem defs.convert.u64_spec (v : OsStrTy)
-    (h_flags : RgFlagsOpaqueContract) (h_std : RgStdExtContract) :
+    (h_err : RgErrMsgContract) (h_std : RgStdContract)
+    (h_core : RgCoreContract) (h_anyhow : RgAnyhowContract)
+    (h_u64 : RgU64Contract) :
     defs.convert.u64 v
-      ⦃ (_ : core.result.Result U64 AnyhowErr) => True ⦄ := by
+      ⦃ (res : CoreResult U64 AnyhowErr) =>
+        match osStrToStrView v with
+        | none => match res with | .Err _ => True | .Ok _ => False
+        | some s =>
+          match parseDecimalBytes s.val, res with
+          | some n, .Ok u => n ≤ U64.max ∧ u.val = n
+          | some n, .Err _ => n > U64.max
+          | none, .Err _ => True
+          | _, _ => False ⦄ := by
   sorry
 
 /-- **Spec theorem for `rg::flags::defs::convert::human_readable_u64`**
 
-Parses an `OsStr` as UTF-8 and then via `grep_cli::human::parse_human_readable_size`.
-Claim: `conditional` on `h_flags` and `h_std`. -/
+Parses `v` as UTF-8 and via `grep_cli::human::parse_human_readable_size`
+(`parseHumanSizePure`), exhaustively returning `Ok u` with `u.val = n` iff the
+size specification is valid and fits in `U64`, and `Err _` otherwise.
+Claim: `conditional` on `h_err`, `h_std`, `h_anyhow`, and `h_cli`. -/
 @[step]
 theorem defs.convert.human_readable_u64_spec (v : OsStrTy)
-    (h_flags : RgFlagsOpaqueContract) (h_std : RgStdExtContract) :
+    (h_err : RgErrMsgContract) (h_std : RgStdContract)
+    (h_anyhow : RgAnyhowContract) (h_cli : RgGrepCliContract) :
     defs.convert.human_readable_u64 v
-      ⦃ (_ : core.result.Result U64 AnyhowErr) => True ⦄ := by
+      ⦃ (res : CoreResult U64 AnyhowErr) =>
+        match osStrToStrView v with
+        | none => match res with | .Err _ => True | .Ok _ => False
+        | some s =>
+          match parseHumanSizePure s.val, res with
+          | some n, .Ok u => n ≤ U64.max ∧ u.val = n
+          | none, .Err _ => True
+          | _, _ => False ⦄ := by
   sorry
 
 /-- **Spec theorem for `rg::flags::defs::convert::human_readable_usize`**
 
-Parses a human-readable size as `U64` and narrows to `Usize`, returning `Err`
-when the value exceeds `usize::MAX`.
-Claim: `conditional` on `h_flags` and `h_std`. -/
+Parses `v` via `human_readable_u64` and narrows via `usize::try_from`,
+exhaustively returning `Ok u` with `u.val = n` iff `parseHumanSizePure`
+succeeds with `n ≤ Usize.max`, and `Err _` otherwise (including narrowing
+overflow above `usize::MAX`).
+Claim: `conditional` on `h_err`, `h_std`, `h_anyhow`, `h_cli`, and `h_usize`. -/
 @[step]
 theorem defs.convert.human_readable_usize_spec (v : OsStrTy)
-    (h_flags : RgFlagsOpaqueContract) (h_std : RgStdExtContract) :
+    (h_err : RgErrMsgContract) (h_std : RgStdContract)
+    (h_anyhow : RgAnyhowContract) (h_cli : RgGrepCliContract)
+    (h_usize : RgUsizeContract) :
     defs.convert.human_readable_usize v
-      ⦃ (_ : core.result.Result Usize AnyhowErr) => True ⦄ := by
+      ⦃ (res : CoreResult Usize AnyhowErr) =>
+        match osStrToStrView v with
+        | none => match res with | .Err _ => True | .Ok _ => False
+        | some s =>
+          match parseHumanSizePure s.val, res with
+          | some n, .Ok u => n ≤ Usize.max ∧ u.val = n
+          | some n, .Err _ => n > Usize.max
+          | none, .Err _ => True
+          | _, _ => False ⦄ := by
   sorry
 
 -- ============================================================================
@@ -171,22 +274,30 @@ theorem defs.convert.human_readable_usize_spec (v : OsStrTy)
 
 /-- **Spec theorem for `rg::flags::hiargs::stats`**
 
-Returns `some s` iff `wantsStats low = true` (i.e., `Mode::Search` with
-`low.stats = true` or `SearchMode::JSON`), and `none` otherwise.
-Claim: `conditional` on `h_std` (`Stats::new`). -/
+Returns `some fresh` (matching `freshStatsView`, i.e., `Stats::new()`) iff
+`wantsStats low = true`, and `none` otherwise.
+Claim: `conditional` on `h_prn` (`grep_printer::stats::Stats::new`). -/
 @[step]
-theorem hiargs.stats_spec (low : LowArgs) (h_std : RgStdExtContract) :
+theorem hiargs.stats_spec (low : LowArgs) (h_prn : RgGrepPrinterContract) :
     hiargs.stats low ⦃ (result : Option PrinterStats) =>
-      result.isSome = wantsStats low ⦄ := by
+      if wantsStats low then
+        ∃ s : PrinterStats, freshStatsView = some s ∧ result = some s
+      else
+        result = none ⦄ := by
   sorry
 
 /-- **Spec theorem for `rg::flags::hiargs::format_suggest_pcre2`**
 
-Appends the PCRE2 suggestion banner to `msg`.
-Claim: `conditional` on `h_std` (`String::from` / `push_str`). -/
+Returns `str ++ pcre2Banner` for valid UTF-8 `msg` whose concatenated byte
+length fits within `isize::MAX`.
+Claim: `conditional` on `h_utf8`, `h_fit`, and `h_alloc`. -/
 @[step]
-theorem hiargs.format_suggest_pcre2_spec (msg : Str) (h_std : RgStdExtContract) :
-    hiargs.format_suggest_pcre2 msg ⦃ (_ : String) => True ⦄ := by
+theorem hiargs.format_suggest_pcre2_spec (msg : Str) (str : String)
+    (h_utf8 : ValidUtf8 msg str)
+    (h_fit : StringFitsIsize (str ++ pcre2Banner))
+    (h_alloc : RgAllocContract) :
+    hiargs.format_suggest_pcre2 msg ⦃ (result : String) =>
+      result = str ++ pcre2Banner ⦄ := by
   sorry
 
 /-- **Spec theorem for `rg::flags::hiargs::suggest_pcre2`**
@@ -200,51 +311,75 @@ theorem hiargs.suggest_pcre2_spec (msg : Str) :
 
 /-- **Spec theorem for `rg::flags::hiargs::suggest_other_engine`**
 
-In this default (non-PCRE2) build, returns `msg` unchanged.
-Claim: `conditional` on `h_std` (`String::deref`). -/
+In this default (non-PCRE2) build, dereferences `msg` and returns `msg`
+unchanged for representable strings (`StringFitsUsize msg`).
+Claim: `conditional` on `h_fit` and `h_alloc` (`String::deref`). -/
 @[step]
-theorem hiargs.suggest_other_engine_spec (msg : String) (h_std : RgStdExtContract) :
+theorem hiargs.suggest_other_engine_spec (msg : String)
+    (h_fit : StringFitsUsize msg) (h_alloc : RgAllocContract) :
     hiargs.suggest_other_engine msg ⦃ (result : String) => result = msg ⦄ := by
   sorry
 
 /-- **Spec theorem for `rg::flags::hiargs::format_suggest_multiline`**
 
-Appends the `--multiline` suggestion banner to `msg`.
-Claim: `conditional` on `h_std`. -/
+Returns `str ++ multilineBanner` for valid UTF-8 `msg` whose concatenated byte
+length fits within `isize::MAX`.
+Claim: `conditional` on `h_utf8`, `h_fit`, and `h_alloc`. -/
 @[step]
-theorem hiargs.format_suggest_multiline_spec (msg : Str) (h_std : RgStdExtContract) :
-    hiargs.format_suggest_multiline msg ⦃ (_ : String) => True ⦄ := by
+theorem hiargs.format_suggest_multiline_spec (msg : Str) (str : String)
+    (h_utf8 : ValidUtf8 msg str)
+    (h_fit : StringFitsIsize (str ++ multilineBanner))
+    (h_alloc : RgAllocContract) :
+    hiargs.format_suggest_multiline msg ⦃ (result : String) =>
+      result = str ++ multilineBanner ⦄ := by
   sorry
 
 /-- **Spec theorem for `rg::flags::hiargs::suggest_multiline`**
 
-Appends the multiline hint when `msg` contains both `"the literal"` and
-`"not allowed"`; otherwise returns `msg` unchanged.
-Claim: `conditional` on `h_flags` and `h_std`. -/
+Appends `multilineBanner` iff `msg` contains both `"the literal"` and
+`"not allowed"` (`strContainsPure`); otherwise returns `msg` unchanged.
+Claim: `conditional` on `h_fit`, `h_out`, `h_cont`, and `h_alloc`. -/
 @[step]
 theorem hiargs.suggest_multiline_spec (msg : String)
-    (h_flags : RgFlagsOpaqueContract) (h_std : RgStdExtContract) :
-    hiargs.suggest_multiline msg ⦃ (_ : String) => True ⦄ := by
+    (h_fit : StringFitsUsize msg)
+    (h_out : StringFitsIsize (msg ++ multilineBanner))
+    (h_cont : RgStrContainsContract)
+    (h_alloc : RgAllocContract) :
+    hiargs.suggest_multiline msg ⦃ (result : String) =>
+      result =
+        if strContainsPure msg "the literal" && strContainsPure msg "not allowed"
+        then msg ++ multilineBanner
+        else msg ⦄ := by
   sorry
 
 /-- **Spec theorem for `rg::flags::hiargs::format_suggest_text`**
 
-Appends the `--text` suggestion banner to `msg`.
-Claim: `conditional` on `h_std`. -/
+Returns `str ++ textBanner` for valid UTF-8 `msg` whose concatenated byte
+length fits within `isize::MAX`.
+Claim: `conditional` on `h_utf8`, `h_fit`, and `h_alloc`. -/
 @[step]
-theorem hiargs.format_suggest_text_spec (msg : Str) (h_std : RgStdExtContract) :
-    hiargs.format_suggest_text msg ⦃ (_ : String) => True ⦄ := by
+theorem hiargs.format_suggest_text_spec (msg : Str) (str : String)
+    (h_utf8 : ValidUtf8 msg str)
+    (h_fit : StringFitsIsize (str ++ textBanner))
+    (h_alloc : RgAllocContract) :
+    hiargs.format_suggest_text msg ⦃ (result : String) =>
+      result = str ++ textBanner ⦄ := by
   sorry
 
 /-- **Spec theorem for `rg::flags::hiargs::suggest_text`**
 
-Appends the `--text` hint when `contains_banned_nul_msg` holds; otherwise
-returns `msg` unchanged.
-Claim: `conditional` on `h_flags` and `h_std`. -/
+Appends `textBanner` iff `contains_banned_nul_msg` returns `true` on `msg`'s
+dereferenced `Str`; otherwise returns `msg` unchanged.
+Claim: `conditional` on `h_fit`, `h_out`, `h_nul`, and `h_alloc`. -/
 @[step]
 theorem hiargs.suggest_text_spec (msg : String)
-    (h_flags : RgFlagsOpaqueContract) (h_std : RgStdExtContract) :
-    hiargs.suggest_text msg ⦃ (_ : String) => True ⦄ := by
+    (h_fit : StringFitsUsize msg)
+    (h_out : StringFitsIsize (msg ++ textBanner))
+    (h_nul : RgContainsBannedNulContract)
+    (h_alloc : RgAllocContract) :
+    hiargs.suggest_text msg ⦃ (result : String) =>
+      ∀ s : Str, rgStrDeref msg ⦃ (s' : Str) => s' = s ⦄ →
+        result = if containsBannedNulView s then msg ++ textBanner else msg ⦄ := by
   sorry
 
 -- ============================================================================
@@ -253,7 +388,12 @@ theorem hiargs.suggest_text_spec (msg : String)
 
 /-- **Spec theorem for `Mode::update`**
 
-Replaces the current mode with `newMode`.
+Replaces the current mode with `newMode` across all arms.
+Note (upstream doc-vs-code quirk): the upstream Rust doc comment states that a
+search mode does not override a non-search mode (`--files -l`), whereas the
+upstream Rust implementation re-matches `self` in the non-search arm and
+unconditionally returns `newMode`; this theorem specifies the exact upstream
+implementation behavior.
 Claim: `exact`. -/
 @[step]
 theorem lowargs.Mode.update_spec (self newMode : Mode) :
@@ -272,44 +412,33 @@ theorem lowargs.ColorChoice.to_termcolor_spec (self : ColorChoice) :
 
 /-- **Spec theorem for `ContextMode::set_before`**
 
-Sets `before := some lines`, transitioning `Passthru` into `Limited`.
+Updates `before := some lines` via `contextModeUpdate` (transitioning
+`Passthru` into `Limited` with empty remaining fields).
 Claim: `exact`. -/
 @[step]
 theorem lowargs.ContextMode.set_before_spec (self : ContextMode) (lines : Usize) :
     ContextMode.set_before self lines ⦃ (result : ContextMode) =>
-      match self with
-      | .Passthru =>
-        result = .Limited { before := some lines, after := none, both := none }
-      | .Limited cml =>
-        result = .Limited { cml with before := some lines } ⦄ := by
+      result = contextModeUpdate (fun c => { c with before := some lines }) self ⦄ := by
   sorry
 
 /-- **Spec theorem for `ContextMode::set_after`**
 
-Sets `after := some lines`, transitioning `Passthru` into `Limited`.
+Updates `after := some lines` via `contextModeUpdate`.
 Claim: `exact`. -/
 @[step]
 theorem lowargs.ContextMode.set_after_spec (self : ContextMode) (lines : Usize) :
     ContextMode.set_after self lines ⦃ (result : ContextMode) =>
-      match self with
-      | .Passthru =>
-        result = .Limited { before := none, after := some lines, both := none }
-      | .Limited cml =>
-        result = .Limited { cml with after := some lines } ⦄ := by
+      result = contextModeUpdate (fun c => { c with after := some lines }) self ⦄ := by
   sorry
 
 /-- **Spec theorem for `ContextMode::set_both`**
 
-Sets `both := some lines`, transitioning `Passthru` into `Limited`.
+Updates `both := some lines` via `contextModeUpdate`.
 Claim: `exact`. -/
 @[step]
 theorem lowargs.ContextMode.set_both_spec (self : ContextMode) (lines : Usize) :
     ContextMode.set_both self lines ⦃ (result : ContextMode) =>
-      match self with
-      | .Passthru =>
-        result = .Limited { before := none, after := none, both := some lines }
-      | .Limited cml =>
-        result = .Limited { cml with both := some lines } ⦄ := by
+      result = contextModeUpdate (fun c => { c with both := some lines }) self ⦄ := by
   sorry
 
 /-- **Spec theorem for `ContextModeLimited::get`**
@@ -324,26 +453,32 @@ theorem lowargs.ContextModeLimited.get_spec (self : ContextModeLimited) :
 
 /-- **Spec theorem for `ContextSeparator::default`**
 
-Returns `some b` where `b` is `BString::from("--")`.
-Claim: `conditional` on `h_std`. -/
+Returns `some b` whose byte content (`bstrBytesOf b`) is exactly `"--"`.
+Claim: `conditional` on `h_bstr` (`BString::from<&str>`). -/
 @[step]
-theorem lowargs.ContextSeparator.default_spec (h_std : RgStdExtContract) :
-    ctxSepDefault ⦃ (result : ContextSeparator) => result.isSome = true ⦄ := by
+theorem lowargs.ContextSeparator.default_spec (h_bstr : RgBstrContract) :
+    ctxSepDefault ⦃ (result : ContextSeparator) =>
+      ∃ b : OwnedBString, result = some b ∧
+        bstrBytesOf b = some (stringBytes "--") ⦄ := by
   sorry
 
 /-- **Spec theorem for `ContextSeparator::new`**
 
-Validates UTF-8 on `os`, unescapes bytes, and wraps in `Ok (some b)`; returns
-`Err` on non-UTF-8 `os`.
-Claim: `conditional` on `h_flags` and `h_std`. -/
+Validates UTF-8 on `os`, unescapes bytes, and wraps the decoded `BString` in
+`Ok (some b)` matching `sepFromOsStrPost`; returns `Err _` on non-UTF-8 `os`.
+Claim: `conditional` on `h_std`, `h_bail`, `h_unesc`, and `h_bstr`. -/
 @[step]
 theorem lowargs.ContextSeparator.new_spec (os : OsStrTy)
-    (h_flags : RgFlagsOpaqueContract) (h_std : RgStdExtContract) :
+    (h_std : RgStdContract)
+    (h_bail : RgBailUtf8SepContract)
+    (h_unesc : RgUnescapeBytesContract)
+    (h_bstr : RgBstrContract) :
     ContextSeparator.new os
-      ⦃ (res : core.result.Result ContextSeparator AnyhowErr) =>
-        match res with
-        | .Ok cs => cs.isSome = true
-        | .Err _ => True ⦄ := by
+      ⦃ (res : CoreResult ContextSeparator AnyhowErr) =>
+        match osStrToStrView os, res with
+        | some s, .Ok (some b) => bstrBytesOf b = some (unescapeBytesView s)
+        | none, .Err _ => True
+        | _, _ => False ⦄ := by
   sorry
 
 /-- **Spec theorem for `ContextSeparator::disabled`**
@@ -358,124 +493,147 @@ theorem lowargs.ContextSeparator.disabled_spec :
 
 /-- **Spec theorem for `ContextSeparator::into_bytes`**
 
-Returns `none` when disabled (`self = none`), and `some bytes` when enabled.
-Claim: `conditional` on `h_std`. -/
+Returns `none` when disabled (`self = none`), and `some v` with exact
+byte-for-byte recovery (`bstrBytesOf b = some v.val`) when `self = some b`
+(including empty enabled separators).
+Claim: `conditional` on `h_alloc` (`Vec<u8>::from(BString)`). -/
 @[step]
 theorem lowargs.ContextSeparator.into_bytes_spec (self : ContextSeparator)
-    (h_std : RgStdExtContract) :
+    (h_alloc : RgAllocContract) :
     ContextSeparator.into_bytes self ⦃ (result : Option (alloc.vec.Vec U8)) =>
-      result.isSome = self.isSome ⦄ := by
+      match self, result with
+      | none, none => True
+      | some b, some v => bstrBytesOf b = some v.val
+      | _, _ => False ⦄ := by
   sorry
 
 /-- **Spec theorem for `FieldContextSeparator::default`**
 
-Returns `BString::from("-")`.
-Claim: `conditional` on `h_std`. -/
+Converts `"-"` to a `BString` with exact bytes `stringBytes "-"`.
+Claim: `conditional`, `opaque-passthrough` (opaque callee:
+`bstr::bstring::BString::from<&str>`; assumed contract: `RgBstrContract`). -/
 @[step]
-theorem lowargs.FieldContextSeparator.default_spec (h_std : RgStdExtContract) :
-    fieldCtxSepDefault ⦃ (_ : FieldContextSeparator) => True ⦄ := by
+theorem lowargs.FieldContextSeparator.default_spec (h_bstr : RgBstrContract) :
+    fieldCtxSepDefault ⦃ (result : FieldContextSeparator) =>
+      bstrBytesOf result = some (stringBytes "-") ⦄ := by
   sorry
 
 /-- **Spec theorem for `FieldContextSeparator::new`**
 
-Validates UTF-8 on `os` and unescapes bytes into a `FieldContextSeparator`.
-Claim: `conditional` on `h_flags` and `h_std`. -/
+Validates UTF-8 on `os` and unescapes bytes into a `FieldContextSeparator`
+satisfying `sepFromOsStrPost`.
+Claim: `conditional` on `h_std`, `h_bail`, `h_unesc`, and `h_bstr`. -/
 @[step]
 theorem lowargs.FieldContextSeparator.new_spec (os : OsStrTy)
-    (h_flags : RgFlagsOpaqueContract) (h_std : RgStdExtContract) :
+    (h_std : RgStdContract)
+    (h_bail : RgBailUtf8SepContract)
+    (h_unesc : RgUnescapeBytesContract)
+    (h_bstr : RgBstrContract) :
     FieldContextSeparator.new os
-      ⦃ (_ : core.result.Result FieldContextSeparator AnyhowErr) => True ⦄ := by
+      ⦃ (res : CoreResult FieldContextSeparator AnyhowErr) =>
+        sepFromOsStrPost os res ⦄ := by
   sorry
 
 /-- **Spec theorem for `FieldContextSeparator::into_bytes`**
 
-Converts the inner `BString` into a `Vec U8`.
-Claim: `conditional` on `h_std`. -/
+Recovers the exact byte vector of `self` via `Vec<u8>::from(BString)`.
+Claim: `conditional`, `opaque-passthrough` (opaque callee:
+`alloc::vec::Vec<u8>::from<BString>`; assumed contract: `RgAllocContract`). -/
 @[step]
 theorem lowargs.FieldContextSeparator.into_bytes_spec
-    (self : FieldContextSeparator) (h_std : RgStdExtContract) :
-    FieldContextSeparator.into_bytes self ⦃ (_ : alloc.vec.Vec U8) => True ⦄ := by
+    (self : FieldContextSeparator) (h_alloc : RgAllocContract) :
+    FieldContextSeparator.into_bytes self ⦃ (result : alloc.vec.Vec U8) =>
+      bstrBytesOf self = some result.val ⦄ := by
   sorry
 
 /-- **Spec theorem for `FieldMatchSeparator::default`**
 
-Returns `BString::from(":")`.
-Claim: `conditional` on `h_std`. -/
+Converts `":"` to a `BString` with exact bytes `stringBytes ":"`.
+Claim: `conditional`, `opaque-passthrough` (opaque callee:
+`bstr::bstring::BString::from<&str>`; assumed contract: `RgBstrContract`). -/
 @[step]
-theorem lowargs.FieldMatchSeparator.default_spec (h_std : RgStdExtContract) :
-    fieldMatchSepDefault ⦃ (_ : FieldMatchSeparator) => True ⦄ := by
+theorem lowargs.FieldMatchSeparator.default_spec (h_bstr : RgBstrContract) :
+    fieldMatchSepDefault ⦃ (result : FieldMatchSeparator) =>
+      bstrBytesOf result = some (stringBytes ":") ⦄ := by
   sorry
 
 /-- **Spec theorem for `FieldMatchSeparator::new`**
 
-Validates UTF-8 on `os` and unescapes bytes into a `FieldMatchSeparator`.
-Claim: `conditional` on `h_flags` and `h_std`. -/
+Validates UTF-8 on `os` and unescapes bytes into a `FieldMatchSeparator`
+satisfying `sepFromOsStrPost`.
+Claim: `conditional` on `h_std`, `h_bail`, `h_unesc`, and `h_bstr`. -/
 @[step]
 theorem lowargs.FieldMatchSeparator.new_spec (os : OsStrTy)
-    (h_flags : RgFlagsOpaqueContract) (h_std : RgStdExtContract) :
+    (h_std : RgStdContract)
+    (h_bail : RgBailUtf8SepContract)
+    (h_unesc : RgUnescapeBytesContract)
+    (h_bstr : RgBstrContract) :
     FieldMatchSeparator.new os
-      ⦃ (_ : core.result.Result FieldMatchSeparator AnyhowErr) => True ⦄ := by
+      ⦃ (res : CoreResult FieldMatchSeparator AnyhowErr) =>
+        sepFromOsStrPost os res ⦄ := by
   sorry
 
 /-- **Spec theorem for `FieldMatchSeparator::into_bytes`**
 
-Converts the inner `BString` into a `Vec U8`.
-Claim: `conditional` on `h_std`. -/
+Recovers the exact byte vector of `self` via `Vec<u8>::from(BString)`.
+Claim: `conditional`, `opaque-passthrough` (opaque callee:
+`alloc::vec::Vec<u8>::from<BString>`; assumed contract: `RgAllocContract`). -/
 @[step]
 theorem lowargs.FieldMatchSeparator.into_bytes_spec
-    (self : FieldMatchSeparator) (h_std : RgStdExtContract) :
-    FieldMatchSeparator.into_bytes self ⦃ (_ : alloc.vec.Vec U8) => True ⦄ := by
+    (self : FieldMatchSeparator) (h_alloc : RgAllocContract) :
+    FieldMatchSeparator.into_bytes self ⦃ (result : alloc.vec.Vec U8) =>
+      bstrBytesOf self = some result.val ⦄ := by
   sorry
 
 /-- **Spec theorem for `InputSource::is_stdin`**
 
-Checks whether the input source denotes `"-"` across all three variants.
+Returns `inputSourceIsStdin self` (true iff the positional `OsString` or
+line/NUL-terminated `PathBuf` equals `"-"`).
 Claim: `conditional` on `h_std`. -/
 @[step]
 theorem lowargs.InputSource.is_stdin_spec (self : InputSource)
-    (h_std : RgStdExtContract) :
-    InputSource.is_stdin self ⦃ (_ : Bool) => True ⦄ := by
+    (h_std : RgStdContract) :
+    InputSource.is_stdin self ⦃ (result : Bool) =>
+      result = inputSourceIsStdin self ⦄ := by
   sorry
 
 /-- **Spec theorem for `InputSource::flag`**
 
-Returns `none` for `PositionalArgument`, `some "--in"` for `LineTerminated`,
-and `some "--in0"` for `NulTerminated`.
+Returns `inputSourceFlag self` (`none`, `some "--in"`, or `some "--in0"`).
 Claim: `exact`. -/
 @[step]
 theorem lowargs.InputSource.flag_spec (self : InputSource) :
     InputSource.flag self ⦃ (result : Option Str) =>
-      match self with
-      | .PositionalArgument _ => result = none
-      | .LineTerminated _ => result = some (toStr "--in")
-      | .NulTerminated _ => result = some (toStr "--in0") ⦄ := by
+      result = inputSourceFlag self ⦄ := by
   sorry
 
 /-- **Spec theorem for `InputSource::is_optional_flag`**
 
-Returns `false` for `PositionalArgument` and `true` for `--in` / `--in0`.
+Returns `(inputSourceFlag self).isSome` (`false` for `PositionalArgument`,
+`true` for `--in` and `--in0`).
 Claim: `exact`. -/
 @[step]
 theorem lowargs.InputSource.is_optional_flag_spec (self : InputSource) :
     InputSource.is_optional_flag self ⦃ (result : Bool) =>
-      match self with
-      | .PositionalArgument _ => result = false
-      | .LineTerminated _ | .NulTerminated _ => result = true ⦄ := by
+      result = (inputSourceFlag self).isSome ⦄ := by
   sorry
 
 /-- **Spec theorem for `SortMode::supported`**
 
-Always returns `Ok ()` for `SortModeKind::Path`; probes `current_exe` metadata
-timestamps for `LastModified`, `LastAccessed`, and `Created`.
-Claim: `conditional` on `h_flags` and `h_std`. -/
+Independent of `self.reverse`: returns `Ok ()` iff `sortProbeSucceeds self.kind`
+holds (always true for `SortModeKind::Path`, and true for `LastModified` /
+`LastAccessed` / `Created` iff `current_exe`, `Path::metadata`, and the
+respective timestamp query all succeed), and `Err _` otherwise.
+Claim: `conditional` on `h_bail`, `h_core`, and `h_std`. -/
 @[step]
 theorem lowargs.SortMode.supported_spec (self : SortMode)
-    (h_flags : RgFlagsOpaqueContract) (h_std : RgStdExtContract) :
+    (h_bail : RgBailSortErrContract)
+    (h_core : RgCoreContract)
+    (h_std : RgStdContract) :
     SortMode.supported self
-      ⦃ (res : core.result.Result Unit AnyhowErr) =>
-        match self.kind with
-        | .Path => res = .Ok ()
-        | _ => True ⦄ := by
+      ⦃ (res : CoreResult Unit AnyhowErr) =>
+        if sortProbeSucceeds self.kind then res = .Ok ()
+        else match res with | .Err _ => True | .Ok _ => False ⦄ := by
   sorry
 
 end rg.flags

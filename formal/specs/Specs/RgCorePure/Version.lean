@@ -1,41 +1,32 @@
 import Proofs.RgCorePure.Version
 
+/-!
+# Public Spec Recalls for `rg::flags::doc::version`
+
+Six `format!`-dependent version functions (`generate_digits`, `generate_short`,
+`features`, `compile_cpu_features`, `runtime_cpu_features`, `generate_long`)
+are deferred due to Aeneas `core::fmt::Arguments → Unit` erasure.
+-/
+
 open Aeneas Aeneas.Std Result
 open rg rg.flags.doc.version
 open Specs.Defs.RgCorePure
 
-namespace rg.flags.doc.version
+namespace Specs.RgCorePure.Version
 
 recall sign_spec (enabled : Bool) :
     sign enabled ⦃ (result : Str) =>
       result = if enabled then toStr "+" else toStr "-" ⦄
 
-recall join_comma_spec (xs : Slice String) (h_std : RgStdExtContract) :
+recall join_comma_spec (xs : Slice String)
+    (h_elem : ∀ s ∈ xs.val, StringFitsUsize s)
+    (h_out : StringFitsIsize (joinCommaModel xs.val))
+    (h_alloc : RgAllocContract) :
     join_comma xs ⦃ (result : String) =>
       result = joinCommaModel xs.val ⦄
 
-recall generate_digits_spec (h_std : RgStdExtContract) :
-    generate_digits ⦃ (_ : String) => True ⦄
+recall generate_pcre2_spec (h_alloc : RgAllocContract) :
+    generate_pcre2 ⦃ (out : String) (avail : Bool) =>
+      out = pcre2UnavailableMsg ∧ avail = false ⦄
 
-recall generate_short_spec (h_std : RgStdExtContract) :
-    generate_short ⦃ (_ : String) => True ⦄
-
-recall features_spec (h_std : RgStdExtContract) :
-    features ⦃ (result : alloc.vec.Vec String) =>
-      result.val.length = 1 ⦄
-
-recall compile_cpu_features_spec (h_std : RgStdExtContract) :
-    compile_cpu_features ⦃ (result : alloc.vec.Vec String) =>
-      result.val.length = 1 ⦄
-
-recall runtime_cpu_features_spec (h_std : RgStdExtContract) :
-    runtime_cpu_features ⦃ (result : alloc.vec.Vec String) =>
-      result.val.length = 1 ⦄
-
-recall generate_pcre2_spec (h_std : RgStdExtContract) :
-    generate_pcre2 ⦃ (_ : String) (avail : Bool) => avail = false ⦄
-
-recall generate_long_spec (h_std : RgStdExtContract) :
-    generate_long ⦃ (_ : String) => True ⦄
-
-end rg.flags.doc.version
+end Specs.RgCorePure.Version

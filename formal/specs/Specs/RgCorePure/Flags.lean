@@ -1,116 +1,214 @@
 import Proofs.RgCorePure.Flags
 
 open Aeneas Aeneas.Std Result
-open rg rg.flags.config rg.flags.defs.convert rg.flags.hiargs rg.flags.lowargs
+open rg rg.flags rg.flags.config rg.flags.defs rg.flags.defs.convert
+open rg.flags.hiargs rg.flags.lowargs
 open core.convert
 open Specs.Defs.RgCorePure
 
-namespace rg.flags
+namespace Specs.RgCorePure.Flags
 
 recall config.parse_line_spec (line_number : I32) (line : Slice U8)
     (args : alloc.vec.Vec OsStringTy) (errs : alloc.vec.Vec AnyhowErr)
-    (h_cfg : RgConfigOpaqueContract) (h_std : RgStdExtContract)
-    (h_args : args.val.length < Usize.max) (h_errs : errs.val.length < Usize.max) :
+    (h_args : VecPushFitsIsize args 24)
+    (h_errs : VecPushFitsIsize errs 16)
+    (h_trim : RgTrimBytesContract)
+    (h_b2os : RgBytesToOsStrContract)
+    (h_err : RgErrLineContract)
+    (h_std : RgStdContract) :
     config.parse_line line_number line args errs
       ⦃ (args' : alloc.vec.Vec OsStringTy) (errs' : alloc.vec.Vec AnyhowErr) =>
-        args'.val.length + errs'.val.length ≤ args.val.length + errs.val.length + 1 ∧
-        args.val.length ≤ args'.val.length ∧
-        errs.val.length ≤ errs'.val.length ⦄
+        let trimmed := trimAsciiBytes line.val
+        if trimmed.isEmpty || trimmed.head? == some 35#u8 then
+          args' = args ∧ errs' = errs
+        else
+          ∃ sl : Slice U8, trimmedSliceView line = some sl ∧ sl.val = trimmed ∧
+            match bytesToOsStrView sl with
+            | some (.Ok osstr) =>
+              ∃ os : OsStringTy, osStrToOsStringView osstr = some os ∧
+                args'.val = args.val ++ [os] ∧ errs' = errs
+            | some (.Err uerr) =>
+              ∃ e : AnyhowErr, errLineView line_number uerr = some e ∧
+                args' = args ∧ errs'.val = errs.val ++ [e]
+            | none => False ⦄
 
 recall config.parse_reader_spec {R : Type _} (readInst : IoRead R) (rdr : R)
-    (h_read : ∀ (br : BufRdr R) (a : alloc.vec.Vec OsStringTy)
-      (e : alloc.vec.Vec AnyhowErr),
-      config.read_config_lines readInst br a e
-        ⦃ (_ : core.result.Result Unit IoError) (_ : BufRdr R)
-          (_ : alloc.vec.Vec OsStringTy) (_ : alloc.vec.Vec AnyhowErr) => True ⦄)
-    (h_std : RgStdExtContract) :
+    (h_bounded : readerIsBounded readInst rdr)
+    (h_read : RgReadConfigLinesContract)
+    (h_alloc : RgAllocContract)
+    (h_anyhow : RgAnyhowContract) :
     config.parse_reader readInst rdr
-      ⦃ (_ : core.result.Result
-          (alloc.vec.Vec OsStringTy × alloc.vec.Vec AnyhowErr) AnyhowErr) => True ⦄
+      ⦃ (res : CoreResult
+          (alloc.vec.Vec OsStringTy × alloc.vec.Vec AnyhowErr) AnyhowErr) =>
+        match parseReaderOutcome readInst rdr, res with
+        | some (.Ok (), outArgs, outErrs), .Ok (a, e) =>
+          a = outArgs ∧ e = outErrs
+        | some (.Err _, _, _), .Err _ => True
+        | _, _ => False ⦄
 
 recall config.parse_spec {P : Type _} (asRefInst : AsRef P FsPath) (path : P)
     (h_asref : asRefInst.as_ref path ⦃ (_ : FsPath) => True ⦄)
-    (h_cfg : RgConfigOpaqueContract) (h_std : RgStdExtContract)
-    (h_read : ∀ (br : BufRdr FsFile) (a : alloc.vec.Vec OsStringTy)
-      (e : alloc.vec.Vec AnyhowErr),
-      config.read_config_lines fileReadInst br a e
-        ⦃ (_ : core.result.Result Unit IoError) (_ : BufRdr FsFile)
-          (_ : alloc.vec.Vec OsStringTy) (_ : alloc.vec.Vec AnyhowErr) => True ⦄) :
+    (h_file : ∀ p : FsPath, asRefInst.as_ref path ⦃ (p' : FsPath) => p' = p ⦄ →
+      fileReaderIsBounded p)
+    (h_open_err : RgErrOpenFileContract)
+    (h_read : RgReadConfigLinesContract)
+    (h_alloc : RgAllocContract)
+    (h_anyhow : RgAnyhowContract)
+    (h_std : RgStdContract) :
     config.parse asRefInst path
-      ⦃ (_ : core.result.Result
-          (alloc.vec.Vec OsStringTy × alloc.vec.Vec AnyhowErr) AnyhowErr) => True ⦄
+      ⦃ (res : CoreResult
+          (alloc.vec.Vec OsStringTy × alloc.vec.Vec AnyhowErr) AnyhowErr) =>
+        ∀ p : FsPath, asRefInst.as_ref path ⦃ (p' : FsPath) => p' = p ⦄ →
+          match parseFileOutcome p, res with
+          | some (.Ok (a, e)), .Ok (a', e') => a' = a ∧ e' = e
+          | some (.Err ()), .Err _ => True
+          | _, _ => False ⦄
 
 recall config.args_spec
-    (h_cfg : RgConfigOpaqueContract) (h_std : RgStdExtContract)
-    (h_read : ∀ (br : BufRdr FsFile) (a : alloc.vec.Vec OsStringTy)
-      (e : alloc.vec.Vec AnyhowErr),
-      config.read_config_lines fileReadInst br a e
-        ⦃ (_ : core.result.Result Unit IoError) (_ : BufRdr FsFile)
-          (_ : alloc.vec.Vec OsStringTy) (_ : alloc.vec.Vec AnyhowErr) => True ⦄) :
-    config.args ⦃ (_ : alloc.vec.Vec OsStringTy) => True ⦄
+    (h_env : configEnvFileBounded)
+    (h_open_err : RgErrOpenFileContract)
+    (h_read : RgReadConfigLinesContract)
+    (h_log_none : RgLogNoConfigEnvContract)
+    (h_log_loaded : RgLogLoadedArgsContract)
+    (h_emit_read : RgEmitReadErrContract)
+    (h_emit_parse : RgEmitParseErrContract)
+    (h_alloc : RgAllocContract)
+    (h_anyhow : RgAnyhowContract)
+    (h_shared : RgSharedAsRefContract)
+    (h_std : RgStdContract) :
+    config.args ⦃ (result : alloc.vec.Vec OsStringTy) =>
+      result = configArgsExpected ⦄
 
-recall defs.convert.str_spec (v : OsStrTy)
-    (h_flags : RgFlagsOpaqueContract) (h_std : RgStdExtContract) :
+recall convert.str_spec (v : OsStrTy)
+    (h_err : RgErrMsgContract) (h_std : RgStdContract) :
     defs.convert.str v
-      ⦃ (res : core.result.Result Str AnyhowErr) =>
-        match res with
-        | .Ok _ => True
-        | .Err _ => True ⦄
+      ⦃ (res : CoreResult Str AnyhowErr) =>
+        match osStrToStrView v, res with
+        | some s, .Ok s' => s' = s
+        | none, .Err _ => True
+        | _, _ => False ⦄
 
-recall defs.convert.string_spec (v : OsStringTy)
-    (h_flags : RgFlagsOpaqueContract) (h_std : RgStdExtContract) :
+recall convert.string_spec (v : OsStringTy)
+    (h_err : RgErrMsgContract) (h_std : RgStdContract) :
     defs.convert.string v
-      ⦃ (res : core.result.Result String AnyhowErr) =>
-        match res with
-        | .Ok _ => True
-        | .Err _ => True ⦄
+      ⦃ (res : CoreResult String AnyhowErr) =>
+        match osStringIntoStrView v, res with
+        | some s, .Ok s' => s' = s
+        | none, .Err _ => True
+        | _, _ => False ⦄
 
-recall defs.convert.usize_spec (v : OsStrTy)
-    (h_flags : RgFlagsOpaqueContract) (h_std : RgStdExtContract) :
+recall convert.usize_spec (v : OsStrTy)
+    (h_err : RgErrMsgContract) (h_std : RgStdContract)
+    (h_core : RgCoreContract) (h_anyhow : RgAnyhowContract)
+    (h_usize : RgUsizeContract) :
     defs.convert.usize v
-      ⦃ (_ : core.result.Result Usize AnyhowErr) => True ⦄
+      ⦃ (res : CoreResult Usize AnyhowErr) =>
+        match osStrToStrView v with
+        | none => match res with | .Err _ => True | .Ok _ => False
+        | some s =>
+          match parseDecimalBytes s.val, res with
+          | some n, .Ok u => n ≤ Usize.max ∧ u.val = n
+          | some n, .Err _ => n > Usize.max
+          | none, .Err _ => True
+          | _, _ => False ⦄
 
-recall defs.convert.u64_spec (v : OsStrTy)
-    (h_flags : RgFlagsOpaqueContract) (h_std : RgStdExtContract) :
+recall convert.u64_spec (v : OsStrTy)
+    (h_err : RgErrMsgContract) (h_std : RgStdContract)
+    (h_core : RgCoreContract) (h_anyhow : RgAnyhowContract)
+    (h_u64 : RgU64Contract) :
     defs.convert.u64 v
-      ⦃ (_ : core.result.Result U64 AnyhowErr) => True ⦄
+      ⦃ (res : CoreResult U64 AnyhowErr) =>
+        match osStrToStrView v with
+        | none => match res with | .Err _ => True | .Ok _ => False
+        | some s =>
+          match parseDecimalBytes s.val, res with
+          | some n, .Ok u => n ≤ U64.max ∧ u.val = n
+          | some n, .Err _ => n > U64.max
+          | none, .Err _ => True
+          | _, _ => False ⦄
 
-recall defs.convert.human_readable_u64_spec (v : OsStrTy)
-    (h_flags : RgFlagsOpaqueContract) (h_std : RgStdExtContract) :
+recall convert.human_readable_u64_spec (v : OsStrTy)
+    (h_err : RgErrMsgContract) (h_std : RgStdContract)
+    (h_anyhow : RgAnyhowContract) (h_cli : RgGrepCliContract) :
     defs.convert.human_readable_u64 v
-      ⦃ (_ : core.result.Result U64 AnyhowErr) => True ⦄
+      ⦃ (res : CoreResult U64 AnyhowErr) =>
+        match osStrToStrView v with
+        | none => match res with | .Err _ => True | .Ok _ => False
+        | some s =>
+          match parseHumanSizePure s.val, res with
+          | some n, .Ok u => n ≤ U64.max ∧ u.val = n
+          | none, .Err _ => True
+          | _, _ => False ⦄
 
-recall defs.convert.human_readable_usize_spec (v : OsStrTy)
-    (h_flags : RgFlagsOpaqueContract) (h_std : RgStdExtContract) :
+recall convert.human_readable_usize_spec (v : OsStrTy)
+    (h_err : RgErrMsgContract) (h_std : RgStdContract)
+    (h_anyhow : RgAnyhowContract) (h_cli : RgGrepCliContract)
+    (h_usize : RgUsizeContract) :
     defs.convert.human_readable_usize v
-      ⦃ (_ : core.result.Result Usize AnyhowErr) => True ⦄
+      ⦃ (res : CoreResult Usize AnyhowErr) =>
+        match osStrToStrView v with
+        | none => match res with | .Err _ => True | .Ok _ => False
+        | some s =>
+          match parseHumanSizePure s.val, res with
+          | some n, .Ok u => n ≤ Usize.max ∧ u.val = n
+          | some n, .Err _ => n > Usize.max
+          | none, .Err _ => True
+          | _, _ => False ⦄
 
-recall hiargs.stats_spec (low : LowArgs) (h_std : RgStdExtContract) :
+recall hiargs.stats_spec (low : LowArgs) (h_prn : RgGrepPrinterContract) :
     hiargs.stats low ⦃ (result : Option PrinterStats) =>
-      result.isSome = wantsStats low ⦄
+      if wantsStats low then
+        ∃ s : PrinterStats, freshStatsView = some s ∧ result = some s
+      else
+        result = none ⦄
 
-recall hiargs.format_suggest_pcre2_spec (msg : Str) (h_std : RgStdExtContract) :
-    hiargs.format_suggest_pcre2 msg ⦃ (_ : String) => True ⦄
+recall hiargs.format_suggest_pcre2_spec (msg : Str) (str : String)
+    (h_utf8 : ValidUtf8 msg str)
+    (h_fit : StringFitsIsize (str ++ pcre2Banner))
+    (h_alloc : RgAllocContract) :
+    hiargs.format_suggest_pcre2 msg ⦃ (result : String) =>
+      result = str ++ pcre2Banner ⦄
 
 recall hiargs.suggest_pcre2_spec (msg : Str) :
     hiargs.suggest_pcre2 msg ⦃ (result : Option String) => result = none ⦄
 
-recall hiargs.suggest_other_engine_spec (msg : String) (h_std : RgStdExtContract) :
+recall hiargs.suggest_other_engine_spec (msg : String)
+    (h_fit : StringFitsUsize msg) (h_alloc : RgAllocContract) :
     hiargs.suggest_other_engine msg ⦃ (result : String) => result = msg ⦄
 
-recall hiargs.format_suggest_multiline_spec (msg : Str) (h_std : RgStdExtContract) :
-    hiargs.format_suggest_multiline msg ⦃ (_ : String) => True ⦄
+recall hiargs.format_suggest_multiline_spec (msg : Str) (str : String)
+    (h_utf8 : ValidUtf8 msg str)
+    (h_fit : StringFitsIsize (str ++ multilineBanner))
+    (h_alloc : RgAllocContract) :
+    hiargs.format_suggest_multiline msg ⦃ (result : String) =>
+      result = str ++ multilineBanner ⦄
 
 recall hiargs.suggest_multiline_spec (msg : String)
-    (h_flags : RgFlagsOpaqueContract) (h_std : RgStdExtContract) :
-    hiargs.suggest_multiline msg ⦃ (_ : String) => True ⦄
+    (h_fit : StringFitsUsize msg)
+    (h_out : StringFitsIsize (msg ++ multilineBanner))
+    (h_cont : RgStrContainsContract)
+    (h_alloc : RgAllocContract) :
+    hiargs.suggest_multiline msg ⦃ (result : String) =>
+      result =
+        if strContainsPure msg "the literal" && strContainsPure msg "not allowed"
+        then msg ++ multilineBanner
+        else msg ⦄
 
-recall hiargs.format_suggest_text_spec (msg : Str) (h_std : RgStdExtContract) :
-    hiargs.format_suggest_text msg ⦃ (_ : String) => True ⦄
+recall hiargs.format_suggest_text_spec (msg : Str) (str : String)
+    (h_utf8 : ValidUtf8 msg str)
+    (h_fit : StringFitsIsize (str ++ textBanner))
+    (h_alloc : RgAllocContract) :
+    hiargs.format_suggest_text msg ⦃ (result : String) =>
+      result = str ++ textBanner ⦄
 
 recall hiargs.suggest_text_spec (msg : String)
-    (h_flags : RgFlagsOpaqueContract) (h_std : RgStdExtContract) :
-    hiargs.suggest_text msg ⦃ (_ : String) => True ⦄
+    (h_fit : StringFitsUsize msg)
+    (h_out : StringFitsIsize (msg ++ textBanner))
+    (h_nul : RgContainsBannedNulContract)
+    (h_alloc : RgAllocContract) :
+    hiargs.suggest_text msg ⦃ (result : String) =>
+      ∀ s : Str, rgStrDeref msg ⦃ (s' : Str) => s' = s ⦄ →
+        result = if containsBannedNulView s then msg ++ textBanner else msg ⦄
 
 recall lowargs.Mode.update_spec (self newMode : Mode) :
     Mode.update self newMode ⦃ (result : Mode) => result = newMode ⦄
@@ -119,101 +217,110 @@ recall lowargs.ColorChoice.to_termcolor_spec (self : ColorChoice) :
     ColorChoice.to_termcolor self ⦃ (result : TermColorChoice) =>
       result = colorChoiceToTermcolor self ⦄
 
-recall lowargs.ContextMode.set_before_spec (self : ContextMode) (lines : Usize) :
+recall lowargs.ContextMode.set_before_spec
+    (self : ContextMode) (lines : Usize) :
     ContextMode.set_before self lines ⦃ (result : ContextMode) =>
-      match self with
-      | .Passthru =>
-        result = .Limited { before := some lines, after := none, both := none }
-      | .Limited cml =>
-        result = .Limited { cml with before := some lines } ⦄
+      result = contextModeUpdate (fun c => { c with before := some lines }) self ⦄
 
-recall lowargs.ContextMode.set_after_spec (self : ContextMode) (lines : Usize) :
+recall lowargs.ContextMode.set_after_spec
+    (self : ContextMode) (lines : Usize) :
     ContextMode.set_after self lines ⦃ (result : ContextMode) =>
-      match self with
-      | .Passthru =>
-        result = .Limited { before := none, after := some lines, both := none }
-      | .Limited cml =>
-        result = .Limited { cml with after := some lines } ⦄
+      result = contextModeUpdate (fun c => { c with after := some lines }) self ⦄
 
-recall lowargs.ContextMode.set_both_spec (self : ContextMode) (lines : Usize) :
+recall lowargs.ContextMode.set_both_spec
+    (self : ContextMode) (lines : Usize) :
     ContextMode.set_both self lines ⦃ (result : ContextMode) =>
-      match self with
-      | .Passthru =>
-        result = .Limited { before := none, after := none, both := some lines }
-      | .Limited cml =>
-        result = .Limited { cml with both := some lines } ⦄
+      result = contextModeUpdate (fun c => { c with both := some lines }) self ⦄
 
 recall lowargs.ContextModeLimited.get_spec (self : ContextModeLimited) :
     ContextModeLimited.get self ⦃ (bef : Usize) (aft : Usize) =>
       (bef, aft) = contextModeGet self ⦄
 
-recall lowargs.ContextSeparator.default_spec (h_std : RgStdExtContract) :
-    ctxSepDefault ⦃ (result : ContextSeparator) => result.isSome = true ⦄
+recall lowargs.ContextSeparator.default_spec (h_bstr : RgBstrContract) :
+    ctxSepDefault ⦃ (result : ContextSeparator) =>
+      ∃ b : OwnedBString, result = some b ∧
+        bstrBytesOf b = some (stringBytes "--") ⦄
 
 recall lowargs.ContextSeparator.new_spec (os : OsStrTy)
-    (h_flags : RgFlagsOpaqueContract) (h_std : RgStdExtContract) :
+    (h_std : RgStdContract)
+    (h_bail : RgBailUtf8SepContract)
+    (h_unesc : RgUnescapeBytesContract)
+    (h_bstr : RgBstrContract) :
     ContextSeparator.new os
-      ⦃ (res : core.result.Result ContextSeparator AnyhowErr) =>
-        match res with
-        | .Ok cs => cs.isSome = true
-        | .Err _ => True ⦄
+      ⦃ (res : CoreResult ContextSeparator AnyhowErr) =>
+        match osStrToStrView os, res with
+        | some s, .Ok (some b) => bstrBytesOf b = some (unescapeBytesView s)
+        | none, .Err _ => True
+        | _, _ => False ⦄
 
 recall lowargs.ContextSeparator.disabled_spec :
     ContextSeparator.disabled ⦃ (result : ContextSeparator) =>
       result = none ⦄
 
 recall lowargs.ContextSeparator.into_bytes_spec (self : ContextSeparator)
-    (h_std : RgStdExtContract) :
+    (h_alloc : RgAllocContract) :
     ContextSeparator.into_bytes self ⦃ (result : Option (alloc.vec.Vec U8)) =>
-      result.isSome = self.isSome ⦄
+      match self, result with
+      | none, none => True
+      | some b, some v => bstrBytesOf b = some v.val
+      | _, _ => False ⦄
 
-recall lowargs.FieldContextSeparator.default_spec (h_std : RgStdExtContract) :
-    fieldCtxSepDefault ⦃ (_ : FieldContextSeparator) => True ⦄
+recall lowargs.FieldContextSeparator.default_spec (h_bstr : RgBstrContract) :
+    fieldCtxSepDefault ⦃ (result : FieldContextSeparator) =>
+      bstrBytesOf result = some (stringBytes "-") ⦄
 
 recall lowargs.FieldContextSeparator.new_spec (os : OsStrTy)
-    (h_flags : RgFlagsOpaqueContract) (h_std : RgStdExtContract) :
+    (h_std : RgStdContract)
+    (h_bail : RgBailUtf8SepContract)
+    (h_unesc : RgUnescapeBytesContract)
+    (h_bstr : RgBstrContract) :
     FieldContextSeparator.new os
-      ⦃ (_ : core.result.Result FieldContextSeparator AnyhowErr) => True ⦄
+      ⦃ (res : CoreResult FieldContextSeparator AnyhowErr) =>
+        sepFromOsStrPost os res ⦄
 
 recall lowargs.FieldContextSeparator.into_bytes_spec
-    (self : FieldContextSeparator) (h_std : RgStdExtContract) :
-    FieldContextSeparator.into_bytes self ⦃ (_ : alloc.vec.Vec U8) => True ⦄
+    (self : FieldContextSeparator) (h_alloc : RgAllocContract) :
+    FieldContextSeparator.into_bytes self ⦃ (result : alloc.vec.Vec U8) =>
+      bstrBytesOf self = some result.val ⦄
 
-recall lowargs.FieldMatchSeparator.default_spec (h_std : RgStdExtContract) :
-    fieldMatchSepDefault ⦃ (_ : FieldMatchSeparator) => True ⦄
+recall lowargs.FieldMatchSeparator.default_spec (h_bstr : RgBstrContract) :
+    fieldMatchSepDefault ⦃ (result : FieldMatchSeparator) =>
+      bstrBytesOf result = some (stringBytes ":") ⦄
 
 recall lowargs.FieldMatchSeparator.new_spec (os : OsStrTy)
-    (h_flags : RgFlagsOpaqueContract) (h_std : RgStdExtContract) :
+    (h_std : RgStdContract)
+    (h_bail : RgBailUtf8SepContract)
+    (h_unesc : RgUnescapeBytesContract)
+    (h_bstr : RgBstrContract) :
     FieldMatchSeparator.new os
-      ⦃ (_ : core.result.Result FieldMatchSeparator AnyhowErr) => True ⦄
+      ⦃ (res : CoreResult FieldMatchSeparator AnyhowErr) =>
+        sepFromOsStrPost os res ⦄
 
 recall lowargs.FieldMatchSeparator.into_bytes_spec
-    (self : FieldMatchSeparator) (h_std : RgStdExtContract) :
-    FieldMatchSeparator.into_bytes self ⦃ (_ : alloc.vec.Vec U8) => True ⦄
+    (self : FieldMatchSeparator) (h_alloc : RgAllocContract) :
+    FieldMatchSeparator.into_bytes self ⦃ (result : alloc.vec.Vec U8) =>
+      bstrBytesOf self = some result.val ⦄
 
 recall lowargs.InputSource.is_stdin_spec (self : InputSource)
-    (h_std : RgStdExtContract) :
-    InputSource.is_stdin self ⦃ (_ : Bool) => True ⦄
+    (h_std : RgStdContract) :
+    InputSource.is_stdin self ⦃ (result : Bool) =>
+      result = inputSourceIsStdin self ⦄
 
 recall lowargs.InputSource.flag_spec (self : InputSource) :
     InputSource.flag self ⦃ (result : Option Str) =>
-      match self with
-      | .PositionalArgument _ => result = none
-      | .LineTerminated _ => result = some (toStr "--in")
-      | .NulTerminated _ => result = some (toStr "--in0") ⦄
+      result = inputSourceFlag self ⦄
 
 recall lowargs.InputSource.is_optional_flag_spec (self : InputSource) :
     InputSource.is_optional_flag self ⦃ (result : Bool) =>
-      match self with
-      | .PositionalArgument _ => result = false
-      | .LineTerminated _ | .NulTerminated _ => result = true ⦄
+      result = (inputSourceFlag self).isSome ⦄
 
 recall lowargs.SortMode.supported_spec (self : SortMode)
-    (h_flags : RgFlagsOpaqueContract) (h_std : RgStdExtContract) :
+    (h_bail : RgBailSortErrContract)
+    (h_core : RgCoreContract)
+    (h_std : RgStdContract) :
     SortMode.supported self
-      ⦃ (res : core.result.Result Unit AnyhowErr) =>
-        match self.kind with
-        | .Path => res = .Ok ()
-        | _ => True ⦄
+      ⦃ (res : CoreResult Unit AnyhowErr) =>
+        if sortProbeSucceeds self.kind then res = .Ok ()
+        else match res with | .Err _ => True | .Ok _ => False ⦄
 
-end rg.flags
+end Specs.RgCorePure.Flags
