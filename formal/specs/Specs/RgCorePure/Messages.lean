@@ -10,56 +10,62 @@ deferred due to Aeneas global-mutable-state erasure.
 
 open Aeneas Aeneas.Std Result
 open rg rg.messages
-open Specs.Defs.RgCorePure
+open Specs.PureCodecs Specs.Defs.RgCorePure
 
 namespace Specs.RgCorePure.Messages
 
-recall rg.messages.escape_path_spec (path : FsPath)
-    (h_fit : (replaceControlBytes (pathLossyBytes path)).length ≤ isizeMaxNat)
-    (h_p2b : RgPathToBytesLossyContract)
-    (h_b2p : RgBytesToPathLossyContract)
-    (h_alloc : RgAllocContract)
-    (h_prn : RgGrepPrinterContract) :
+recall rg.messages.escape_path_spec (env : RgEnv) (path : FsPath)
+    (h_rep : (platformLossyBytes env.platform (env.pathBytes path)).length ≤ Usize.max)
+    (h_fit : pathBytesEscapeFits env.platform (env.pathBytes path))
+    (h_lossy : RgPathLossyModel env)
+    (h_ctrl : ReplaceControlsModel rgReplaceControls) :
     escape_path path ⦃ (result : BorrowCow FsPath FsPathBuf) =>
-      escapedPathPost path (pathHasCtrl path) (escapePathOwned path) result ⦄
+      escapedPathPost env path result ⦄
 
-recall rg.messages.stderr_path_spec (path : FsPath)
-    (h_fit : (replaceControlBytes (pathLossyBytes path)).length ≤ isizeMaxNat)
-    (h_p2b : RgPathToBytesLossyContract)
-    (h_b2p : RgBytesToPathLossyContract)
-    (h_alloc : RgAllocContract)
-    (h_prn : RgGrepPrinterContract)
-    (h_std : RgStdContract) :
+recall rg.messages.stderr_path_spec (env : RgEnv) (path : FsPath)
+    (h_rep : env.stderrIsTerm = true →
+      (platformLossyBytes env.platform (env.pathBytes path)).length ≤ Usize.max)
+    (h_fit : env.stderrIsTerm = true →
+      pathBytesEscapeFits env.platform (env.pathBytes path))
+    (h_lossy : RgPathLossyModel env)
+    (h_ctrl : ReplaceControlsModel rgReplaceControls)
+    (h_fs : RgFsEnvSortModel env) :
     stderr_path path ⦃ (result : BorrowCow FsPath FsPathBuf) =>
-      if stderrIsTermView then
-        escapedPathPost path (pathHasCtrl path) (escapePathOwned path) result
+      if env.stderrIsTerm then
+        escapedPathPost env path result
       else
         result = .Borrowed path ⦄
 
-recall rg.messages.escape_error_spec (err : IgnoreErr)
-    (h_depth : errTreeLiveFrames err * 64 ≤ isizeMaxNat)
-    (h_paths : errTreePathsFit err)
-    (h_p2b : RgPathToBytesLossyContract)
-    (h_b2p : RgBytesToPathLossyContract)
-    (h_alloc : RgAllocContract)
-    (h_prn : RgGrepPrinterContract)
-    (h_std : RgStdContract) :
+recall rg.messages.escape_error_spec (env : RgEnv) (err : IgnoreErr)
+    (h_depth : NativeGrowFitsIsize (errTreeMaxStack err) 64)
+    (h_rep : ∀ pb : FsPathBuf,
+      (platformLossyBytes env.platform (env.pathBufBytes pb)).length ≤ Usize.max)
+    (h_paths : errTreePathsFit env err)
+    (h_path : RgPathModel env)
+    (h_lossy : RgPathLossyModel env)
+    (h_pop : VecPopModel (@rgVecPop))
+    (h_ctrl : ReplaceControlsModel rgReplaceControls) :
     escape_error err ⦃ (result : IgnoreErr) =>
-      result = escapeErrorTree escapePathBufView err ⦄
+      escapeErrorTreeRel env err result ⦄
 
 recall rg.messages.escape_error_stack_overflow_spec :
-    ∃ e : Error, escape_error (mkDeepDepthErr (Usize.max + 1)) = fail e
+    escape_error (mkDeepDepthErr (Usize.max + 1)) = fail .maximumSizeExceeded
 
-recall rg.messages.stderr_error_spec (err : IgnoreErr)
-    (h_depth : errTreeLiveFrames err * 64 ≤ isizeMaxNat)
-    (h_paths : errTreePathsFit err)
-    (h_p2b : RgPathToBytesLossyContract)
-    (h_b2p : RgBytesToPathLossyContract)
-    (h_alloc : RgAllocContract)
-    (h_prn : RgGrepPrinterContract)
-    (h_std : RgStdContract) :
+recall rg.messages.stderr_error_spec (env : RgEnv) (err : IgnoreErr)
+    (h_depth : env.stderrIsTerm = true →
+      NativeGrowFitsIsize (errTreeMaxStack err) 64)
+    (h_rep : env.stderrIsTerm = true → ∀ pb : FsPathBuf,
+      (platformLossyBytes env.platform (env.pathBufBytes pb)).length ≤ Usize.max)
+    (h_paths : env.stderrIsTerm = true → errTreePathsFit env err)
+    (h_path : RgPathModel env)
+    (h_lossy : RgPathLossyModel env)
+    (h_pop : VecPopModel (@rgVecPop))
+    (h_ctrl : ReplaceControlsModel rgReplaceControls)
+    (h_fs : RgFsEnvSortModel env) :
     stderr_error err ⦃ (result : IgnoreErr) =>
-      result = if stderrIsTermView then escapeErrorTree escapePathBufView err
-               else err ⦄
+      if env.stderrIsTerm then
+        escapeErrorTreeRel env err result
+      else
+        result = err ⦄
 
 end Specs.RgCorePure.Messages
