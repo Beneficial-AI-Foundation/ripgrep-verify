@@ -329,15 +329,98 @@ def CapturesAtModel {M C E : Type} (inst : Matcher M C E) (self : M)
       | none => True
       | some m => pos ≤ m.start.val ∧ MatchInBounds m haystack.val.length ⦄)
 
-/-- Shared cross-method soundness relation for downstream `Matcher` consumers
-(such as `grep_searcher`) relative to a semantic pattern relation
-`MatchesAt (haystack : List U8) (pos : Nat) (m : Match) : Prop`.
-Enforces:
-1. Earliest valid match selection and absence for `find_at`;
-2. Exact positive and negative `shortest_match_at` agreement (rejecting false
-   positives when `MatchesAt` is empty);
-3. Valid line offsets, confirmed-line truth, and candidate completeness for
-   `find_candidate_line`;
+/-- Line start offset in `hay` containing position `off` with line terminator
+byte `term`: one past the last occurrence of `term` strictly before `off` (or
+`0` if none occurs in `hay.take off`), matching `grep_searcher::lines::locate`. -/
+def locateLineStart (term : U8) (hay : List U8) (off : Nat) : Nat :=
+  let rec go (idx best : Nat) : List U8 → Nat
+    | [] => best
+    | b :: rest => go (idx + 1) (if b = term then idx + 1 else best) rest
+  go 0 0 (hay.take off)
+
+/-- Line end offset (exclusive) in `hay` containing position `off` with line
+terminator byte `term`: one past the first occurrence of `term` at or after
+`off` (or `hay.length` if none occurs in `hay.drop off`), matching
+`grep_searcher::lines::locate`. -/
+def locateLineEnd (term : U8) (hay : List U8) (off : Nat) : Nat :=
+  match findByteIdx term (hay.drop off) with
+  | none => hay.length
+  | some rel => off + rel + 1
+
+/-- Effective single-byte line terminator (`10#u8` LF for `CRLF` or `none`). -/
+def effectiveLineTermByte (lt : Option LineTerminator) : U8 :=
+  match lt with
+  | some (.Byte tb) => tb
+  | some .CRLF => 10#u8
+  | none => 10#u8
+
+/-- Helper: if `hay` has no `term` in `[0, off)` (or `term` does not appear
+anywhere in `hay[..off]`), `locateLineStart term hay off ≤ pos` for every
+`pos` beyond any terminator before `off`; in particular, every byte equal to
+`term` at index `k < off` satisfies `k + 1 ≤ locateLineStart term hay off`,
+and `locateLineStart term hay off ≤ off`. -/
+theorem locateLineStart_le_of_no_term_after (term : U8) (hay : List U8) (off pos : Nat)
+    (hno : ∀ k (hk : k < hay.length), pos ≤ k → k < off → hay[k]'hk ≠ term) :
+    locateLineStart term hay off ≤ pos := by
+  have go_le : ∀ (idx best : Nat) (l : List U8),
+      best ≤ pos →
+      (∀ j (hj : j < l.length), pos ≤ idx + j → l[j]'hj ≠ term) →
+      locateLineStart.go term idx best l ≤ pos := by
+    intro idx best l
+    induction l generalizing idx best with
+    | nil => intro hb _; exact hb
+    | cons b rest ih =>
+      intro hb hall
+      unfold locateLineStart.go
+      apply ih
+      · split
+        · next heq =>
+          by_contra hgt
+          have hge : pos ≤ idx + 0 := by scalar_tac
+          exact hall 0 (Nat.zero_lt_succ _) hge (by simpa using heq)
+        · exact hb
+      · intro j hj hge
+        have hj' : j + 1 < (b :: rest).length := Nat.succ_lt_succ hj
+        have hge' : pos ≤ idx + (j + 1) := by scalar_tac
+        simpa [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using hall (j + 1) hj' hge'
+  unfold locateLineStart
+  apply go_le 0 0 (hay.take off) (Nat.zero_le pos)
+  intro j hj hge
+  have hj_lt_off : j < off := by
+    have hlen : (hay.take off).length ≤ off := List.length_take_le off hay
+    exact Nat.lt_of_lt_of_le hj hlen
+  have hj_lt_hay : j < hay.length := by
+    have hlen : (hay.take off).length ≤ hay.length := List.length_take_le' off hay
+    exact Nat.lt_of_lt_of_le hj hlen
+  rw [List.getElem_take]
+  exact hno j hj_lt_hay (by simpa using hge) hj_lt_off
+
+/-- Helper: `off ≤ locateLineEnd term hay off`. -/
+theorem le_locateLineEnd (term : U8) (hay : List U8) (off : Nat) (hoff : off ≤ hay.length) :
+    off ≤ locateLineEnd term hay off := by
+  unfold locateLineEnd
+  cases findByteIdx term (hay.drop off) with
+  | none => exact hoff
+  | some rel => scalar_tac
+
+/-- Semantic soundness contract for a `Matcher` implementation with respect to a
+pure match specification `MatchesAt hay pos m` (meaning match `m` occurs at or
+after `pos` in `hay`), under line-oriented search applicability:
+1. `find_at` returns the earliest match at or after `pos`, or `Ok none` iff none;
+2. `shortest_match_at` and `shortest_match` return `Ok none` iff no match exists,
+   and on `Ok (some endPos)` locate a valid endpoint `m.start ≤ endPos ≤ m.end`
+   of a match `m` at or after `pos` (preserving shorter endpoints while excluding
+   endpoints before every match);
+3. `find_candidate_line` satisfies the line-oriented no-false-negative invariant
+   under the matcher's effective line terminator `term`:
+   - `Ok none` implies no match anywhere in `haystack`;
+   - `Ok (some (.Confirmed off))` implies `off ≤ hay.length`, there is a match
+     `m` contained in the line `[locateLineStart term hay off, locateLineEnd term hay off)`
+     located by `off`, AND no match exists on any strictly earlier line
+     (`∀ m', MatchesAt hay 0 m' → locateLineStart term hay off ≤ m'.start.val`);
+   - `Ok (some (.Candidate off))` implies `off ≤ hay.length` AND no match exists
+     on any strictly earlier line
+     (`∀ m', MatchesAt hay 0 m' → locateLineStart term hay off ≤ m'.start.val`);
 4. Compatible `new_captures` and group-0 agreement of `captures_at` with
    `find_at` whenever capture groups are supported (`capture_count > 0`);
 5. `non_matching_bytes` exclusion on every matched byte;
@@ -360,16 +443,36 @@ def MatcherSoundnessModel {M C E : Type} (inst : Matcher M C E) (self : M)
       | .Ok none => ∀ m, ¬ MatchesAt haystack.val pos.val m
       | .Ok (some endPos) =>
         pos.val ≤ endPos.val ∧ endPos.val ≤ haystack.val.length ∧
-        (∃ m, MatchesAt haystack.val pos.val m)
+        (∃ m, MatchesAt haystack.val pos.val m ∧
+          m.start.val ≤ endPos.val ∧ endPos.val ≤ m.end.val)
       | .Err _ => True ⦄) ∧
   (∀ (haystack : Slice U8),
-    inst.find_candidate_line self haystack ⦃ (res : core.result.Result (Option LineMatchKind) E) =>
+    inst.shortest_match self haystack ⦃ (res : core.result.Result (Option Usize) E) =>
       match res with
       | .Ok none => ∀ m, ¬ MatchesAt haystack.val 0 m
-      | .Ok (some (.Confirmed off)) =>
-        off.val ≤ haystack.val.length ∧ (∃ m, MatchesAt haystack.val 0 m)
-      | .Ok (some (.Candidate off)) => off.val ≤ haystack.val.length
+      | .Ok (some endPos) =>
+        endPos.val ≤ haystack.val.length ∧
+        (∃ m, MatchesAt haystack.val 0 m ∧
+          m.start.val ≤ endPos.val ∧ endPos.val ≤ m.end.val)
       | .Err _ => True ⦄) ∧
+  (inst.line_terminator self ⦃ (lt : Option LineTerminator) =>
+    let term := effectiveLineTermByte lt
+    ∀ (haystack : Slice U8),
+      inst.find_candidate_line self haystack
+        ⦃ (res : core.result.Result (Option LineMatchKind) E) =>
+        match res with
+        | .Ok none => ∀ m, ¬ MatchesAt haystack.val 0 m
+        | .Ok (some (.Confirmed off)) =>
+          let ls := locateLineStart term haystack.val off.val
+          let le := locateLineEnd term haystack.val off.val
+          off.val ≤ haystack.val.length ∧
+          (∃ m, MatchesAt haystack.val 0 m ∧ ls ≤ m.start.val ∧ m.end.val ≤ le) ∧
+          (∀ m', MatchesAt haystack.val 0 m' → ls ≤ m'.start.val)
+        | .Ok (some (.Candidate off)) =>
+          let ls := locateLineStart term haystack.val off.val
+          off.val ≤ haystack.val.length ∧
+          (∀ m', MatchesAt haystack.val 0 m' → ls ≤ m'.start.val)
+        | .Err _ => True ⦄ ⦄) ∧
   (inst.capture_count self ⦃ (cnt : Usize) =>
     cnt.val > 0 →
     inst.new_captures self ⦃ (nc : core.result.Result C E) =>
@@ -961,19 +1064,28 @@ theorem matcherFindIterAtModel_witness :
 /-- Concrete returning implementation witness for `MatcherCapturesIterAtModel`
 at Rust's actual `E2 := Unit` specialization (delegating to
 `inst.try_captures_iter_at` with an always-`Ok` `Unit`-error wrapper and
-`.unwrap()`), together with a genuinely inhabited non-contradictory capture
-callback invocation on `Option Match` (with a reachable `some m` capture). -/
+`.unwrap()`), together with a genuinely delivering `realCapIterMatcher` on
+`hay = [97, 98]` (`"ab"`) that delivers `some [0, 1)` to a Boolean callback
+(updating `prevEnd` from `0` to `1`) and completes with `(.Ok (), none)`. -/
 theorem matcherCapturesIterAtModel_witness :
     ∃ f, MatcherCapturesIterAtModel f ∧
-      ∃ (hay : Slice U8) (cb : FnMut Nat (Option Match) Bool) (validCap : Option Match),
+      ∃ (mInst : Matcher Unit (Option Match) NoError)
+        (hay : Slice U8) (cb : FnMut Nat (Option Match) Bool),
+        let capFn : Nat → Option Match → core.result.Result Bool NoError × Option Match :=
+          fun pos _ =>
+            match findByteA hay.val pos with
+            | some m => (.Ok true, some m)
+            | none => (.Ok false, none)
+        let cbFn : Nat → Option Match → Bool × Nat :=
+          fun _ c => (true, match c with | some m => m.end.val | none => 0)
         hay.val.length < Usize.max ∧
-        (∃ m, validCap = some m ∧ 0 ≤ m.start.val ∧ MatchInBounds m hay.val.length) ∧
-        TryCapturesIterAtDispatchModel singleByteMatcher () hay 0#usize (fun _ => True)
-          (fun _ c => (.Ok false, c)) id ∧
+        TryCapturesIterAtDispatchModel mInst () hay 0#usize (fun _ => True) capFn id ∧
         CallbackModel cb (fun cursor prevEnd => prevEnd ≤ cursor)
           (fun cursor c m =>
             True ∧ c = some m ∧ cursor ≤ m.start.val ∧ MatchInBounds m hay.val.length)
-          id (fun _ c => (true, match c with | some m => m.end.val | none => 0)) := by
+          id cbFn ∧
+        capturesIterSpec hay.val.length capFn id cbFn none 0 0 none =
+          some (.Ok (), none) := by
   let f : ∀ {M F C E : Type}, Matcher M C E → FnMut F C Bool →
       M → Slice U8 → Usize → C → F → Result (core.result.Result Unit E × C) :=
     fun {M F C E} inst fnInst self haystack pos caps matched => do
@@ -992,6 +1104,15 @@ theorem matcherCapturesIterAtModel_witness :
       | .Err err => ok (.Err err, p.2)
   let hay : Slice U8 := Slice.from [97#u8, 98#u8] (by scalar_tac)
   let m0 : Match := { start := 0#usize, «end» := 1#usize }
+  let realCapIterMatcher : Matcher Unit (Option Match) NoError := {
+    singleByteMatcher with
+    try_captures_iter_at := fun {F E2} fnInst _ _ _ _ matched => do
+      let (res, _) ← fnInst.call_mut matched (some m0)
+      match res with
+      | .Ok true => ok (.Ok (.Ok ()), none)
+      | .Ok false => ok (.Ok (.Ok ()), some m0)
+      | .Err e => ok (.Ok (.Err e), some m0)
+  }
   let cb : FnMut Nat (Option Match) Bool := {
     FnOnceInst := { call_once := fun prevEnd c =>
       match c with
@@ -1002,7 +1123,7 @@ theorem matcherCapturesIterAtModel_witness :
       | some m => if prevEnd ≤ m.start.val then ok (true, m.end.val) else fail .panic
       | none => fail .panic
   }
-  refine ⟨f, ?_, hay, cb, some m0, ?_, ?_, ?_, ?_⟩
+  refine ⟨f, ?_, realCapIterMatcher, hay, cb, ?_, ?_, ?_, ?_⟩
   · intro M F C E inst fnInst CapInv Inv self haystack pos caps matched
       capFn firstMatchFn cbFn expected _ hCapInv hInv hDisp hCb hExp
     dsimp only [f]
@@ -1061,16 +1182,53 @@ theorem matcherCapturesIterAtModel_witness :
         simp only [WP.spec_ok, ← hExp]
   · simp only [hay, Slice.from_val, List.length_cons, List.length_nil]
     scalar_tac
-  · refine ⟨m0, rfl, Nat.zero_le _, ?_⟩
-    simp only [MatchInBounds, MatchValid, m0, hay, Slice.from_val,
-      List.length_cons, List.length_nil]
-    scalar_tac
-  · intro F fnInst Inv caps matched cbFn st caps' _ _ _ hout
-    unfold tryCapturesIterOutcome at hout
-    have hpos : ¬ (0#usize).val > hay.val.length := by simp [hay]
-    simp only [hpos, ↓reduceIte, CapturesIterOutcome.Done.injEq] at hout
-    rcases hout with ⟨rfl, rfl⟩
-    simp [singleByteMatcher]
+  · intro F fnInst Inv caps matched cbFn st caps' _ hInv hCb hout
+    have h1max : 0 + 0 + 1 ≤ Usize.max := by scalar_tac
+    have h0 : findByteA hay.val 0 = some m0 := by
+      simp [findByteA, hay, findByteIdx, h1max, m0]
+    have h1 : findByteA hay.val 1 = none := by
+      simp [findByteA, hay, findByteIdx]
+    have hM0In : MatchInBounds m0 hay.val.length := by
+      simp [MatchInBounds, MatchValid, m0, hay]
+    have hCall := hCb 0 matched (some m0) m0 hInv ⟨trivial, rfl, Nat.zero_le _, hM0In⟩
+    dsimp only [realCapIterMatcher]
+    apply WP.spec_bind hCall
+    rintro ⟨res, st1⟩ ⟨heq, _⟩
+    have hUnf : tryCapturesIterOutcome (E := NoError) (E2 := Unit) hay.val.length
+        (fun pos _ => match findByteA hay.val pos with
+          | some m => (.Ok true, some m)
+          | none => (.Ok false, none))
+        id cbFn caps matched 0 none =
+        match (cbFn matched (some m0)).1 with
+        | .Ok true => .Done (.Ok (.Ok ())) none
+        | .Ok false => .Done (.Ok (.Ok ())) (some m0)
+        | .Err e => .Done (.Ok (.Err e)) (some m0) := by
+      unfold tryCapturesIterOutcome
+      have hle : ¬ (0 > hay.val.length) := by simp [hay]
+      simp only [hle, ↓reduceIte, h0, id_eq]
+      cases hcf : cbFn matched (some m0) with
+      | mk r0 st0 =>
+        cases r0 with
+        | Err e => simp [m0]
+        | Ok b =>
+          cases b with
+          | false => simp [m0]
+          | true =>
+            simp only [m0, UScalar.ofNatCore_val_eq]
+            unfold tryCapturesIterOutcome
+            have hle1 : ¬ (1 > hay.val.length) := by simp [hay]
+            simp [hle1, h1]
+    have h0u : (0#usize).val = 0 := rfl
+    rw [h0u, hUnf] at hout
+    rw [← heq] at hout
+    cases res with
+    | Ok b =>
+      cases b <;> simp only [CapturesIterOutcome.Done.injEq] at hout <;>
+        rcases hout with ⟨rfl, rfl⟩ <;> simp [WP.spec_ok]
+    | Err e =>
+      simp only [CapturesIterOutcome.Done.injEq] at hout
+      rcases hout with ⟨rfl, rfl⟩
+      simp [WP.spec_ok]
   · intro cursor prevEnd c m hInv ⟨_, hc, hle1, _⟩
     subst hc
     have hle : prevEnd ≤ m.start.val := Nat.le_trans hInv hle1
@@ -1080,6 +1238,18 @@ theorem matcherCapturesIterAtModel_witness :
     split
     · scalar_tac
     · exact Nat.le_refl _
+  · have h1max : 0 + 0 + 1 ≤ Usize.max := by scalar_tac
+    have h0 : findByteA hay.val 0 = some m0 := by
+      simp [findByteA, hay, findByteIdx, h1max, m0]
+    have h1 : findByteA hay.val 1 = none := by
+      simp [findByteA, hay, findByteIdx]
+    unfold capturesIterSpec
+    unfold tryCapturesIterOutcome
+    have hle0 : ¬ (0 > hay.val.length) := by simp [hay]
+    have hle1 : ¬ (1 > hay.val.length) := by simp [hay]
+    simp only [hle0, ↓reduceIte, h0, id_eq, m0, UScalar.ofNatCore_val_eq]
+    unfold tryCapturesIterOutcome
+    simp [hle1, h1]
 
 /-- Joint returning witness for `Captures.interpolate` and `Captures.as_match`
 covering ALL shared and local hypotheses simultaneously:
@@ -1192,50 +1362,103 @@ theorem formatBitsetDebugModel_witness :
   ⟨fun _ fm => ok (.Ok (), fm), (0#u64, 0#u64, 0#u64, 0#u64), (), rfl,
     fun _ _ => by simp⟩
 
-/-- Joint returning witness covering ONE concrete non-empty `Matcher`
-(`singleByteMatcher` matching `'a' = 97#u8` with `Option Match` captures)
-together with ALL iteration, callback, capture, and soundness hypotheses:
-1. `FindAtModel`, `CapturesAtModel` (with a capture-buffer invariant `CapInv`
-   that holds on `Ok true` and is intentionally BROKEN on terminal `Ok false`!),
-2. A genuine previous-end slicing `CallbackModel` (`prevEnd ≤ cursor ≤ m.start`,
-   panicking on `m.start < prevEnd`) for BOTH matches and `Option Match` captures,
-3. Non-empty `MatcherSoundnessModel` for `MatchesByteA` (rejecting false-positive
-   `shortest_match_at` and unsafe `find_candidate_line`),
-4. Nontrivial `tryFindIterSpec` (non-empty match + suppressed adjacent empty
-   match + early stop) and post-prefix `MissingGroup0` witness for
-   `tryCapturesIterOutcome` using the same `Option Match` capture type! -/
+/-- Joint returning witness covering ALL distinct iteration, callback, capture,
+and soundness hypothesis sets using the EXACT SAME haystack, matcher, initial
+buffer, invariant, callback, and transition function inside each behavioral law
+and its corresponding outcome equation (plus shared `GrepMatcherCoreOpsModel`):
+1. Normal `try_find_iter_at`: `singleByteMatcher` on `hay = "aba"` with BOTH an
+   always-continuing `cbFind` AND an early-stopping `cbFindStop` (with matching
+   `CallbackModel` AND `tryFindIterSpec = .Ok (.Ok ())` equations);
+2. Normal `try_captures_iter_at`: `singleByteMatcher` on `hay = "aba"` with
+   `CapInv c := c.isSome = true`, initial buffer `some [0, 1)` satisfying
+   `CapInv`, `cbCap` previous-end slicing callback, AND
+   `tryCapturesIterOutcome ... = .Done (.Ok (.Ok ())) none` (showing terminal
+   `Ok false` safely breaks `CapInv` after the final step);
+3. Malformed `try_captures_iter_at` (`MissingGroup0` after continuing prefix):
+   concrete `malformedCapMatcher` on `hay2 = "ab"` with `CapInv := fun _ => True`,
+   initial buffer `none`, matching `CapturesAtModel`, the SAME `cbCap` callback,
+   AND `tryCapturesIterOutcome ... = .MissingGroup0`;
+4. Non-empty `MatcherSoundnessModel` for `singleByteMatcher` / `MatchesByteA`
+   PLUS an explicit two-line negative check confirming `Confirmed 2` and
+   `Candidate 2` on `"a\nb"` (`[97, 10, 98]`) are rejected. -/
 theorem matcherIterationModels_witness :
-    ∃ (hay : Slice U8)
-      (cbFind : FnMut Nat Match (core.result.Result Bool Unit))
-      (cbCap : FnMut Nat (Option Match) (core.result.Result Bool Unit)),
+    ∃ (fLast : Slice U8 → Result (Option U8))
+      (fFromRef : U8 → Result (Slice U8))
+      (fMapOr : ∀ {F : Type}, FnOnce F U8 Bool → Option U8 → Bool → F → Result Bool)
+      (fOptEq : Option Usize → Option Usize → Result Bool)
+      (fFromUtf8 : Slice U8 → Result (core.result.Result Str Unit))
+      (fParseU32 : Str → Result (core.result.Result U32 Unit))
+      (hay hay2 : Slice U8)
+      (cbFind cbFindStop : FnMut Nat Match (core.result.Result Bool Unit))
+      (cbCap : FnMut Nat (Option Match) (core.result.Result Bool Unit))
+      (malformedCapMatcher : Matcher Unit (Option Match) Unit),
+      let m0 : Match := { start := 0#usize, «end» := 1#usize }
+      let findA : Nat → core.result.Result (Option Match) NoError :=
+        fun pos => .Ok (findByteA hay.val pos)
+      let capA : Nat → Option Match → core.result.Result Bool NoError × Option Match :=
+        fun pos _ => match findByteA hay.val pos with
+          | some m => (.Ok true, some m)
+          | none => (.Ok false, none)
+      let cbFindFn : Nat → Match → core.result.Result Bool Unit × Nat :=
+        fun _ m => (.Ok true, m.end.val)
+      let cbStopFn : Nat → Match → core.result.Result Bool Unit × Nat :=
+        fun prevEnd m => (if prevEnd = 0 then .Ok false else .Ok true, m.end.val)
+      let cbCapFn : Nat → Option Match → core.result.Result Bool Unit × Nat :=
+        fun _ c => (.Ok true, match c with | some m => m.end.val | none => 0)
+      let capFail : Nat → Option Match → core.result.Result Bool Unit × Option Match :=
+        fun pos _ => if pos = 0 then (.Ok true, some m0) else (.Ok true, none)
+      GrepMatcherCoreOpsModel fLast fFromRef fMapOr fOptEq fFromUtf8 fParseU32 ∧
       hay.val.length < Usize.max ∧
-      FindAtModel singleByteMatcher () hay (fun pos => .Ok (findByteA hay.val pos)) ∧
-      (∃ (mInst : Matcher Unit (Option Match) NoError)
-         (capFn : Nat → Option Match → core.result.Result Bool NoError × Option Match),
-        CapturesAtModel mInst () hay (fun c => c.isSome = true) capFn id ∧
-        capFn 3 (some { start := 0#usize, «end» := 1#usize }) = (.Ok false, none)) ∧
+      FindAtModel singleByteMatcher () hay findA ∧
       CallbackModel cbFind (fun cursor prevEnd => prevEnd ≤ cursor)
         (fun cursor m m' => m' = m ∧ cursor ≤ m.start.val ∧ MatchInBounds m hay.val.length)
-        resBoolContinue (fun _ m => (.Ok true, m.end.val)) ∧
+        resBoolContinue cbFindFn ∧
+      tryFindIterSpec hay.val.length findA cbFindFn 0 0 none = .Ok (.Ok ()) ∧
+      CallbackModel cbFindStop (fun cursor prevEnd => prevEnd ≤ cursor)
+        (fun cursor m m' => m' = m ∧ cursor ≤ m.start.val ∧ MatchInBounds m hay.val.length)
+        resBoolContinue cbStopFn ∧
+      tryFindIterSpec hay.val.length findA cbStopFn 0 0 none = .Ok (.Ok ()) ∧
+      CapturesAtModel singleByteMatcher () hay (fun c => c.isSome = true) capA id ∧
+      (some m0).isSome = true ∧
       CallbackModel cbCap (fun cursor prevEnd => prevEnd ≤ cursor)
         (fun cursor c m =>
           c = some m ∧ cursor ≤ m.start.val ∧ MatchInBounds m hay.val.length)
-        resBoolContinue
-        (fun _ c => (.Ok true, match c with | some m => m.end.val | none => 0)) ∧
+        resBoolContinue cbCapFn ∧
+      tryCapturesIterOutcome hay.val.length capA id cbCapFn (some m0) 0 0 none =
+        .Done (.Ok (.Ok ())) none ∧
+      hay2.val.length < Usize.max ∧
+      CapturesAtModel malformedCapMatcher () hay2 (fun _ => True) capFail id ∧
+      CallbackModel cbCap (fun cursor prevEnd => prevEnd ≤ cursor)
+        (fun cursor c m =>
+          c = some m ∧ cursor ≤ m.start.val ∧ MatchInBounds m hay2.val.length)
+        resBoolContinue cbCapFn ∧
+      tryCapturesIterOutcome hay2.val.length capFail id cbCapFn none 0 0 none =
+        .MissingGroup0 ∧
       MatcherSoundnessModel singleByteMatcher () MatchesByteA ∧
-      (∃ (findNonTriv : Nat → core.result.Result (Option Match) Unit),
-        tryFindIterSpec (E2 := Unit) 3 findNonTriv
-          (fun n _ => if n = 0 then (.Ok true, 1) else (.Ok false, 2)) 0 0 none =
-          .Ok (.Ok ())) ∧
-      (∃ (capFail : Nat → Option Match → core.result.Result Bool Unit × Option Match),
-        tryCapturesIterOutcome (E2 := Unit) 2 capFail id
-          (fun _ _ => (.Ok true, ())) none () 0 none = .MissingGroup0) := by
+      (locateLineStart 10#u8 [97#u8, 10#u8, 98#u8] 2 = 2 ∧
+       MatchesByteA [97#u8, 10#u8, 98#u8] 0 m0 ∧
+       ¬ (locateLineStart 10#u8 [97#u8, 10#u8, 98#u8] 2 ≤ m0.start.val)) := by
+  obtain ⟨fLast, fFromRef, fMapOr, fOptEq, fFromUtf8, fParseU32, hCore, _⟩ :=
+    grepMatcherCoreContract_witness
   let hay : Slice U8 := Slice.from [97#u8, 98#u8, 97#u8] (by scalar_tac)
+  let hay2 : Slice U8 := Slice.from [97#u8, 98#u8] (by scalar_tac)
+  let m0 : Match := { start := 0#usize, «end» := 1#usize }
   let cbFind : FnMut Nat Match (core.result.Result Bool Unit) := {
     FnOnceInst := { call_once := fun prevEnd m =>
       if prevEnd ≤ m.start.val then ok (.Ok true) else fail .panic }
     call_mut := fun prevEnd m =>
       if prevEnd ≤ m.start.val then ok (.Ok true, m.end.val) else fail .panic
+  }
+  let cbFindStop : FnMut Nat Match (core.result.Result Bool Unit) := {
+    FnOnceInst := {
+      call_once := fun prevEnd m =>
+        if prevEnd ≤ m.start.val then ok (if prevEnd = 0 then .Ok false else .Ok true)
+        else fail .panic
+    }
+    call_mut := fun prevEnd m =>
+      if prevEnd ≤ m.start.val then
+        ok (if prevEnd = 0 then .Ok false else .Ok true, m.end.val)
+      else fail .panic
   }
   let cbCap : FnMut Nat (Option Match) (core.result.Result Bool Unit) := {
     FnOnceInst := { call_once := fun prevEnd c =>
@@ -1246,6 +1469,36 @@ theorem matcherIterationModels_witness :
       match c with
       | some m => if prevEnd ≤ m.start.val then ok (.Ok true, m.end.val) else fail .panic
       | none => fail .panic
+  }
+  let malformedCapMatcher : Matcher Unit (Option Match) Unit := {
+    CapturesInst := optMatchCaptures
+    corefmtDisplayInst := { fmt := fun _ f => ok (.Ok (), f) }
+    find_at := fun _ _ _ => ok (.Ok none)
+    new_captures := fun _ => ok (.Ok none)
+    capture_count := fun _ => ok 1#usize
+    capture_index := fun _ _ => ok none
+    find := fun _ _ => ok (.Ok none)
+    find_iter := fun _ _ _ _ => ok (.Ok ())
+    find_iter_at := fun _ _ _ _ _ => ok (.Ok ())
+    try_find_iter := fun _ _ _ _ => ok (.Ok (.Ok ()))
+    try_find_iter_at := fun _ _ _ _ _ => ok (.Ok (.Ok ()))
+    captures := fun _ _ _ => ok (.Ok false, none)
+    captures_iter := fun _ _ _ c _ => ok (.Ok (), c)
+    captures_iter_at := fun _ _ _ _ c _ => ok (.Ok (), c)
+    try_captures_iter := fun _ _ _ c _ => ok (.Ok (.Ok ()), c)
+    try_captures_iter_at := fun _ _ _ _ c _ => ok (.Ok (.Ok ()), c)
+    captures_at := fun _ _ pos _ =>
+      if pos.val = 0 then ok (.Ok true, some m0) else ok (.Ok true, none)
+    replace := fun _ _ _ dst _ => ok (.Ok (), dst)
+    replace_with_captures := fun _ _ _ c dst _ => ok (.Ok (), c, dst)
+    replace_with_captures_at := fun _ _ _ _ c dst _ => ok (.Ok (), c, dst)
+    is_match := fun _ _ => ok (.Ok false)
+    is_match_at := fun _ _ _ => ok (.Ok false)
+    shortest_match := fun _ _ => ok (.Ok none)
+    shortest_match_at := fun _ _ _ => ok (.Ok none)
+    non_matching_bytes := fun _ => ok none
+    line_terminator := fun _ => ok none
+    find_candidate_line := fun _ _ => ok (.Ok none)
   }
   have hFindA : ∀ (h : Slice U8) (pos : Nat) (m : Match),
       pos ≤ h.val.length → findByteA h.val pos = some m →
@@ -1295,32 +1548,22 @@ theorem matcherIterationModels_witness :
       simp only [List.length_drop] at hrel_lt
       have hsum_max : pos + rel + 1 ≤ Usize.max := Nat.le_trans (by scalar_tac) h.property
       simp [hidx, hsum_max] at hnone
-  refine ⟨hay, cbFind, cbCap, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  have h1max : 0 + 0 + 1 ≤ Usize.max := by scalar_tac
+  have h3max : 1 + 1 + 1 ≤ Usize.max := by scalar_tac
+  have hfa0 : findByteA hay.val 0 = some m0 := by
+    simp [findByteA, hay, findByteIdx, h1max, m0]
+  have hfa1 : findByteA hay.val 1 = some { start := 2#usize, «end» := 3#usize } := by
+    simp [findByteA, hay, findByteIdx, h3max]
+  have hfa3 : findByteA hay.val 3 = none := by simp [findByteA, hay, findByteIdx]
+  refine ⟨fLast, fFromRef, fMapOr, fOptEq, fFromUtf8, fParseU32,
+    hay, hay2, cbFind, cbFindStop, cbCap, malformedCapMatcher,
+    hCore, ?_, ?_, ?_, ?_, ?_, ?_, ?_, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · simp only [hay, Slice.from_val, List.length_cons, List.length_nil]
     scalar_tac
   · refine ⟨fun _ _ => by simp [singleByteMatcher], fun pos m hpos hf => ?_⟩
     injection hf with hf
     have ⟨hge, hin, _, _⟩ := hFindA hay pos m hpos hf
     exact ⟨hge, hin⟩
-  · refine ⟨singleByteMatcher, fun pos _ =>
-      match findByteA hay.val pos with
-      | some m => (.Ok true, some m)
-      | none => (.Ok false, none), ?_, ?_⟩
-    · refine ⟨?_, ?_⟩
-      · intro pos caps hpos _
-        simp only [singleByteMatcher]
-        cases hfa : findByteA hay.val pos.val <;> simp
-      · intro pos caps caps' hpos _ hcf
-        cases hfa : findByteA hay.val pos with
-        | none => simp [hfa] at hcf
-        | some m =>
-          simp only [hfa, Prod.mk.injEq] at hcf
-          rcases hcf with ⟨_, rfl⟩
-          have h0 : (0#usize).val = 0 := rfl
-          simp only [singleByteMatcher, optMatchCaptures, h0, ↓reduceIte, WP.spec_ok, id_eq]
-          have ⟨hge, hin, _, _⟩ := hFindA hay pos m hpos hfa
-          exact ⟨trivial, hge, hin⟩
-    · simp [findByteA, hay, findByteIdx]
   · intro cursor prevEnd m m' hInv ⟨hm, hle1, _⟩
     rw [hm]
     have hle : prevEnd ≤ m.start.val := Nat.le_trans hInv hle1
@@ -1330,6 +1573,41 @@ theorem matcherIterationModels_witness :
     split
     · scalar_tac
     · exact Nat.le_refl _
+  · unfold tryFindIterSpec
+    have h0 : ¬ (0 > hay.val.length) := by simp [hay]
+    have h1 : ¬ (1 > hay.val.length) := by simp [hay]
+    have h3 : ¬ (3 > hay.val.length) := by simp [hay]
+    simp only [h0, ↓reduceIte, hfa0, m0, UScalar.ofNatCore_val_eq]
+    unfold tryFindIterSpec
+    simp only [h1, ↓reduceIte, hfa1, UScalar.ofNatCore_val_eq]
+    unfold tryFindIterSpec
+    simp [h3, hfa3]
+  · intro cursor prevEnd m m' hInv ⟨hm, hle1, _⟩
+    rw [hm]
+    have hle : prevEnd ≤ m.start.val := Nat.le_trans hInv hle1
+    simp only [cbFindStop, hle, ↓reduceIte, WP.spec_ok, true_and]
+    intro _
+    unfold iterNextEnd
+    split
+    · scalar_tac
+    · exact Nat.le_refl _
+  · unfold tryFindIterSpec
+    have h0 : ¬ (0 > hay.val.length) := by simp [hay]
+    simp [h0, hfa0, m0]
+  · refine ⟨?_, ?_⟩
+    · intro pos caps hpos _
+      simp only [singleByteMatcher]
+      cases hfa : findByteA hay.val pos.val <;> simp
+    · intro pos caps caps' hpos _ hcf
+      cases hfa : findByteA hay.val pos with
+      | none => simp [hfa] at hcf
+      | some m =>
+        simp only [hfa, Prod.mk.injEq] at hcf
+        rcases hcf with ⟨_, rfl⟩
+        have h0 : (0#usize).val = 0 := rfl
+        simp only [singleByteMatcher, optMatchCaptures, h0, ↓reduceIte, WP.spec_ok, id_eq]
+        have ⟨hge, hin, _, _⟩ := hFindA hay pos m hpos hfa
+        exact ⟨trivial, hge, hin⟩
   · intro cursor prevEnd c m hInv ⟨hc, hle1, _⟩
     subst hc
     have hle : prevEnd ≤ m.start.val := Nat.le_trans hInv hle1
@@ -1339,7 +1617,51 @@ theorem matcherIterationModels_witness :
     split
     · scalar_tac
     · exact Nat.le_refl _
-  · refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  · unfold tryCapturesIterOutcome
+    have h0 : ¬ (0 > hay.val.length) := by simp [hay]
+    have h1 : ¬ (1 > hay.val.length) := by simp [hay]
+    have h3 : ¬ (3 > hay.val.length) := by simp [hay]
+    simp only [h0, ↓reduceIte, hfa0, id_eq, m0, UScalar.ofNatCore_val_eq]
+    unfold tryCapturesIterOutcome
+    simp only [h1, ↓reduceIte, hfa1, id_eq, UScalar.ofNatCore_val_eq]
+    unfold tryCapturesIterOutcome
+    simp [h3, hfa3]
+  · simp only [hay2, Slice.from_val, List.length_cons, List.length_nil]
+    scalar_tac
+  · refine ⟨?_, ?_⟩
+    · intro pos caps _ _
+      simp only [malformedCapMatcher]
+      by_cases hp : pos.val = 0 <;> simp [hp, m0]
+    · intro pos caps caps' _ _ hcf
+      by_cases hp : pos = 0
+      · subst hp
+        simp only [↓reduceIte, Prod.mk.injEq] at hcf
+        rcases hcf with ⟨_, rfl⟩
+        have h0 : (0#usize).val = 0 := rfl
+        simp only [malformedCapMatcher, optMatchCaptures, h0, ↓reduceIte, WP.spec_ok, id_eq]
+        refine ⟨trivial, Nat.zero_le _, ?_⟩
+        simp [MatchInBounds, MatchValid, hay2]
+      · simp only [hp, ↓reduceIte, Prod.mk.injEq] at hcf
+        rcases hcf with ⟨_, rfl⟩
+        have h0 : (0#usize).val = 0 := rfl
+        simp only [malformedCapMatcher, optMatchCaptures, h0, ↓reduceIte, WP.spec_ok, id_eq]
+        trivial
+  · intro cursor prevEnd c m hInv ⟨hc, hle1, _⟩
+    subst hc
+    have hle : prevEnd ≤ m.start.val := Nat.le_trans hInv hle1
+    simp only [cbCap, hle, ↓reduceIte, WP.spec_ok, true_and]
+    intro _
+    unfold iterNextEnd
+    split
+    · scalar_tac
+    · exact Nat.le_refl _
+  · unfold tryCapturesIterOutcome
+    have h0 : ¬ (0 > hay2.val.length) := by simp [hay2]
+    have h1 : ¬ (1 > hay2.val.length) := by simp [hay2]
+    simp only [h0, ↓reduceIte, id_eq, UScalar.ofNatCore_val_eq]
+    unfold tryCapturesIterOutcome
+    simp [h1]
+  · refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · intro h pos hpos
       simp only [singleByteMatcher, WP.spec_ok]
       cases hfa : findByteA h.val pos.val with
@@ -1351,14 +1673,32 @@ theorem matcherIterationModels_witness :
       | none => exact hFindANone h pos.val hfa
       | some m =>
         have ⟨hge, hin, hma, _⟩ := hFindA h pos.val m hpos hfa
-        exact ⟨by simp [MatchInBounds, MatchValid] at hin; scalar_tac, hin.2, ⟨m, hma⟩⟩
+        exact ⟨by simp [MatchInBounds, MatchValid] at hin; scalar_tac, hin.2,
+          ⟨m, hma, hin.1, Nat.le_refl _⟩⟩
     · intro h
       simp only [singleByteMatcher, WP.spec_ok]
       cases hfa : findByteA h.val 0 with
       | none => exact hFindANone h 0 hfa
       | some m =>
         have ⟨_, hin, hma, _⟩ := hFindA h 0 m (Nat.zero_le _) hfa
-        exact ⟨hin.2, ⟨m, hma⟩⟩
+        exact ⟨hin.2, ⟨m, hma, hin.1, Nat.le_refl _⟩⟩
+    · simp only [singleByteMatcher, WP.spec_ok, effectiveLineTermByte]
+      intro h
+      cases hfa : findByteA h.val 0 with
+      | none => exact hFindANone h 0 hfa
+      | some m =>
+        have ⟨_, hin, hma, hmin⟩ := hFindA h 0 m (Nat.zero_le _) hfa
+        have hls : locateLineStart 10#u8 h.val m.end.val ≤ m.start.val := by
+          apply locateLineStart_le_of_no_term_after 10#u8 h.val m.end.val m.start.val
+          intro k hk hge hlt
+          rcases hma with ⟨_, hend, ⟨hltm, heq⟩⟩
+          have hkEq : k = m.start.val := by scalar_tac
+          subst hkEq
+          rw [heq]
+          decide
+        have hle : m.end.val ≤ locateLineEnd 10#u8 h.val m.end.val :=
+          le_locateLineEnd 10#u8 h.val m.end.val hin.2
+        refine ⟨hin.2, ⟨m, hma, hls, hle⟩, fun m' hm' => Nat.le_trans hls (hmin m' hm')⟩
     · simp only [singleByteMatcher, WP.spec_ok]
       intro _ h pos hpos
       cases hfa : findByteA h.val pos.val with
@@ -1393,20 +1733,7 @@ theorem matcherIterationModels_witness :
       simp at hb
       subst hb
       decide
-  · let m1 : Match := { start := 0#usize, «end» := 1#usize }
-    let m2 : Match := { start := 1#usize, «end» := 1#usize }
-    let m3 : Match := { start := 2#usize, «end» := 2#usize }
-    let findNonTriv : Nat → core.result.Result (Option Match) Unit := fun
-      | 0 => .Ok (some m1)
-      | 1 => .Ok (some m2)
-      | 2 => .Ok (some m3)
-      | _ => .Ok none
-    refine ⟨findNonTriv, ?_⟩
-    simp [tryFindIterSpec, findNonTriv, m1, m2, m3]
-  · let capFail : Nat → Option Match → core.result.Result Bool Unit × Option Match := fun
-      | 0, _ => (.Ok true, some { start := 0#usize, «end» := 1#usize })
-      | _, _ => (.Ok true, none)
-    refine ⟨capFail, ?_⟩
-    simp [tryCapturesIterOutcome, capFail]
+  · refine ⟨by decide +kernel, ?_, by decide +kernel⟩
+    exact ⟨Nat.zero_le _, rfl, ⟨by decide, rfl⟩⟩
 
 end Specs.GrepMatcher
