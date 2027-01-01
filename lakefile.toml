@@ -1,5 +1,5 @@
 name = "ripgrep"
-defaultTargets = ["Ripgrep"]
+defaultTargets = ["Ripgrep", "Trusted", "Specs", "Proofs"]
 
 [[require]]
 name = "aeneas"
@@ -10,3 +10,18 @@ rev = "nightly-2026.11.09-5a392f4"
 [[lean_lib]]
 name = "Ripgrep"
 globs = ["Ripgrep.+"]
+
+[[lean_lib]]
+name = "Trusted"
+srcDir = "formal/trusted"
+globs = ["Trusted.+"]
+
+[[lean_lib]]
+name = "Specs"
+srcDir = "formal/specs"
+globs = ["Specs.+"]
+
+[[lean_lib]]
+name = "Proofs"
+srcDir = "formal/proofs"
+globs = ["Proofs.+"]
