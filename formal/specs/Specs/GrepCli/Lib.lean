@@ -92,4 +92,95 @@ recall is_readable_stdin_unix_spec (cloneOk mdOk isFile isFifo isSock : Bool)
     is_readable_stdin ⦃ (b : Bool) =>
       b = (cloneOk && mdOk && (isFile || isFifo || isSock)) ⦄
 
+-- === Axiom guards (verified by Lean kernel via #guard_msgs) ===
+
+/--
+info: 'grep_cli.is_tty_stdin_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ Stdin,
+ stdin,
+ Stdin.Insts.StdIoStdioIsTerminal.is_terminal]
+-/
+#guard_msgs in
+#print axioms is_tty_stdin_spec
+
+/--
+info: 'grep_cli.is_tty_stdout_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ Stdout,
+ stdout,
+ Stdout.Insts.StdIoStdioIsTerminal.is_terminal]
+-/
+#guard_msgs in
+#print axioms is_tty_stdout_spec
+
+/--
+info: 'grep_cli.is_tty_stderr_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ Stderr,
+ stderr,
+ Stderr.Insts.StdIoStdioIsTerminal.is_terminal]
+-/
+#guard_msgs in
+#print axioms is_tty_stderr_spec
+
+/--
+info: 'grep_cli.is_readable_stdin_terminal_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ log_stdin_err,
+ log_stdin_res,
+ File,
+ FileType,
+ Metadata,
+ core.io.error.Error,
+ File.metadata,
+ FileType.is_file,
+ Metadata.file_type,
+ Stdin,
+ stdin,
+ BorrowedFd,
+ OwnedFd,
+ CoreConvertFromOwnedFd.from,
+ StdOsUnixFsFileTypeExt.is_fifo,
+ StdOsUnixFsFileTypeExt.is_socket,
+ BorrowedFd.try_clone_to_owned,
+ Stdin.Insts.StdIoStdioIsTerminal.is_terminal,
+ StdOsFdOwnedAsFd.as_fd]
+-/
+#guard_msgs in
+#print axioms is_readable_stdin_terminal_spec
+
+/--
+info: 'grep_cli.is_readable_stdin_unix_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ log_stdin_err,
+ log_stdin_res,
+ File,
+ FileType,
+ Metadata,
+ core.io.error.Error,
+ File.metadata,
+ FileType.is_file,
+ Metadata.file_type,
+ Stdin,
+ stdin,
+ BorrowedFd,
+ OwnedFd,
+ CoreConvertFromOwnedFd.from,
+ StdOsUnixFsFileTypeExt.is_fifo,
+ StdOsUnixFsFileTypeExt.is_socket,
+ BorrowedFd.try_clone_to_owned,
+ Stdin.Insts.StdIoStdioIsTerminal.is_terminal,
+ StdOsFdOwnedAsFd.as_fd]
+-/
+#guard_msgs in
+#print axioms is_readable_stdin_unix_spec
+
+-- === End axiom guards ===
+
 end grep_cli

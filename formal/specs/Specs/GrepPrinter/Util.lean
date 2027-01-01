@@ -131,4 +131,163 @@ recall CounterWriter.write_all_overflow
     (hOv : U64.max < self.count.val + written) :
     counterWriteAll wInst self buf = fail .integerOverflow
 
+-- === Axiom guards (verified by Lean kernel via #guard_msgs) ===
+
+/--
+info: 'Proofs.GrepPrinter.Util.replace_controls_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bstr.utf8.decode,
+ core.cell.Ref,
+ core.cell.RefCell,
+ core.time.Duration,
+ Shared0T.Insts.CoreConvertAsRef.as_ref,
+ Slice.Insts.CoreConvertAsRefSlice.as_ref,
+ core.cell.RefCell.borrow,
+ core.cell.RefCell.get_mut,
+ core.cell.RefCell.into_inner,
+ core.cell.RefCell.new,
+ core.cell.once.OnceCell,
+ core.option.Option.as_ref,
+ core.slice.Slice.first,
+ core.slice.Slice.last_mut,
+ core.slice.Slice.starts_with,
+ core.str.Str.as_bytes,
+ core.str.Str.parse,
+ core.cell.once.OnceCell.get_or_init,
+ core.cell.once.OnceCell.new,
+ core.char.methods.Char.encode_utf8,
+ core.char.methods.Char.is_control,
+ core.cell.Ref.Insts.CoreOpsDerefDeref.deref,
+ core.cell.RefCell.Insts.CoreCloneClone.clone,
+ core.option.Option.Insts.CoreCloneClone.clone,
+ core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+ core.option.Option.Insts.CoreDefaultDefault.default,
+ core.time.Duration.Insts.CoreCmpPartialEqDuration.eq,
+ core.time.Duration.Insts.CoreDefaultDefault.default,
+ core.time.Duration.Insts.CoreOpsArithAddAssignDuration.add_assign,
+ core.time.Duration.Insts.CoreOpsArithAddDurationDuration.add,
+ core.cell.once.OnceCell.Insts.CoreCloneClone.clone,
+ core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr.index]
+-/
+#guard_msgs in
+#print axioms replace_controls_spec
+
+/--
+info: 'Proofs.GrepPrinter.Util.replace_controls_capacity_panic' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ bstr.utf8.decode,
+ core.cell.Ref,
+ core.cell.RefCell,
+ core.time.Duration,
+ Shared0T.Insts.CoreConvertAsRef.as_ref,
+ Slice.Insts.CoreConvertAsRefSlice.as_ref,
+ core.cell.RefCell.borrow,
+ core.cell.RefCell.get_mut,
+ core.cell.RefCell.into_inner,
+ core.cell.RefCell.new,
+ core.cell.once.OnceCell,
+ core.option.Option.as_ref,
+ core.slice.Slice.first,
+ core.slice.Slice.last_mut,
+ core.slice.Slice.starts_with,
+ core.str.Str.as_bytes,
+ core.str.Str.parse,
+ core.cell.once.OnceCell.get_or_init,
+ core.cell.once.OnceCell.new,
+ core.char.methods.Char.encode_utf8,
+ core.char.methods.Char.is_control,
+ core.cell.Ref.Insts.CoreOpsDerefDeref.deref,
+ core.cell.RefCell.Insts.CoreCloneClone.clone,
+ core.option.Option.Insts.CoreCloneClone.clone,
+ core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+ core.option.Option.Insts.CoreDefaultDefault.default,
+ core.time.Duration.Insts.CoreCmpPartialEqDuration.eq,
+ core.time.Duration.Insts.CoreDefaultDefault.default,
+ core.time.Duration.Insts.CoreOpsArithAddAssignDuration.add_assign,
+ core.time.Duration.Insts.CoreOpsArithAddDurationDuration.add,
+ core.cell.once.OnceCell.Insts.CoreCloneClone.clone,
+ core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr.index]
+-/
+#guard_msgs in
+#print axioms replace_controls_capacity_panic
+
+/--
+info: 'Proofs.GrepPrinter.Util.CounterWriter.new_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms CounterWriter.new_spec
+
+/--
+info: 'Proofs.GrepPrinter.Util.CounterWriter.count_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms CounterWriter.count_spec
+
+/--
+info: 'Proofs.GrepPrinter.Util.CounterWriter.total_count_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms CounterWriter.total_count_spec
+
+/--
+info: 'Proofs.GrepPrinter.Util.CounterWriter.total_count_overflow' depends on axioms: [propext, Quot.sound]
+-/
+#guard_msgs in
+#print axioms CounterWriter.total_count_overflow
+
+/--
+info: 'Proofs.GrepPrinter.Util.CounterWriter.reset_count_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms CounterWriter.reset_count_spec
+
+/--
+info: 'Proofs.GrepPrinter.Util.CounterWriter.reset_count_overflow' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms CounterWriter.reset_count_overflow
+
+/--
+info: 'Proofs.GrepPrinter.Util.CounterWriter.get_mut_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms CounterWriter.get_mut_spec
+
+/--
+info: 'Proofs.GrepPrinter.Util.CounterWriter.into_inner_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms CounterWriter.into_inner_spec
+
+/--
+info: 'Proofs.GrepPrinter.Util.CounterWriter.write_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.io.error.Error]
+-/
+#guard_msgs in
+#print axioms CounterWriter.write_spec
+
+/--
+info: 'Proofs.GrepPrinter.Util.CounterWriter.write_overflow' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.io.error.Error]
+-/
+#guard_msgs in
+#print axioms CounterWriter.write_overflow
+
+/--
+info: 'Proofs.GrepPrinter.Util.CounterWriter.flush_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.io.error.Error]
+-/
+#guard_msgs in
+#print axioms CounterWriter.flush_spec
+
+-- === End axiom guards ===
+
 end Specs.GrepPrinter.Util

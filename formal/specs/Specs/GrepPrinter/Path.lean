@@ -134,4 +134,191 @@ recall PathPrinter.write_spec
             pre ++ suf = disp ++ [self.config.terminator] ∧
             wm.writtenBytes out.wtr = wm.writtenBytes self.wtr ++ pre ⦄
 
+-- === Axiom guards (verified by Lean kernel via #guard_msgs) ===
+
+/--
+info: 'Proofs.GrepPrinter.Path.PathPrinterBuilder.new_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ termcolor.ColorSpec,
+ alloc.sync.Arc,
+ core.cell.Ref,
+ core.cell.RefCell,
+ core.time.Duration,
+ termcolor.ColorSpec.bg,
+ termcolor.ColorSpec.clear,
+ termcolor.ColorSpec.is_none,
+ termcolor.ColorSpec.set_bg,
+ termcolor.ColorSpec.set_bold,
+ termcolor.ColorSpec.set_fg,
+ termcolor.ColorSpec.set_intense,
+ termcolor.ColorSpec.set_italic,
+ termcolor.ColorSpec.set_underline,
+ Slice.Insts.AllocBorrowToOwnedVec.to_owned,
+ Str.Insts.AllocBorrowToOwnedString.to_owned,
+ Str.Insts.CoreFmtDisplay.fmt,
+ alloc.str.Str.to_lowercase,
+ alloc.string.String.as_bytes,
+ alloc.string.String.clear,
+ alloc.string.String.from_utf8_lossy,
+ alloc.string.String.new,
+ alloc.string.String.push,
+ alloc.sync.Arc.new,
+ alloc.vec.Vec.as_slice,
+ alloc.vec.Vec.clear,
+ core.cell.RefCell.borrow,
+ core.cell.RefCell.get_mut,
+ core.cell.RefCell.into_inner,
+ core.cell.RefCell.new,
+ core.cell.once.OnceCell,
+ core.option.Option.as_ref,
+ core.slice.Slice.first,
+ core.slice.Slice.last_mut,
+ core.slice.Slice.starts_with,
+ core.str.Str.as_bytes,
+ core.str.Str.parse,
+ alloc.string.ToString.Blanket.to_string,
+ core.cell.once.OnceCell.get_or_init,
+ core.cell.once.OnceCell.new,
+ core.char.methods.Char.encode_utf8,
+ core.char.methods.Char.is_control,
+ termcolor.ColorSpec.Insts.CoreCloneClone.clone,
+ termcolor.ColorSpec.Insts.CoreCmpPartialEqColorSpec.eq,
+ termcolor.ColorSpec.Insts.CoreDefaultDefault.default,
+ alloc.borrow.Cow.Insts.CoreCloneClone.clone,
+ alloc.borrow.Cow.Insts.CoreOpsDerefDeref.deref,
+ alloc.string.String.Insts.CoreCloneClone.clone,
+ alloc.string.String.Insts.CoreCmpPartialEqString.eq,
+ alloc.string.String.Insts.CoreOpsDerefDerefStr.deref,
+ alloc.sync.Arc.Insts.CoreCloneClone.clone,
+ alloc.sync.Arc.Insts.CoreCmpPartialEqArc.eq,
+ alloc.sync.Arc.Insts.CoreDefaultDefault.default,
+ alloc.sync.Arc.Insts.CoreOpsDerefDeref.deref,
+ alloc.vec.Vec.Insts.CoreBorrowBorrowSlice.borrow,
+ alloc.vec.Vec.Insts.CoreDefaultDefault.default,
+ core.cell.Ref.Insts.CoreOpsDerefDeref.deref,
+ core.cell.RefCell.Insts.CoreCloneClone.clone,
+ core.option.Option.Insts.CoreCloneClone.clone,
+ core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+ core.option.Option.Insts.CoreDefaultDefault.default,
+ core.time.Duration.Insts.CoreCmpPartialEqDuration.eq,
+ core.time.Duration.Insts.CoreDefaultDefault.default,
+ core.time.Duration.Insts.CoreOpsArithAddAssignDuration.add_assign,
+ core.time.Duration.Insts.CoreOpsArithAddDurationDuration.add,
+ core.cell.once.OnceCell.Insts.CoreCloneClone.clone,
+ core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr.index]
+-/
+#guard_msgs in
+#print axioms PathPrinterBuilder.new_spec
+
+/--
+info: 'Proofs.GrepPrinter.Path.PathPrinterBuilder.build_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ termcolor.ColorSpec,
+ termcolor.HyperlinkSpec,
+ alloc.sync.Arc,
+ core.cell.Ref,
+ core.cell.RefCell,
+ core.time.Duration,
+ termcolor.ColorSpec.bg,
+ termcolor.ColorSpec.clear,
+ termcolor.ColorSpec.is_none,
+ termcolor.ColorSpec.set_bg,
+ termcolor.ColorSpec.set_bold,
+ termcolor.ColorSpec.set_fg,
+ termcolor.ColorSpec.set_intense,
+ termcolor.ColorSpec.set_italic,
+ termcolor.ColorSpec.set_underline,
+ alloc.sync.Arc.new,
+ core.cell.RefCell.borrow,
+ core.cell.RefCell.get_mut,
+ core.cell.RefCell.into_inner,
+ core.cell.RefCell.new,
+ core.cell.once.OnceCell,
+ core.io.error.Error,
+ core.option.Option.as_ref,
+ core.slice.Slice.first,
+ core.slice.Slice.last_mut,
+ core.slice.Slice.starts_with,
+ core.str.Str.as_bytes,
+ core.str.Str.parse,
+ core.cell.once.OnceCell.get_or_init,
+ core.cell.once.OnceCell.new,
+ core.char.methods.Char.encode_utf8,
+ core.char.methods.Char.is_control,
+ termcolor.ColorSpec.Insts.CoreCloneClone.clone,
+ termcolor.ColorSpec.Insts.CoreCmpPartialEqColorSpec.eq,
+ termcolor.ColorSpec.Insts.CoreDefaultDefault.default,
+ alloc.sync.Arc.Insts.CoreCloneClone.clone,
+ alloc.sync.Arc.Insts.CoreCmpPartialEqArc.eq,
+ alloc.sync.Arc.Insts.CoreDefaultDefault.default,
+ alloc.sync.Arc.Insts.CoreOpsDerefDeref.deref,
+ core.cell.Ref.Insts.CoreOpsDerefDeref.deref,
+ core.cell.RefCell.Insts.CoreCloneClone.clone,
+ core.option.Option.Insts.CoreCloneClone.clone,
+ core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+ core.option.Option.Insts.CoreDefaultDefault.default,
+ core.time.Duration.Insts.CoreCmpPartialEqDuration.eq,
+ core.time.Duration.Insts.CoreDefaultDefault.default,
+ core.time.Duration.Insts.CoreOpsArithAddAssignDuration.add_assign,
+ core.time.Duration.Insts.CoreOpsArithAddDurationDuration.add,
+ core.cell.once.OnceCell.Insts.CoreCloneClone.clone,
+ core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr.index]
+-/
+#guard_msgs in
+#print axioms PathPrinterBuilder.build_spec
+
+/--
+info: 'Proofs.GrepPrinter.Path.PathPrinterBuilder.color_specs_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ termcolor.ColorSpec,
+ alloc.sync.Arc]
+-/
+#guard_msgs in
+#print axioms PathPrinterBuilder.color_specs_spec
+
+/--
+info: 'Proofs.GrepPrinter.Path.PathPrinterBuilder.hyperlink_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ termcolor.ColorSpec,
+ alloc.sync.Arc]
+-/
+#guard_msgs in
+#print axioms PathPrinterBuilder.hyperlink_spec
+
+/--
+info: 'Proofs.GrepPrinter.Path.PathPrinterBuilder.separator_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ termcolor.ColorSpec,
+ alloc.sync.Arc]
+-/
+#guard_msgs in
+#print axioms PathPrinterBuilder.separator_spec
+
+/--
+info: 'Proofs.GrepPrinter.Path.PathPrinterBuilder.escape_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ termcolor.ColorSpec,
+ alloc.sync.Arc]
+-/
+#guard_msgs in
+#print axioms PathPrinterBuilder.escape_spec
+
+/--
+info: 'Proofs.GrepPrinter.Path.PathPrinterBuilder.terminator_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ termcolor.ColorSpec,
+ alloc.sync.Arc]
+-/
+#guard_msgs in
+#print axioms PathPrinterBuilder.terminator_spec
+
+-- === End axiom guards ===
+
 end Specs.GrepPrinter.Path

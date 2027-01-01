@@ -216,4 +216,397 @@ recall add_assign_counter_overflow
     (hCounterOv : StatsCounterOverflowDomain self rhs) :
     statsAddAssign self rhs = fail .integerOverflow
 
+-- === Axiom guards (verified by Lean kernel via #guard_msgs) ===
+
+/--
+info: 'Proofs.GrepPrinter.Stats.default_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration,
+ core.time.Duration.Insts.CoreCmpPartialEqDuration.eq,
+ core.time.Duration.Insts.CoreDefaultDefault.default,
+ core.time.Duration.Insts.CoreOpsArithAddAssignDuration.add_assign,
+ core.time.Duration.Insts.CoreOpsArithAddDurationDuration.add]
+-/
+#guard_msgs in
+#print axioms default_spec
+
+/--
+info: 'Proofs.GrepPrinter.Stats.new_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration,
+ core.time.Duration.Insts.CoreCmpPartialEqDuration.eq,
+ core.time.Duration.Insts.CoreDefaultDefault.default,
+ core.time.Duration.Insts.CoreOpsArithAddAssignDuration.add_assign,
+ core.time.Duration.Insts.CoreOpsArithAddDurationDuration.add]
+-/
+#guard_msgs in
+#print axioms new_spec
+
+/--
+info: 'Proofs.GrepPrinter.Stats.clone_spec' depends on axioms: [propext, Classical.choice, Quot.sound, core.time.Duration]
+-/
+#guard_msgs in
+#print axioms clone_spec
+
+/--
+info: 'Proofs.GrepPrinter.Stats.eq_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration,
+ core.time.Duration.Insts.CoreCmpPartialEqDuration.eq,
+ core.time.Duration.Insts.CoreDefaultDefault.default,
+ core.time.Duration.Insts.CoreOpsArithAddAssignDuration.add_assign,
+ core.time.Duration.Insts.CoreOpsArithAddDurationDuration.add]
+-/
+#guard_msgs in
+#print axioms eq_spec
+
+/--
+info: 'Proofs.GrepPrinter.Stats.elapsed_spec' depends on axioms: [propext, Classical.choice, Quot.sound, core.time.Duration]
+-/
+#guard_msgs in
+#print axioms elapsed_spec
+
+/--
+info: 'Proofs.GrepPrinter.Stats.searches_spec' depends on axioms: [propext, Classical.choice, Quot.sound, core.time.Duration]
+-/
+#guard_msgs in
+#print axioms searches_spec
+
+/--
+info: 'Proofs.GrepPrinter.Stats.searches_with_match_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration]
+-/
+#guard_msgs in
+#print axioms searches_with_match_spec
+
+/--
+info: 'Proofs.GrepPrinter.Stats.bytes_searched_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration]
+-/
+#guard_msgs in
+#print axioms bytes_searched_spec
+
+/--
+info: 'Proofs.GrepPrinter.Stats.bytes_printed_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration]
+-/
+#guard_msgs in
+#print axioms bytes_printed_spec
+
+/--
+info: 'Proofs.GrepPrinter.Stats.matched_lines_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration]
+-/
+#guard_msgs in
+#print axioms matched_lines_spec
+
+/--
+info: 'Proofs.GrepPrinter.Stats.matches_spec' depends on axioms: [propext, Classical.choice, Quot.sound, core.time.Duration]
+-/
+#guard_msgs in
+#print axioms matches_spec
+
+/--
+info: 'Proofs.GrepPrinter.Stats.add_elapsed_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration,
+ core.time.Duration.Insts.CoreCmpPartialEqDuration.eq,
+ core.time.Duration.Insts.CoreDefaultDefault.default,
+ core.time.Duration.Insts.CoreOpsArithAddAssignDuration.add_assign,
+ core.time.Duration.Insts.CoreOpsArithAddDurationDuration.add]
+-/
+#guard_msgs in
+#print axioms add_elapsed_spec
+
+/--
+info: 'Proofs.GrepPrinter.Stats.add_elapsed_overflow' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration,
+ core.time.Duration.Insts.CoreCmpPartialEqDuration.eq,
+ core.time.Duration.Insts.CoreDefaultDefault.default,
+ core.time.Duration.Insts.CoreOpsArithAddAssignDuration.add_assign,
+ core.time.Duration.Insts.CoreOpsArithAddDurationDuration.add]
+-/
+#guard_msgs in
+#print axioms add_elapsed_overflow
+
+/--
+info: 'Proofs.GrepPrinter.Stats.add_searches_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration]
+-/
+#guard_msgs in
+#print axioms add_searches_spec
+
+/--
+info: 'Proofs.GrepPrinter.Stats.add_searches_overflow' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration]
+-/
+#guard_msgs in
+#print axioms add_searches_overflow
+
+/--
+info: 'Proofs.GrepPrinter.Stats.add_searches_with_match_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration]
+-/
+#guard_msgs in
+#print axioms add_searches_with_match_spec
+
+/--
+info: 'Proofs.GrepPrinter.Stats.add_searches_with_match_overflow' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration]
+-/
+#guard_msgs in
+#print axioms add_searches_with_match_overflow
+
+/--
+info: 'Proofs.GrepPrinter.Stats.add_bytes_searched_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration]
+-/
+#guard_msgs in
+#print axioms add_bytes_searched_spec
+
+/--
+info: 'Proofs.GrepPrinter.Stats.add_bytes_searched_overflow' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration]
+-/
+#guard_msgs in
+#print axioms add_bytes_searched_overflow
+
+/--
+info: 'Proofs.GrepPrinter.Stats.add_bytes_printed_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration]
+-/
+#guard_msgs in
+#print axioms add_bytes_printed_spec
+
+/--
+info: 'Proofs.GrepPrinter.Stats.add_bytes_printed_overflow' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration]
+-/
+#guard_msgs in
+#print axioms add_bytes_printed_overflow
+
+/--
+info: 'Proofs.GrepPrinter.Stats.add_matched_lines_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration]
+-/
+#guard_msgs in
+#print axioms add_matched_lines_spec
+
+/--
+info: 'Proofs.GrepPrinter.Stats.add_matched_lines_overflow' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration]
+-/
+#guard_msgs in
+#print axioms add_matched_lines_overflow
+
+/--
+info: 'Proofs.GrepPrinter.Stats.add_matches_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration]
+-/
+#guard_msgs in
+#print axioms add_matches_spec
+
+/--
+info: 'Proofs.GrepPrinter.Stats.add_matches_overflow' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration]
+-/
+#guard_msgs in
+#print axioms add_matches_overflow
+
+/--
+info: 'Proofs.GrepPrinter.Stats.add_ref_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration,
+ core.time.Duration.Insts.CoreCmpPartialEqDuration.eq,
+ core.time.Duration.Insts.CoreDefaultDefault.default,
+ core.time.Duration.Insts.CoreOpsArithAddAssignDuration.add_assign,
+ core.time.Duration.Insts.CoreOpsArithAddDurationDuration.add]
+-/
+#guard_msgs in
+#print axioms add_ref_spec
+
+/--
+info: 'Proofs.GrepPrinter.Stats.add_ref_elapsed_overflow' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration,
+ core.time.Duration.Insts.CoreCmpPartialEqDuration.eq,
+ core.time.Duration.Insts.CoreDefaultDefault.default,
+ core.time.Duration.Insts.CoreOpsArithAddAssignDuration.add_assign,
+ core.time.Duration.Insts.CoreOpsArithAddDurationDuration.add]
+-/
+#guard_msgs in
+#print axioms add_ref_elapsed_overflow
+
+/--
+info: 'Proofs.GrepPrinter.Stats.add_ref_counter_overflow' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration,
+ core.time.Duration.Insts.CoreCmpPartialEqDuration.eq,
+ core.time.Duration.Insts.CoreDefaultDefault.default,
+ core.time.Duration.Insts.CoreOpsArithAddAssignDuration.add_assign,
+ core.time.Duration.Insts.CoreOpsArithAddDurationDuration.add]
+-/
+#guard_msgs in
+#print axioms add_ref_counter_overflow
+
+/--
+info: 'Proofs.GrepPrinter.Stats.add_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration,
+ core.time.Duration.Insts.CoreCmpPartialEqDuration.eq,
+ core.time.Duration.Insts.CoreDefaultDefault.default,
+ core.time.Duration.Insts.CoreOpsArithAddAssignDuration.add_assign,
+ core.time.Duration.Insts.CoreOpsArithAddDurationDuration.add]
+-/
+#guard_msgs in
+#print axioms add_spec
+
+/--
+info: 'Proofs.GrepPrinter.Stats.add_elapsed_overflow_eq' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration,
+ core.time.Duration.Insts.CoreCmpPartialEqDuration.eq,
+ core.time.Duration.Insts.CoreDefaultDefault.default,
+ core.time.Duration.Insts.CoreOpsArithAddAssignDuration.add_assign,
+ core.time.Duration.Insts.CoreOpsArithAddDurationDuration.add]
+-/
+#guard_msgs in
+#print axioms add_elapsed_overflow_eq
+
+/--
+info: 'Proofs.GrepPrinter.Stats.add_counter_overflow' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration,
+ core.time.Duration.Insts.CoreCmpPartialEqDuration.eq,
+ core.time.Duration.Insts.CoreDefaultDefault.default,
+ core.time.Duration.Insts.CoreOpsArithAddAssignDuration.add_assign,
+ core.time.Duration.Insts.CoreOpsArithAddDurationDuration.add]
+-/
+#guard_msgs in
+#print axioms add_counter_overflow
+
+/--
+info: 'Proofs.GrepPrinter.Stats.add_assign_ref_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration,
+ core.time.Duration.Insts.CoreCmpPartialEqDuration.eq,
+ core.time.Duration.Insts.CoreDefaultDefault.default,
+ core.time.Duration.Insts.CoreOpsArithAddAssignDuration.add_assign,
+ core.time.Duration.Insts.CoreOpsArithAddDurationDuration.add]
+-/
+#guard_msgs in
+#print axioms add_assign_ref_spec
+
+/--
+info: 'Proofs.GrepPrinter.Stats.add_assign_ref_elapsed_overflow' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration,
+ core.time.Duration.Insts.CoreCmpPartialEqDuration.eq,
+ core.time.Duration.Insts.CoreDefaultDefault.default,
+ core.time.Duration.Insts.CoreOpsArithAddAssignDuration.add_assign,
+ core.time.Duration.Insts.CoreOpsArithAddDurationDuration.add]
+-/
+#guard_msgs in
+#print axioms add_assign_ref_elapsed_overflow
+
+/--
+info: 'Proofs.GrepPrinter.Stats.add_assign_ref_counter_overflow' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration,
+ core.time.Duration.Insts.CoreCmpPartialEqDuration.eq,
+ core.time.Duration.Insts.CoreDefaultDefault.default,
+ core.time.Duration.Insts.CoreOpsArithAddAssignDuration.add_assign,
+ core.time.Duration.Insts.CoreOpsArithAddDurationDuration.add]
+-/
+#guard_msgs in
+#print axioms add_assign_ref_counter_overflow
+
+/--
+info: 'Proofs.GrepPrinter.Stats.add_assign_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration,
+ core.time.Duration.Insts.CoreCmpPartialEqDuration.eq,
+ core.time.Duration.Insts.CoreDefaultDefault.default,
+ core.time.Duration.Insts.CoreOpsArithAddAssignDuration.add_assign,
+ core.time.Duration.Insts.CoreOpsArithAddDurationDuration.add]
+-/
+#guard_msgs in
+#print axioms add_assign_spec
+
+/--
+info: 'Proofs.GrepPrinter.Stats.add_assign_elapsed_overflow' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration,
+ core.time.Duration.Insts.CoreCmpPartialEqDuration.eq,
+ core.time.Duration.Insts.CoreDefaultDefault.default,
+ core.time.Duration.Insts.CoreOpsArithAddAssignDuration.add_assign,
+ core.time.Duration.Insts.CoreOpsArithAddDurationDuration.add]
+-/
+#guard_msgs in
+#print axioms add_assign_elapsed_overflow
+
+/--
+info: 'Proofs.GrepPrinter.Stats.add_assign_counter_overflow' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ core.time.Duration,
+ core.time.Duration.Insts.CoreCmpPartialEqDuration.eq,
+ core.time.Duration.Insts.CoreDefaultDefault.default,
+ core.time.Duration.Insts.CoreOpsArithAddAssignDuration.add_assign,
+ core.time.Duration.Insts.CoreOpsArithAddDurationDuration.add]
+-/
+#guard_msgs in
+#print axioms add_assign_counter_overflow
+
+-- === End axiom guards ===
+
 end Specs.GrepPrinter.Stats

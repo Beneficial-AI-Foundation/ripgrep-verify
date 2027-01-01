@@ -26,6 +26,18 @@ open Specs.Defs.AeneasCommon Specs.Memchr Specs.Defs.Ignore
 
 namespace ignore.overrides
 
+private theorem try_branch_ok {T E : Type} (x : T) :
+    core.result.Result.Insts.CoreOpsTry.branch (core.result.Result.Ok x : core.result.Result T E) ⦃
+      (cf : core.ops.control_flow.ControlFlow (core.result.Result Never E) T) =>
+      cf = .Continue x ⦄ :=
+  (WP.spec_ok _).mpr rfl
+
+private theorem try_branch_err {T E : Type} (e : E) :
+    core.result.Result.Insts.CoreOpsTry.branch (core.result.Result.Err e : core.result.Result T E) ⦃
+      (cf : core.ops.control_flow.ControlFlow (core.result.Result Never E) T) =>
+      cf = .Break (.Err e) ⦄ :=
+  (WP.spec_ok _).mpr rfl
+
 -- ============================================================================
 -- `Override`
 -- ============================================================================
@@ -43,7 +55,10 @@ theorem Override.empty_spec (env : IgnoreEnv)
       giGlobs ov = [] ∧
       giNumIgnores ov = 0#u64 ∧
       giNumWhitelists ov = 0#u64 ⦄ := by
-  sorry
+  unfold Override.empty
+  apply WP.spec_bind (Gitignore.empty_spec env hExt hPool)
+  intro g hg
+  exact (WP.spec_ok _).mpr hg
 
 /-- `overrides::Override::path`: returns the override matcher's root path. -/
 @[step]
@@ -51,7 +66,8 @@ theorem Override.path_spec (env : IgnoreEnv) (self : Override)
     (hDeref : PathBufDerefClause env) :
     Override.path self ⦃ (p : FsPath) =>
       env.pathBytes p = env.pathBufBytes self.root ⦄ := by
-  sorry
+  unfold Override.path
+  exact Gitignore.path_spec env self hDeref
 
 /-- `overrides::Override::is_empty`: returns `true` iff the underlying compiled
 `GlobSet` has zero patterns (narrow `GlobSetIsEmptyClause` prerequisite). -/
@@ -61,7 +77,8 @@ theorem Override.is_empty_spec (env : IgnoreEnv) (self : Override)
     (hGs : GlobSetIsEmptyClause env) :
     Override.is_empty self ⦃ (res : Bool) =>
       res = (giGlobs self).isEmpty ⦄ := by
-  sorry
+  unfold Override.is_empty
+  exact Gitignore.is_empty_spec env self hInv hGs
 
 /-- `overrides::Override::num_ignores`: returns the count of ignore overrides
 (the underlying `Gitignore::num_whitelists`, inverted). -/
@@ -69,7 +86,8 @@ theorem Override.is_empty_spec (env : IgnoreEnv) (self : Override)
 theorem Override.num_ignores_spec (self : Override) :
     Override.num_ignores self ⦃ (res : U64) =>
       res = giNumWhitelists self ⦄ := by
-  sorry
+  unfold Override.num_ignores
+  exact Gitignore.num_whitelists_spec self
 
 /-- `overrides::Override::num_whitelists`: returns the count of whitelist
 overrides (the underlying `Gitignore::num_ignores`, inverted). -/
@@ -77,7 +95,8 @@ overrides (the underlying `Gitignore::num_ignores`, inverted). -/
 theorem Override.num_whitelists_spec (self : Override) :
     Override.num_whitelists self ⦃ (res : U64) =>
       res = giNumIgnores self ⦄ := by
-  sorry
+  unfold Override.num_whitelists
+  exact Gitignore.num_ignores_spec self
 
 /-- `overrides::Override::matched`: exact decision via `overrideMatchDecision`:
 - Empty override set always returns `Match::None`.
@@ -98,7 +117,62 @@ theorem Override.matched_spec {P : Type}
     Override.matched asRefInst self path is_dir
       ⦃ (res : Match OvGlob) =>
         res = overrideMatchDecision env self (env.pathBytes target) is_dir ⦄ := by
-  sorry
+  unfold Override.matched overrideMatchDecision
+  have hGs : GlobSetIsEmptyClause env := hExt.2.2.2.2.2.2.2.2.1.1
+  apply WP.spec_bind (Override.is_empty_spec env self hInv hGs)
+  intro b hb; rw [hb]
+  cases hemp : (giGlobs self).isEmpty with
+  | true =>
+    simp only [↓reduceIte]
+    have hgi_none : giDirectMatch env self (env.pathBytes target) is_dir = .None := by
+      unfold giDirectMatch
+      have he : self.globs.val.isEmpty = true := hemp
+      simp [he]
+    have hnum0 : (giNumIgnores self).val = 0 := by
+      have hnil : self.globs.val = [] := List.isEmpty_iff.mp hemp
+      have hni := hInv.2.1
+      simp only [hnil, List.filter_nil, List.length_nil] at hni
+      exact hni
+    rw [hgi_none]
+    apply (WP.spec_ok _).mpr
+    simp [hnum0]
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    apply WP.spec_bind (Gitignore.matched_spec asRefInst env self path is_dir target hInv hAsRef hExt hPool)
+    intro m ⟨hm, _⟩
+    have hinv : Match.invert m ⦃ (mat : Match GiGlob) => mat = matchInvert m ⦄ := by
+      unfold Match.invert matchInvert
+      cases m <;> exact (WP.spec_ok _).mpr rfl
+    apply WP.spec_bind hinv
+    intro mat hmat
+    have hisn : Match.is_none mat ⦃ (b1 : Bool) => b1 = matchIsNone mat ⦄ := by
+      unfold Match.is_none matchIsNone
+      cases mat <;> exact (WP.spec_ok _).mpr rfl
+    apply WP.spec_bind hisn
+    intro b1 hb1
+    rw [hb1, hmat, hm]
+    cases hdm : giDirectMatch env self (env.pathBytes target) is_dir with
+    | Ignore g =>
+      exact (WP.spec_ok _).mpr rfl
+    | Whitelist g =>
+      exact (WP.spec_ok _).mpr rfl
+    | None =>
+      apply WP.spec_bind (Override.num_whitelists_spec self)
+      intro i hi; rw [hi]
+      by_cases hgt : giNumIgnores self > 0#u64
+      · simp only [hgt, ↓reduceIte]
+        have hgt_nat : (giNumIgnores self).val > 0 := by scalar_tac
+        cases is_dir with
+        | true =>
+          exact (WP.spec_ok _).mpr (by simp)
+        | false =>
+          unfold Glob.unmatched
+          apply WP.spec_bind ((WP.spec_ok (p := fun g => g = overrides.GlobInner.UnmatchedIgnore) _).mpr rfl)
+          intro g hg; rw [hg]
+          exact (WP.spec_ok _).mpr (by simp [hgt_nat])
+      · simp only [hgt, ↓reduceIte]
+        have hle_nat : ¬ ((giNumIgnores self).val > 0) := by scalar_tac
+        exact (WP.spec_ok _).mpr (by simp [hle_nat])
 
 -- ============================================================================
 -- `OverrideBuilder`
@@ -119,7 +193,13 @@ theorem OverrideBuilder.new_spec {P : Type}
       obGlobs ob = [] ∧
       ob.builder.case_insensitive = false ∧
       ob.builder.allow_unclosed_class = false ⦄ := by
-  sorry
+  unfold OverrideBuilder.new
+  apply WP.spec_bind (GitignoreBuilder.new_spec asRefInst env path target hAsRef hExt)
+  intro builder ⟨hinv, hroot, hglobs, hci, _⟩
+  apply WP.spec_bind (GitignoreBuilder.allow_unclosed_class_spec builder false)
+  rintro ⟨gb, back⟩ ⟨hgb, hback⟩
+  rw [hback, hgb]
+  exact (WP.spec_ok _).mpr ⟨hinv, hroot, hglobs, hci, rfl⟩
 
 /-- `overrides::OverrideBuilder::build`: compiles accumulated overrides into a
 valid `Override` preserving exact `CompiledGlobSpec`s, ordered globs, and root
@@ -138,7 +218,22 @@ theorem OverrideBuilder.build_spec (env : IgnoreEnv) (self : OverrideBuilder)
           env.pathBufBytes ov.root = env.pathBufBytes self.builder.root ∧
           giGlobs ov = obGlobs self
         | .Err _ => ¬ (obGlobs self).isEmpty ⦄ := by
-  sorry
+  unfold OverrideBuilder.build
+  apply WP.spec_bind (GitignoreBuilder.build_spec env self.builder hInv hExt hPool)
+  intro r hr
+  cases r with
+  | Ok ov =>
+    apply WP.spec_bind (try_branch_ok ov)
+    intro cf hcf; rw [hcf]
+    exact (WP.spec_ok _).mpr hr
+  | Err e =>
+    apply WP.spec_bind (try_branch_err e)
+    intro cf hcf; rw [hcf]
+    simp only [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+      core.convert.FromSame.from]
+    apply WP.spec_bind ((WP.spec_ok (p := fun x => x = e) e).mpr rfl)
+    intro e1 he1; rw [he1]
+    exact (WP.spec_ok _).mpr hr
 
 /-- `overrides::OverrideBuilder::add`: adds one override glob via
 `GitignoreBuilder::add_line(None, glob)`:
@@ -183,7 +278,32 @@ theorem OverrideBuilder.add_spec (env : IgnoreEnv)
         | .globErr orig =>
           (∃ msg, res = .Err (.Glob (some orig) msg)) ∧
           (∀ r, back r = self) ⦄ := by
-  sorry
+  unfold OverrideBuilder.add
+  apply WP.spec_bind (GitignoreBuilder.add_line_spec env self.builder none glob hInv hUtf8 hCap hExt)
+  rintro ⟨r, add_back⟩ hadd
+  cases hcomp : compileGiLinePure env.globCompiles self.builder.case_insensitive
+      self.builder.allow_unclosed_class (env.strText glob) with
+  | skip =>
+    rw [hcomp] at hadd
+    rcases hadd with ⟨hr, hbk_ok, _⟩
+    rw [hr]
+    have hgb : add_back (.Ok self.builder) = self.builder := hbk_ok self.builder
+    apply (WP.spec_ok _).mpr
+    refine ⟨by rw [hgb], fun ob => rfl, fun e => by rw [hgb]⟩
+  | added rule spec =>
+    rw [hcomp] at hadd
+    rcases hadd with ⟨gb, hr, hinv', hroot', hci', hauc', hspecs', hglobs', hbk_ok, _⟩
+    rw [hr]
+    have hgb : add_back (.Ok gb) = gb := hbk_ok gb
+    apply (WP.spec_ok _).mpr
+    refine ⟨{ builder := gb }, by rw [hgb], hinv', hroot', hci', hauc', hspecs', hglobs',
+      fun ob => rfl, fun e => by rw [hgb]⟩
+  | globErr orig =>
+    rw [hcomp] at hadd
+    rcases hadd with ⟨⟨msg, hr⟩, hbk⟩
+    rw [hr]
+    apply (WP.spec_ok _).mpr
+    refine ⟨⟨msg, rfl⟩, fun r1 => by rw [hbk]⟩
 
 /-- `overrides::OverrideBuilder::case_insensitive`: updates `case_insensitive`
 for subsequent overrides; always returns `Ok` with branch-specific write-back. -/
@@ -198,7 +318,15 @@ theorem OverrideBuilder.case_insensitive_spec
         res = .Ok expected ∧
         (∀ ob, back (.Ok ob) = ob) ∧
         (∀ e, back (.Err e) = expected) ⦄ := by
-  sorry
+  unfold OverrideBuilder.case_insensitive
+  apply WP.spec_bind (GitignoreBuilder.case_insensitive_spec self.builder yes)
+  rintro ⟨r, ci_back⟩ ⟨hr, hbk_ok, _⟩
+  rw [hr]
+  have hgb : ci_back (.Ok { self.builder with case_insensitive := yes }) =
+      { self.builder with case_insensitive := yes } :=
+    hbk_ok { self.builder with case_insensitive := yes }
+  apply (WP.spec_ok _).mpr
+  refine ⟨by rw [hgb], fun ob => rfl, fun e => by rw [hgb]⟩
 
 /-- `overrides::OverrideBuilder::allow_unclosed_class`: pure `&mut self`
 setter updating `allow_unclosed_class` with identity write-back. -/
@@ -209,6 +337,10 @@ theorem OverrideBuilder.allow_unclosed_class_spec
       ⦃ (res : OverrideBuilder) (back : OverrideBuilder → OverrideBuilder) =>
         res = { builder := { self.builder with allow_unclosed_class := yes } } ∧
         back = id ⦄ := by
-  sorry
+  unfold OverrideBuilder.allow_unclosed_class
+  apply WP.spec_bind (GitignoreBuilder.allow_unclosed_class_spec self.builder yes)
+  rintro ⟨gb, back⟩ ⟨hgb, hback⟩
+  rw [hback, hgb]
+  exact (WP.spec_ok _).mpr ⟨rfl, rfl⟩
 
 end ignore.overrides

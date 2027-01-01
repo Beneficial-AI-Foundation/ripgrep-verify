@@ -35,8 +35,8 @@ Claim: `conditional` on `EscapeContract`. -/
 theorem escape.escape_spec (bytes : Slice U8)
     (h_esc : EscapeContract) :
     escape.escape bytes ⦃ (s : String) =>
-      stringUtf8Bytes s = escapeBytesSpec bytes.val ⦄ := by
-  sorry
+      stringUtf8Bytes s = escapeBytesSpec bytes.val ⦄ :=
+  h_esc bytes
 
 /-- **Spec theorem for `grep_cli::escape_os`**
 
@@ -49,8 +49,8 @@ Claim: `conditional` on `EscapeModel`. -/
 theorem escape.escape_os_spec (stdv : GrepCliStdViews) (string : OsStr)
     (h_esc : EscapeModel stdv.osBytes escape.escape_os) :
     escape.escape_os string ⦃ (s : String) =>
-      stringUtf8Bytes s = escapeBytesSpec (stdv.osBytes string) ⦄ := by
-  sorry
+      stringUtf8Bytes s = escapeBytesSpec (stdv.osBytes string) ⦄ :=
+  h_esc string
 
 /-- **Spec theorem for `grep_cli::unescape`**
 
@@ -62,8 +62,8 @@ Claim: `conditional` on `UnescapeContract`. -/
 @[step]
 theorem escape.unescape_spec (s : Str)
     (h_unesc : UnescapeContract) :
-    escape.unescape s ⦃ (v : Vec U8) => v.val = unescapeBytesSpec s.val ⦄ := by
-  sorry
+    escape.unescape s ⦃ (v : Vec U8) => v.val = unescapeBytesSpec s.val ⦄ :=
+  h_unesc s
 
 /-- **Spec theorem for `grep_cli::unescape_os`**
 
@@ -89,6 +89,25 @@ theorem escape.unescape_os_spec (stdv : GrepCliStdViews) (string : OsStr)
     (h_unesc : UnescapeContract) :
     escape.unescape_os string ⦃ (v : Vec U8) =>
       v.val = unescapeBytesSpec (lossyUtf8Bytes (stdv.osBytes string)) ⦄ := by
-  sorry
+  unfold escape.unescape_os
+  apply WP.spec_bind h_lossy
+  intro c hc
+  cases c with
+  | Borrowed s =>
+    rcases hc with ⟨_, hs⟩
+    apply WP.spec_bind (h_alloc.2.2.2.1 (.Borrowed s) (by trivial))
+    intro s' hs'
+    dsimp only at hs'
+    apply WP.spec_mono (h_unesc s')
+    intro v hv
+    rw [hv, hs', hs]
+  | Owned st =>
+    rcases hc with ⟨hfit, hst⟩
+    apply WP.spec_bind (h_alloc.2.2.2.1 (.Owned st) hfit)
+    intro s' hs'
+    dsimp only at hs'
+    apply WP.spec_mono (h_unesc s')
+    intro v hv
+    rw [hv, hs', hst]
 
 end grep_cli

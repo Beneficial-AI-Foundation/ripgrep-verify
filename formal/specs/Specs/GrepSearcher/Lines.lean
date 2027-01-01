@@ -74,4 +74,79 @@ recall LineIter.next_spec (env : GsEnv) (self : LineIter)
           iterPos nextIter = e
         | _, _ => False ⦄
 
+-- === Axiom guards (verified by Lean kernel via #guard_msgs) ===
+
+/--
+info: 'grep_searcher.lines.LineStep.new_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms LineStep.new_spec
+
+/--
+info: 'grep_searcher.lines.LineStep.next_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ grep_searcher.memchr_1.memchr.memchr]
+-/
+#guard_msgs in
+#print axioms LineStep.next_spec
+
+/--
+info: 'grep_searcher.lines.LineStep.next_end_oob_panic' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ grep_searcher.memchr_1.memchr.memchr]
+-/
+#guard_msgs in
+#print axioms LineStep.next_end_oob_panic
+
+/--
+info: 'grep_searcher.lines.LineStep.next_pos_oob_undef' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ grep_searcher.memchr_1.memchr.memchr]
+-/
+#guard_msgs in
+#print axioms LineStep.next_pos_oob_undef
+
+/--
+info: 'grep_searcher.lines.LineStep.advance_to_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms LineStep.advance_to_spec
+
+/--
+info: 'grep_searcher.lines.LineStep.advance_to_panic' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms LineStep.advance_to_panic
+
+/--
+info: 'grep_searcher.lines.LineIter.new_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms LineIter.new_spec
+
+/--
+info: 'grep_searcher.lines.LineIter.next_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ grep_searcher.encoding_rs.Encoding,
+ grep_searcher.encoding_rs_io.DecodeReaderBytesBuilder,
+ grep_searcher.grep_matcher.ByteSet,
+ grep_searcher.grep_matcher.LineTerminator,
+ grep_searcher.grep_matcher.Match,
+ grep_searcher.core.cell.RefCell,
+ grep_searcher.grep_matcher.Match.new,
+ grep_searcher.memchr_1.memchr.memchr,
+ grep_searcher.searcher.encoding_opaque.Encoding,
+ grep_searcher.SliceU8.Insts.CoreOpsIndexIndexMatchSliceU8.index,
+ grep_searcher.core.io.error.Error,
+ grep_searcher.core.str.error.Utf8Error]
+-/
+#guard_msgs in
+#print axioms LineIter.next_spec
+
+-- === End axiom guards ===
+
 end Specs.GrepSearcher.Lines

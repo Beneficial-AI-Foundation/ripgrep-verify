@@ -32,7 +32,10 @@ theorem is_tty_stdin_spec (isTty : Bool)
     (h_stdin : stdin ⦃ (s : Stdin) =>
       StdIoStdioIsTerminal.is_terminal s ⦃ (b : Bool) => b = isTty ⦄ ⦄) :
     is_tty_stdin ⦃ (b : Bool) => b = isTty ⦄ := by
-  sorry
+  unfold is_tty_stdin
+  apply WP.spec_bind h_stdin
+  intro s hs
+  exact hs
 
 /-- **Spec theorem for `grep_cli::is_tty_stdout`**
 
@@ -45,7 +48,10 @@ theorem is_tty_stdout_spec (isTty : Bool)
     (h_stdout : stdout ⦃ (s : Stdout) =>
       StdIoStdioIsTerminal.is_terminal s ⦃ (b : Bool) => b = isTty ⦄ ⦄) :
     is_tty_stdout ⦃ (b : Bool) => b = isTty ⦄ := by
-  sorry
+  unfold is_tty_stdout
+  apply WP.spec_bind h_stdout
+  intro s hs
+  exact hs
 
 /-- **Spec theorem for `grep_cli::is_tty_stderr`**
 
@@ -58,7 +64,10 @@ theorem is_tty_stderr_spec (isTty : Bool)
     (h_stderr : stderr ⦃ (s : Stderr) =>
       StdIoStdioIsTerminal.is_terminal s ⦃ (b : Bool) => b = isTty ⦄ ⦄) :
     is_tty_stderr ⦃ (b : Bool) => b = isTty ⦄ := by
-  sorry
+  unfold is_tty_stderr
+  apply WP.spec_bind h_stderr
+  intro s hs
+  exact hs
 
 /-- **Spec theorem for `grep_cli::is_readable_stdin` (terminal case)**
 
@@ -70,7 +79,13 @@ theorem is_readable_stdin_terminal_spec
     (h_tty : stdin ⦃ (s : Stdin) =>
       StdIoStdioIsTerminal.is_terminal s ⦃ (b : Bool) => b = true ⦄ ⦄) :
     is_readable_stdin ⦃ (b : Bool) => b = false ⦄ := by
-  sorry
+  unfold is_readable_stdin
+  apply WP.spec_bind h_tty
+  intro s hs
+  apply WP.spec_bind hs
+  intro b hb
+  subst hb
+  simp
 
 /-- **Spec theorem for `grep_cli::is_readable_stdin` (non-terminal Unix case)**
 
@@ -99,6 +114,63 @@ theorem is_readable_stdin_unix_spec (cloneOk mdOk isFile isFifo isSock : Bool)
         | .Err _ => cloneOk = false ⦄ ⦄ ⦄) :
     is_readable_stdin ⦃ (b : Bool) =>
       b = (cloneOk && mdOk && (isFile || isFifo || isSock)) ⦄ := by
-  sorry
+  unfold is_readable_stdin
+  apply WP.spec_bind h_not_tty
+  intro s hs
+  apply WP.spec_bind hs
+  intro b hb
+  subst hb
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  unfold is_readable_stdin.imp
+  apply WP.spec_bind h_fd
+  intro s1 hs1
+  apply WP.spec_bind hs1
+  intro bf hbf
+  apply WP.spec_bind hbf
+  intro r hr
+  cases r with
+  | Err err =>
+    subst hr
+    dsimp only
+    step as ⟨i, hi⟩
+    apply WP.spec_bind (h_log_err i false err)
+    intro _ _
+    simp
+  | Ok fd =>
+    rcases hr with ⟨hclone, hfile⟩
+    subst hclone
+    apply WP.spec_bind hfile
+    intro f hf
+    apply WP.spec_bind hf
+    intro r1 hr1
+    cases r1 with
+    | Err err =>
+      subst hr1
+      dsimp only
+      step as ⟨i, hi⟩
+      apply WP.spec_bind (h_log_err i true err)
+      intro _ _
+      simp
+    | Ok md =>
+      rcases hr1 with ⟨hmd, hft⟩
+      subst hmd
+      apply WP.spec_bind hft
+      intro ft ⟨h1, h2, h3⟩
+      apply WP.spec_bind h1
+      intro b1 hb1; subst hb1
+      apply WP.spec_bind h2
+      intro b2 hb2; subst hb2
+      apply WP.spec_bind h3
+      intro b3 hb3; subst hb3
+      have hcomb :
+          (if b1 = true then ok true else if b2 = true then ok true else ok b3) ⦃
+            (r : Bool) => r = (b1 || b2 || b3) ⦄ := by
+        cases b1 <;> cases b2 <;> simp
+      apply WP.spec_bind hcomb
+      intro is_readable hread
+      subst hread
+      apply WP.spec_bind (h_log_res 209#u32 b1 b2 b3 (b1 || b2 || b3))
+      intro _ _
+      simp
 
 end grep_cli

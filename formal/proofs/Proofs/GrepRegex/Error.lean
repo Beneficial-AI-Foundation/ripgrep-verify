@@ -13,6 +13,7 @@ Claim: `exact`. -/
 @[step]
 theorem Error.kind_spec (self : error.Error) :
     Error.impl.kind self ⦃ (result : ErrorKind) => result = self.kind ⦄ := by
-  sorry
+  unfold Error.impl.kind
+  simp
 
 end grep_regex.error

@@ -698,4 +698,811 @@ recall matcher.RegexCaptures.get_spec
       ∃ s e, locsGet self.locs i = some (s, e) ∧ s.val ≤ e.val ∧
         gm = mkMatch s e ∧ matchRange gm = (s, e) ⦄
 
+-- === Axiom guards (verified by Lean kernel via #guard_msgs) ===
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcherBuilder.case_smart_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ RegexBuilder]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcherBuilder.case_smart_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcherBuilder.word_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ RegexBuilder]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcherBuilder.word_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcherBuilder.fixed_strings_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ RegexBuilder]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcherBuilder.fixed_strings_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcherBuilder.whole_line_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ RegexBuilder]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcherBuilder.whole_line_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcherBuilder.disable_utf_check_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ RegexBuilder]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcherBuilder.disable_utf_check_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcherBuilder.new_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ RegexBuilder,
+ RegexBuilder.new]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcherBuilder.new_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcherBuilder.clone_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ RegexBuilder,
+ RegexBuilder.Insts.CoreCloneClone.clone]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcherBuilder.clone_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcherBuilder.debug_fmt_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ RegexBuilder,
+ RegexBuilder.Insts.CoreFmtDebug.fmt]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcherBuilder.debug_fmt_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcherBuilder.caseless_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ RegexBuilder,
+ RegexBuilder.caseless]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcherBuilder.caseless_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcherBuilder.dotall_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ RegexBuilder,
+ RegexBuilder.dotall]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcherBuilder.dotall_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcherBuilder.extended_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ RegexBuilder,
+ RegexBuilder.extended]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcherBuilder.extended_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcherBuilder.multi_line_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ RegexBuilder,
+ RegexBuilder.multi_line]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcherBuilder.multi_line_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcherBuilder.crlf_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ RegexBuilder,
+ RegexBuilder.crlf]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcherBuilder.crlf_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcherBuilder.ucp_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ RegexBuilder,
+ RegexBuilder.ucp]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcherBuilder.ucp_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcherBuilder.utf_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ RegexBuilder,
+ RegexBuilder.utf]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcherBuilder.utf_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcherBuilder.jit_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ RegexBuilder,
+ RegexBuilder.jit]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcherBuilder.jit_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcherBuilder.jit_if_available_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ RegexBuilder,
+ RegexBuilder.jit_if_available]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcherBuilder.jit_if_available_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcherBuilder.max_jit_stack_size_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ RegexBuilder,
+ RegexBuilder.max_jit_stack_size]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcherBuilder.max_jit_stack_size_spec
+
+/--
+info: 'grep_pcre2.matcher.has_uppercase_literal_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ Char.Insts.CoreConvertFromU8.from,
+ Char.is_uppercase]
+-/
+#guard_msgs in
+#print axioms matcher.has_uppercase_literal_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcherBuilder.build_many_empty_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ matcher.trace_final_regex,
+ alloc.fmt.format,
+ must_use,
+ CaptureLocations,
+ Match,
+ Matches,
+ Regex,
+ RegexBuilder,
+ pcre2.error.Error,
+ escape,
+ Char.Insts.CoreConvertFromU8.from,
+ Shared0T.Insts.CoreFmtDisplay.fmt,
+ Slice.Insts.AllocSliceJoinShared0StrString.join,
+ Str.Insts.CoreFmtDisplay.fmt,
+ alloc.slice.Slice.join,
+ Regex.capture_names,
+ RegexBuilder.build,
+ RegexBuilder.caseless,
+ std.hash.random.DefaultHasher,
+ std.hash.random.RandomState,
+ alloc.string.ToString.Blanket.to_string,
+ Char.is_uppercase,
+ std.collections.hash.map.HashMap,
+ alloc.string.String.Insts.CoreBorrowBorrowStr.borrow,
+ alloc.string.String.Insts.CoreCmpPartialEqString.eq,
+ alloc.string.String.Insts.CoreFmtDisplay.fmt,
+ alloc.string.String.Insts.CoreHashHash.hash,
+ alloc.string.String.Insts.CoreOpsDerefDerefStr.deref,
+ RegexBuilder.Insts.CoreCloneClone.clone,
+ pcre2.error.Error.Insts.CoreFmtDebug.fmt,
+ pcre2.error.Error.Insts.CoreFmtDisplay.fmt,
+ std.collections.hash.map.HashMap.insert,
+ std.collections.hash.map.HashMapKVRandomStateGlobal.new,
+ std.hash.random.DefaultHasher.Insts.CoreHashHasher.finish,
+ std.hash.random.DefaultHasher.Insts.CoreHashHasher.write,
+ std.hash.random.RandomState.Insts.CoreHashBuildHasherDefaultHasher.build_hasher]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcherBuilder.build_many_empty_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcherBuilder.build_many_empty_traces_before_build_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ matcher.trace_final_regex,
+ alloc.fmt.format,
+ must_use,
+ Regex,
+ RegexBuilder,
+ pcre2.error.Error,
+ escape,
+ Char.Insts.CoreConvertFromU8.from,
+ Shared0T.Insts.CoreFmtDisplay.fmt,
+ Slice.Insts.AllocSliceJoinShared0StrString.join,
+ Str.Insts.CoreFmtDisplay.fmt,
+ alloc.slice.Slice.join,
+ Regex.capture_names,
+ RegexBuilder.build,
+ RegexBuilder.caseless,
+ std.hash.random.DefaultHasher,
+ std.hash.random.RandomState,
+ alloc.string.ToString.Blanket.to_string,
+ Char.is_uppercase,
+ std.collections.hash.map.HashMap,
+ alloc.string.String.Insts.CoreBorrowBorrowStr.borrow,
+ alloc.string.String.Insts.CoreCmpPartialEqString.eq,
+ alloc.string.String.Insts.CoreFmtDisplay.fmt,
+ alloc.string.String.Insts.CoreHashHash.hash,
+ alloc.string.String.Insts.CoreOpsDerefDerefStr.deref,
+ RegexBuilder.Insts.CoreCloneClone.clone,
+ pcre2.error.Error.Insts.CoreFmtDebug.fmt,
+ pcre2.error.Error.Insts.CoreFmtDisplay.fmt,
+ std.collections.hash.map.HashMap.insert,
+ std.collections.hash.map.HashMapKVRandomStateGlobal.new,
+ std.hash.random.DefaultHasher.Insts.CoreHashHasher.finish,
+ std.hash.random.DefaultHasher.Insts.CoreHashHasher.write,
+ std.hash.random.RandomState.Insts.CoreHashBuildHasherDefaultHasher.build_hasher]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcherBuilder.build_many_empty_traces_before_build_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcherBuilder.build_many_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ matcher.trace_final_regex,
+ alloc.fmt.format,
+ must_use,
+ CaptureLocations,
+ Match,
+ Matches,
+ Regex,
+ RegexBuilder,
+ pcre2.error.Error,
+ escape,
+ Char.Insts.CoreConvertFromU8.from,
+ Shared0T.Insts.CoreFmtDisplay.fmt,
+ Slice.Insts.AllocSliceJoinShared0StrString.join,
+ Str.Insts.CoreFmtDisplay.fmt,
+ alloc.slice.Slice.join,
+ Regex.capture_names,
+ RegexBuilder.build,
+ RegexBuilder.caseless,
+ std.hash.random.DefaultHasher,
+ std.hash.random.RandomState,
+ alloc.string.ToString.Blanket.to_string,
+ Char.is_uppercase,
+ std.collections.hash.map.HashMap,
+ alloc.string.String.Insts.CoreBorrowBorrowStr.borrow,
+ alloc.string.String.Insts.CoreCmpPartialEqString.eq,
+ alloc.string.String.Insts.CoreFmtDisplay.fmt,
+ alloc.string.String.Insts.CoreHashHash.hash,
+ alloc.string.String.Insts.CoreOpsDerefDerefStr.deref,
+ RegexBuilder.Insts.CoreCloneClone.clone,
+ pcre2.error.Error.Insts.CoreFmtDebug.fmt,
+ pcre2.error.Error.Insts.CoreFmtDisplay.fmt,
+ std.collections.hash.map.HashMap.insert,
+ std.collections.hash.map.HashMapKVRandomStateGlobal.new,
+ std.hash.random.DefaultHasher.Insts.CoreHashHasher.finish,
+ std.hash.random.DefaultHasher.Insts.CoreHashHasher.write,
+ std.hash.random.RandomState.Insts.CoreHashBuildHasherDefaultHasher.build_hasher]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcherBuilder.build_many_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcherBuilder.build_many_traces_before_build_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ matcher.trace_final_regex,
+ alloc.fmt.format,
+ must_use,
+ Regex,
+ RegexBuilder,
+ pcre2.error.Error,
+ escape,
+ Char.Insts.CoreConvertFromU8.from,
+ Shared0T.Insts.CoreFmtDisplay.fmt,
+ Slice.Insts.AllocSliceJoinShared0StrString.join,
+ Str.Insts.CoreFmtDisplay.fmt,
+ alloc.slice.Slice.join,
+ Regex.capture_names,
+ RegexBuilder.build,
+ RegexBuilder.caseless,
+ std.hash.random.DefaultHasher,
+ std.hash.random.RandomState,
+ alloc.string.ToString.Blanket.to_string,
+ Char.is_uppercase,
+ std.collections.hash.map.HashMap,
+ alloc.string.String.Insts.CoreBorrowBorrowStr.borrow,
+ alloc.string.String.Insts.CoreCmpPartialEqString.eq,
+ alloc.string.String.Insts.CoreFmtDisplay.fmt,
+ alloc.string.String.Insts.CoreHashHash.hash,
+ alloc.string.String.Insts.CoreOpsDerefDerefStr.deref,
+ RegexBuilder.Insts.CoreCloneClone.clone,
+ pcre2.error.Error.Insts.CoreFmtDebug.fmt,
+ pcre2.error.Error.Insts.CoreFmtDisplay.fmt,
+ std.collections.hash.map.HashMap.insert,
+ std.collections.hash.map.HashMapKVRandomStateGlobal.new,
+ std.hash.random.DefaultHasher.Insts.CoreHashHasher.finish,
+ std.hash.random.DefaultHasher.Insts.CoreHashHasher.write,
+ std.hash.random.RandomState.Insts.CoreHashBuildHasherDefaultHasher.build_hasher]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcherBuilder.build_many_traces_before_build_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcherBuilder.build_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ matcher.trace_final_regex,
+ alloc.fmt.format,
+ must_use,
+ CaptureLocations,
+ Match,
+ Matches,
+ Regex,
+ RegexBuilder,
+ pcre2.error.Error,
+ escape,
+ Char.Insts.CoreConvertFromU8.from,
+ Shared0T.Insts.CoreConvertAsRef.as_ref,
+ Shared0T.Insts.CoreFmtDisplay.fmt,
+ Slice.Insts.AllocSliceJoinShared0StrString.join,
+ Str.Insts.CoreConvertAsRefStr.as_ref,
+ Str.Insts.CoreFmtDisplay.fmt,
+ alloc.slice.Slice.join,
+ Regex.capture_names,
+ RegexBuilder.build,
+ RegexBuilder.caseless,
+ std.hash.random.DefaultHasher,
+ std.hash.random.RandomState,
+ alloc.string.ToString.Blanket.to_string,
+ Char.is_uppercase,
+ std.collections.hash.map.HashMap,
+ alloc.string.String.Insts.CoreBorrowBorrowStr.borrow,
+ alloc.string.String.Insts.CoreCmpPartialEqString.eq,
+ alloc.string.String.Insts.CoreFmtDisplay.fmt,
+ alloc.string.String.Insts.CoreHashHash.hash,
+ alloc.string.String.Insts.CoreOpsDerefDerefStr.deref,
+ RegexBuilder.Insts.CoreCloneClone.clone,
+ pcre2.error.Error.Insts.CoreFmtDebug.fmt,
+ pcre2.error.Error.Insts.CoreFmtDisplay.fmt,
+ std.collections.hash.map.HashMap.insert,
+ std.collections.hash.map.HashMapKVRandomStateGlobal.new,
+ std.hash.random.DefaultHasher.Insts.CoreHashHasher.finish,
+ std.hash.random.DefaultHasher.Insts.CoreHashHasher.write,
+ std.hash.random.RandomState.Insts.CoreHashBuildHasherDefaultHasher.build_hasher]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcherBuilder.build_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcher.new_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ matcher.trace_final_regex,
+ alloc.fmt.format,
+ must_use,
+ CaptureLocations,
+ Match,
+ Matches,
+ Regex,
+ RegexBuilder,
+ pcre2.error.Error,
+ escape,
+ Char.Insts.CoreConvertFromU8.from,
+ Shared0T.Insts.CoreConvertAsRef.as_ref,
+ Shared0T.Insts.CoreFmtDisplay.fmt,
+ Slice.Insts.AllocSliceJoinShared0StrString.join,
+ Str.Insts.CoreConvertAsRefStr.as_ref,
+ Str.Insts.CoreFmtDisplay.fmt,
+ alloc.slice.Slice.join,
+ Regex.capture_names,
+ RegexBuilder.build,
+ RegexBuilder.caseless,
+ RegexBuilder.new,
+ std.hash.random.DefaultHasher,
+ std.hash.random.RandomState,
+ alloc.string.ToString.Blanket.to_string,
+ Char.is_uppercase,
+ std.collections.hash.map.HashMap,
+ alloc.string.String.Insts.CoreBorrowBorrowStr.borrow,
+ alloc.string.String.Insts.CoreCmpPartialEqString.eq,
+ alloc.string.String.Insts.CoreFmtDisplay.fmt,
+ alloc.string.String.Insts.CoreHashHash.hash,
+ alloc.string.String.Insts.CoreOpsDerefDerefStr.deref,
+ RegexBuilder.Insts.CoreCloneClone.clone,
+ pcre2.error.Error.Insts.CoreFmtDebug.fmt,
+ pcre2.error.Error.Insts.CoreFmtDisplay.fmt,
+ std.collections.hash.map.HashMap.insert,
+ std.collections.hash.map.HashMapKVRandomStateGlobal.new,
+ std.hash.random.DefaultHasher.Insts.CoreHashHasher.finish,
+ std.hash.random.DefaultHasher.Insts.CoreHashHasher.write,
+ std.hash.random.RandomState.Insts.CoreHashBuildHasherDefaultHasher.build_hasher]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcher.new_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcher.clone_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ CaptureLocations,
+ Match,
+ Matches,
+ Regex,
+ RegexBuilder,
+ pcre2.error.Error,
+ std.hash.random.RandomState,
+ std.collections.hash.map.HashMap,
+ alloc.string.String.Insts.CoreCloneClone.clone,
+ Regex.Insts.CoreCloneClone.clone,
+ std.hash.random.RandomState.Insts.CoreCloneClone.clone,
+ std.collections.hash.map.HashMap.Insts.CoreCloneClone.clone]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcher.clone_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcher.debug_fmt_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ Regex,
+ std.hash.random.RandomState,
+ std.collections.hash.map.HashMap,
+ alloc.string.String.Insts.CoreFmtDebug.fmt,
+ Regex.Insts.CoreFmtDebug.fmt,
+ std.collections.hash.map.HashMap.Insts.CoreFmtDebug.fmt]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcher.debug_fmt_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcher.find_at_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ grep_matcher.Match,
+ grep_matcher.Match.new,
+ CaptureLocations,
+ Match,
+ Matches,
+ Regex,
+ RegexBuilder,
+ pcre2.error.Error,
+ Match.end,
+ Match.start,
+ Regex.find_at,
+ std.hash.random.RandomState,
+ alloc.string.ToString.Blanket.to_string,
+ std.collections.hash.map.HashMap,
+ pcre2.error.Error.Insts.CoreFmtDebug.fmt,
+ pcre2.error.Error.Insts.CoreFmtDisplay.fmt]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcher.find_at_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcher.find_at_oob_panic_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ grep_matcher.Match,
+ grep_matcher.Match.new,
+ CaptureLocations,
+ Match,
+ Matches,
+ Regex,
+ RegexBuilder,
+ pcre2.error.Error,
+ Match.end,
+ Match.start,
+ Regex.find_at,
+ std.hash.random.RandomState,
+ alloc.string.ToString.Blanket.to_string,
+ std.collections.hash.map.HashMap,
+ pcre2.error.Error.Insts.CoreFmtDebug.fmt,
+ pcre2.error.Error.Insts.CoreFmtDisplay.fmt]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcher.find_at_oob_panic_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcher.find_at_jit_stack_panic_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ grep_matcher.Match,
+ grep_matcher.Match.new,
+ CaptureLocations,
+ Match,
+ Matches,
+ Regex,
+ RegexBuilder,
+ pcre2.error.Error,
+ Match.end,
+ Match.start,
+ Regex.find_at,
+ std.hash.random.RandomState,
+ alloc.string.ToString.Blanket.to_string,
+ std.collections.hash.map.HashMap,
+ pcre2.error.Error.Insts.CoreFmtDebug.fmt,
+ pcre2.error.Error.Insts.CoreFmtDisplay.fmt]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcher.find_at_jit_stack_panic_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcher.new_captures_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ CaptureLocations,
+ Match,
+ Matches,
+ Regex,
+ RegexBuilder,
+ pcre2.error.Error,
+ Regex.capture_locations,
+ std.hash.random.RandomState,
+ std.collections.hash.map.HashMap]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcher.new_captures_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcher.new_captures_jit_stack_panic_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ CaptureLocations,
+ Match,
+ Matches,
+ Regex,
+ RegexBuilder,
+ pcre2.error.Error,
+ Regex.capture_locations,
+ std.hash.random.RandomState,
+ std.collections.hash.map.HashMap]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcher.new_captures_jit_stack_panic_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcher.capture_count_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ Regex,
+ Regex.captures_len,
+ std.hash.random.RandomState,
+ std.collections.hash.map.HashMap]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcher.capture_count_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcher.capture_index_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ Regex,
+ Str.Insts.CoreCmpPartialEqStr.eq,
+ Str.Insts.CoreHashHash.hash,
+ OptionShared0T.copied,
+ std.hash.random.DefaultHasher,
+ std.hash.random.RandomState,
+ std.collections.hash.map.HashMap,
+ alloc.string.String.Insts.CoreBorrowBorrowStr.borrow,
+ alloc.string.String.Insts.CoreCmpPartialEqString.eq,
+ alloc.string.String.Insts.CoreHashHash.hash,
+ std.collections.hash.map.HashMap.get,
+ std.hash.random.DefaultHasher.Insts.CoreHashHasher.finish,
+ std.hash.random.DefaultHasher.Insts.CoreHashHasher.write,
+ std.hash.random.RandomState.Insts.CoreHashBuildHasherDefaultHasher.build_hasher]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcher.capture_index_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcher.try_find_iter_loop_body_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ grep_matcher.Match,
+ grep_matcher.Match.new,
+ CaptureLocations,
+ Match,
+ Matches,
+ Regex,
+ RegexBuilder,
+ pcre2.error.Error,
+ Match.end,
+ Match.start,
+ Regex.find_iter,
+ alloc.string.ToString.Blanket.to_string,
+ Matches.Insts.CoreIterTraitsIteratorIteratorResultMatchError.next,
+ pcre2.error.Error.Insts.CoreFmtDebug.fmt,
+ pcre2.error.Error.Insts.CoreFmtDisplay.fmt]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcher.try_find_iter_loop_body_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcher.try_find_iter_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ grep_matcher.Match,
+ grep_matcher.Match.new,
+ CaptureLocations,
+ Match,
+ Matches,
+ Regex,
+ RegexBuilder,
+ pcre2.error.Error,
+ Match.end,
+ Match.start,
+ Regex.find_iter,
+ std.hash.random.RandomState,
+ alloc.string.ToString.Blanket.to_string,
+ std.collections.hash.map.HashMap,
+ Matches.Insts.CoreIterTraitsIteratorIteratorResultMatchError.next,
+ pcre2.error.Error.Insts.CoreFmtDebug.fmt,
+ pcre2.error.Error.Insts.CoreFmtDisplay.fmt]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcher.try_find_iter_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcher.try_find_iter_trace_refinement_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ grep_matcher.Match,
+ grep_matcher.Match.new,
+ CaptureLocations,
+ Match,
+ Matches,
+ Regex,
+ RegexBuilder,
+ pcre2.error.Error,
+ Match.end,
+ Match.start,
+ Regex.find_iter,
+ std.hash.random.RandomState,
+ alloc.string.ToString.Blanket.to_string,
+ std.collections.hash.map.HashMap,
+ Matches.Insts.CoreIterTraitsIteratorIteratorResultMatchError.next,
+ pcre2.error.Error.Insts.CoreFmtDebug.fmt,
+ pcre2.error.Error.Insts.CoreFmtDisplay.fmt]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcher.try_find_iter_trace_refinement_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcher.try_find_iter_jit_stack_panic_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ grep_matcher.Match,
+ grep_matcher.Match.new,
+ CaptureLocations,
+ Match,
+ Matches,
+ Regex,
+ RegexBuilder,
+ pcre2.error.Error,
+ Match.end,
+ Match.start,
+ Regex.find_iter,
+ std.hash.random.RandomState,
+ alloc.string.ToString.Blanket.to_string,
+ std.collections.hash.map.HashMap,
+ Matches.Insts.CoreIterTraitsIteratorIteratorResultMatchError.next,
+ pcre2.error.Error.Insts.CoreFmtDebug.fmt,
+ pcre2.error.Error.Insts.CoreFmtDisplay.fmt]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcher.try_find_iter_jit_stack_panic_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcher.captures_at_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ CaptureLocations,
+ Match,
+ Matches,
+ Regex,
+ RegexBuilder,
+ pcre2.error.Error,
+ Regex.captures_read_at,
+ std.hash.random.RandomState,
+ alloc.string.ToString.Blanket.to_string,
+ std.collections.hash.map.HashMap,
+ pcre2.error.Error.Insts.CoreFmtDebug.fmt,
+ pcre2.error.Error.Insts.CoreFmtDisplay.fmt]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcher.captures_at_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexMatcher.captures_at_oob_panic_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ CaptureLocations,
+ Match,
+ Matches,
+ Regex,
+ RegexBuilder,
+ pcre2.error.Error,
+ Regex.captures_read_at,
+ std.hash.random.RandomState,
+ alloc.string.ToString.Blanket.to_string,
+ std.collections.hash.map.HashMap,
+ pcre2.error.Error.Insts.CoreFmtDebug.fmt,
+ pcre2.error.Error.Insts.CoreFmtDisplay.fmt]
+-/
+#guard_msgs in
+#print axioms matcher.RegexMatcher.captures_at_oob_panic_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexCaptures.clone_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ CaptureLocations,
+ Regex,
+ CaptureLocations.Insts.CoreCloneClone.clone]
+-/
+#guard_msgs in
+#print axioms matcher.RegexCaptures.clone_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexCaptures.debug_fmt_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ CaptureLocations,
+ CaptureLocations.Insts.CoreFmtDebug.fmt]
+-/
+#guard_msgs in
+#print axioms matcher.RegexCaptures.debug_fmt_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexCaptures.len_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ CaptureLocations,
+ CaptureLocations.len]
+-/
+#guard_msgs in
+#print axioms matcher.RegexCaptures.len_spec
+
+/--
+info: 'grep_pcre2.matcher.RegexCaptures.get_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ grep_matcher.Match,
+ grep_matcher.Match.new,
+ CaptureLocations,
+ CaptureLocations.get]
+-/
+#guard_msgs in
+#print axioms matcher.RegexCaptures.get_spec
+
+-- === End axiom guards ===
+
 end grep_pcre2

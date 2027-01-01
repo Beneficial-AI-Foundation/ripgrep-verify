@@ -30,4 +30,40 @@ recall generate_pcre2_spec
     generate_pcre2 ⦃ (out : String) (avail : Bool) =>
       out = pcre2UnavailableMsg ∧ avail = false ⦄
 
+-- === Axiom guards (verified by Lean kernel via #guard_msgs) ===
+
+/--
+info: 'rg.flags.doc.version.sign_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms sign_spec
+
+/--
+info: 'rg.flags.doc.version.join_comma_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ alloc.string.String.new,
+ alloc.string.String.push,
+ alloc.string.String.push_str,
+ alloc.string.String.Insts.CoreConvertFromShared0Str.from,
+ alloc.string.String.Insts.CoreOpsDerefDerefStr.deref]
+-/
+#guard_msgs in
+#print axioms join_comma_spec
+
+/--
+info: 'rg.flags.doc.version.generate_pcre2_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ alloc.string.String.new,
+ alloc.string.String.push,
+ alloc.string.String.push_str,
+ alloc.string.String.Insts.CoreConvertFromShared0Str.from,
+ alloc.string.String.Insts.CoreOpsDerefDerefStr.deref]
+-/
+#guard_msgs in
+#print axioms generate_pcre2_spec
+
+-- === End axiom guards ===
+
 end Specs.RgCorePure.Version

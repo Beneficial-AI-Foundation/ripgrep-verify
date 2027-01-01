@@ -240,4 +240,173 @@ recall pattern.patterns_from_stdin_spec
           | .Ok _ => False
           | .Err e => iv.kind e = .other ∧ (iv.payload e).isSome ⦄
 
+-- === Axiom guards (verified by Lean kernel via #guard_msgs) ===
+
+/--
+info: 'grep_cli.pattern.InvalidPatternError.valid_up_to_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms pattern.InvalidPatternError.valid_up_to_spec
+
+/--
+info: 'grep_cli.pattern.InvalidPatternError.from_io_error_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ io_err_other,
+ Shared0T.Insts.CoreFmtDisplay.fmt,
+ Str.Insts.AllocBorrowToOwnedString.to_owned,
+ Str.Insts.CoreFmtDisplay.fmt,
+ alloc.str.Str.repeat,
+ alloc.string.String.from_utf8_lossy,
+ core.io.error.Error,
+ core.num.error.ParseIntError,
+ Str.is_empty,
+ Str.trim,
+ alloc.borrow.Cow.Insts.CoreOpsDerefDeref.deref,
+ alloc.string.String.Insts.CoreBorrowBorrowStr.borrow,
+ alloc.string.String.Insts.CoreFmtDebug.fmt,
+ alloc.string.String.Insts.CoreFmtDisplay.fmt,
+ CoreFmtDebug.fmt,
+ CoreFmtDisplay.fmt,
+ core.num.error.ParseIntError.Insts.CoreFmtDebug.fmt,
+ core.num.error.ParseIntError.Insts.CoreFmtDisplay.fmt]
+-/
+#guard_msgs in
+#print axioms pattern.InvalidPatternError.from_io_error_spec
+
+/--
+info: 'grep_cli.pattern.pattern_from_bytes_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ escape.escape,
+ Str.as_bytes,
+ converts.from_utf8,
+ error.Utf8Error,
+ error.Utf8Error.valid_up_to]
+-/
+#guard_msgs in
+#print axioms pattern.pattern_from_bytes_spec
+
+/--
+info: 'grep_cli.pattern.pattern_from_os_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ escape.escape_os,
+ alloc.fmt.format,
+ Path,
+ PathBuf,
+ Str.Insts.AllocBorrowToOwnedString.to_owned,
+ Str.Insts.CoreFmtDisplay.fmt,
+ alloc.vec.Vec.as_slice,
+ Str.as_bytes,
+ OsStr,
+ OsString,
+ alloc.string.ToString.Blanket.to_string,
+ OsStr.to_str,
+ OsStr.to_string_lossy,
+ alloc.borrow.Cow.Insts.CoreOpsDerefDeref.deref,
+ alloc.string.String.Insts.CoreBorrowBorrowStr.borrow,
+ alloc.string.String.Insts.CoreCloneClone.clone,
+ alloc.string.String.Insts.CoreOpsDerefDerefStr.deref]
+-/
+#guard_msgs in
+#print axioms pattern.pattern_from_os_spec
+
+/--
+info: 'grep_cli.pattern.pattern_from_os_missing_fffd_panic' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ escape.escape_os,
+ alloc.fmt.format,
+ Str.Insts.AllocBorrowToOwnedString.to_owned,
+ Str.Insts.CoreFmtDisplay.fmt,
+ alloc.vec.Vec.as_slice,
+ Str.as_bytes,
+ OsStr,
+ alloc.string.ToString.Blanket.to_string,
+ OsStr.to_str,
+ OsStr.to_string_lossy,
+ alloc.borrow.Cow.Insts.CoreOpsDerefDeref.deref,
+ alloc.string.String.Insts.CoreBorrowBorrowStr.borrow,
+ alloc.string.String.Insts.CoreCloneClone.clone,
+ alloc.string.String.Insts.CoreOpsDerefDerefStr.deref]
+-/
+#guard_msgs in
+#print axioms pattern.pattern_from_os_missing_fffd_panic
+
+/--
+info: 'grep_cli.pattern.patterns_from_reader_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ pattern.patterns_from_reader,
+ core.io.error.Error,
+ core.num.error.ParseIntError]
+-/
+#guard_msgs in
+#print axioms pattern.patterns_from_reader_spec
+
+/--
+info: 'grep_cli.pattern.patterns_from_path_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ io_err_msg,
+ pattern.patterns_from_reader,
+ alloc.fmt.format,
+ core.hint.must_use,
+ core.mem.drop,
+ File,
+ Display,
+ Path,
+ Shared0T.Insts.CoreConvertAsRef.as_ref,
+ Str.Insts.AllocBorrowToOwnedString.to_owned,
+ Str.Insts.CoreFmtDisplay.fmt,
+ alloc.vec.Vec.as_slice,
+ core.io.error.Error,
+ core.num.error.ParseIntError,
+ File.open,
+ Path.display,
+ alloc.string.ToString.Blanket.to_string,
+ alloc.borrow.Cow.Insts.CoreOpsDerefDeref.deref,
+ alloc.string.String.Insts.CoreBorrowBorrowStr.borrow,
+ alloc.string.String.Insts.CoreCloneClone.clone,
+ alloc.string.String.Insts.CoreOpsDerefDerefStr.deref,
+ File.Insts.AllocIoReadRead.read,
+ Display.Insts.CoreFmtDisplay.fmt,
+ Path.Insts.CoreConvertAsRefPath.as_ref,
+ CoreFmtDisplay.fmt]
+-/
+#guard_msgs in
+#print axioms pattern.patterns_from_path_spec
+
+/--
+info: 'grep_cli.pattern.patterns_from_stdin_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ io_err_msg,
+ pattern.patterns_from_reader,
+ alloc.fmt.format,
+ core.hint.must_use,
+ core.mem.drop,
+ Str.Insts.AllocBorrowToOwnedString.to_owned,
+ Str.Insts.CoreFmtDisplay.fmt,
+ alloc.vec.Vec.as_slice,
+ core.io.error.Error,
+ core.num.error.ParseIntError,
+ Stdin,
+ StdinLock,
+ stdin,
+ alloc.string.ToString.Blanket.to_string,
+ Stdin.lock,
+ alloc.borrow.Cow.Insts.CoreOpsDerefDeref.deref,
+ alloc.string.String.Insts.CoreBorrowBorrowStr.borrow,
+ alloc.string.String.Insts.CoreCloneClone.clone,
+ alloc.string.String.Insts.CoreOpsDerefDerefStr.deref,
+ CoreFmtDisplay.fmt,
+ StdinLock.Insts.AllocIoReadRead.read]
+-/
+#guard_msgs in
+#print axioms pattern.patterns_from_stdin_spec
+
+-- === End axiom guards ===
+
 end grep_cli

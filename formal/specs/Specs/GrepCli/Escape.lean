@@ -84,4 +84,56 @@ recall escape.unescape_os_spec (stdv : GrepCliStdViews) (string : OsStr)
     escape.unescape_os string ⦃ (v : Vec U8) =>
       v.val = unescapeBytesSpec (lossyUtf8Bytes (stdv.osBytes string)) ⦄
 
+-- === Axiom guards (verified by Lean kernel via #guard_msgs) ===
+
+/--
+info: 'grep_cli.escape.escape_spec' depends on axioms: [propext, Classical.choice, Quot.sound, escape.escape]
+-/
+#guard_msgs in
+#print axioms escape.escape_spec
+
+/--
+info: 'grep_cli.escape.escape_os_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ escape.escape_os,
+ std.path.Path,
+ std.path.PathBuf,
+ OsStr,
+ OsString]
+-/
+#guard_msgs in
+#print axioms escape.escape_os_spec
+
+/--
+info: 'grep_cli.escape.unescape_spec' depends on axioms: [propext, Classical.choice, Quot.sound, escape.unescape]
+-/
+#guard_msgs in
+#print axioms escape.unescape_spec
+
+/--
+info: 'grep_cli.escape.unescape_os_spec' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ escape.unescape,
+ alloc.fmt.format,
+ std.path.Path,
+ std.path.PathBuf,
+ Str.Insts.AllocBorrowToOwnedString.to_owned,
+ Str.Insts.CoreFmtDisplay.fmt,
+ alloc.vec.Vec.as_slice,
+ OsStr,
+ OsString,
+ alloc.string.ToString.Blanket.to_string,
+ OsStr.to_string_lossy,
+ alloc.borrow.Cow.Insts.CoreOpsDerefDeref.deref,
+ alloc.string.String.Insts.CoreBorrowBorrowStr.borrow,
+ alloc.string.String.Insts.CoreCloneClone.clone,
+ alloc.string.String.Insts.CoreOpsDerefDerefStr.deref]
+-/
+#guard_msgs in
+#print axioms escape.unescape_os_spec
+
+-- === End axiom guards ===
+
 end grep_cli

@@ -14,7 +14,8 @@ Claim: `exact`. -/
 @[step]
 theorem MmapChoice.never_spec :
     MmapChoice.never ⦃ (result : MmapChoice) => result = .Never ⦄ := by
-  sorry
+  unfold MmapChoice.never
+  simp
 
 /-- **Spec theorem for `<grep_searcher::MmapChoice as Default>::default`**
 
@@ -23,7 +24,8 @@ Claim: `exact`. -/
 @[step]
 theorem MmapChoice.default_spec :
     CoreDefaultDefault.default ⦃ (result : MmapChoice) => result = .Never ⦄ := by
-  sorry
+  unfold CoreDefaultDefault.default
+  simp
 
 /-- **Spec theorem for `grep_searcher::MmapChoice::auto`**
 
@@ -33,6 +35,7 @@ Claim: `exact`. -/
 @[step]
 theorem MmapChoice.auto_spec :
     MmapChoice.auto ⦃ (result : MmapChoice) => result = .Auto ⦄ := by
-  sorry
+  unfold MmapChoice.auto
+  simp
 
 end grep_searcher.searcher.mmap

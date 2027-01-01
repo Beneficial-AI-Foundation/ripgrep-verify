@@ -51,7 +51,9 @@ theorem JSONBuilder.new_spec
       b.config.pretty = false ∧
       b.config.always_begin_end = false ∧
       repVal b.config.replacement = none ⦄ := by
-  sorry
+  unfold JSONBuilder.new json.Config.Insts.CoreDefaultDefault.default
+  step with hArc.1
+  agrind
 
 @[step]
 theorem JSONBuilder.build_spec
@@ -66,21 +68,26 @@ theorem JSONBuilder.build_spec
       p.wtr.count = 0#u64 ∧
       p.wtr.total_count = 0#u64 ∧
       p.«matches».val = [] ⦄ := by
-  sorry
+  unfold JSONBuilder.build json.Config.Insts.CoreCloneClone.clone
+  simp only [lift, core.clone.impls.CloneBool.clone]
+  step with hArc.2.1
+  step*
 
 @[step]
 theorem JSONBuilder.pretty_spec (self : JSONBuilder) (yes : Bool) :
     JSONBuilder.pretty self yes
       ⦃ ((out, back) : JSONBuilder × (JSONBuilder → JSONBuilder)) =>
         builderSetterPost (·.config) { self.config with pretty := yes } out back ⦄ := by
-  sorry
+  unfold JSONBuilder.pretty builderSetterPost
+  simp
 
 @[step]
 theorem JSONBuilder.always_begin_end_spec (self : JSONBuilder) (yes : Bool) :
     JSONBuilder.always_begin_end self yes
       ⦃ ((out, back) : JSONBuilder × (JSONBuilder → JSONBuilder)) =>
         builderSetterPost (·.config) { self.config with always_begin_end := yes } out back ⦄ := by
-  sorry
+  unfold JSONBuilder.always_begin_end builderSetterPost
+  simp
 
 @[step]
 theorem JSONBuilder.replacement_spec
@@ -91,7 +98,9 @@ theorem JSONBuilder.replacement_spec
       ⦃ ((out, back) : JSONBuilder × (JSONBuilder → JSONBuilder)) =>
         arcBuilderSetterPost (·.config) (·.replacement)
           (fun r => { self.config with replacement := r }) repVal rep out back ⦄ := by
-  sorry
+  unfold JSONBuilder.replacement arcBuilderSetterPost
+  step with hArc.1
+  agrind
 
 @[step]
 theorem JSON.new_spec
@@ -106,7 +115,10 @@ theorem JSON.new_spec
       p.wtr.count = 0#u64 ∧
       p.wtr.total_count = 0#u64 ∧
       p.«matches».val = [] ⦄ := by
-  sorry
+  unfold json.JSON.new
+  step with JSONBuilder.new_spec repVal hArc
+  step with JSONBuilder.build_spec wInst _ wtr repVal hArc
+  agrind
 
 @[step]
 theorem JSON.sink_spec
@@ -118,7 +130,10 @@ theorem JSON.sink_spec
     json.JSON.sink wInst mInst self matcher
       ⦃ ((out, back) : JSONSink M W C E × (JSONSink M W C E → json.JSON W)) =>
         jsonSinkInitPost nanos nowVal self matcher none out back ⦄ := by
-  sorry
+  unfold json.JSON.sink util.Replacer.new jsonSinkInitPost
+  step with hNow
+  step with Proofs.GrepPrinter.Stats.new_spec nanos hDur
+  agrind
 
 @[step]
 theorem JSON.sink_with_path_spec
@@ -132,7 +147,11 @@ theorem JSON.sink_with_path_spec
     json.JSON.sink_with_path wInst mInst asRef self matcher path
       ⦃ ((out, back) : JSONSink M W C E × (JSONSink M W C E → json.JSON W)) =>
         jsonSinkInitPost nanos nowVal self matcher (some pathVal) out back ⦄ := by
-  sorry
+  unfold json.JSON.sink_with_path util.Replacer.new jsonSinkInitPost
+  step with hAsRef
+  step with hNow
+  step with Proofs.GrepPrinter.Stats.new_spec nanos hDur
+  agrind
 
 /-- Bounded specification for `JSON::has_written`: tests `total_count + count > 0` via
 `CounterWriter::total_count` under checked-arithmetic representability (`CounterTotalFits`). -/
@@ -142,26 +161,36 @@ theorem JSON.has_written_spec
     (hNoOv : CounterTotalFits self.wtr) :
     json.JSON.has_written self ⦃ (b : Bool) =>
       b = CounterHasWrittenBool self.wtr ⦄ := by
-  sorry
+  unfold json.JSON.has_written CounterHasWrittenBool
+  step
+  agrind
 
 /-- Checked-arithmetic overflow equation for `JSON::has_written`. -/
 theorem JSON.has_written_overflow
     {W : Type _} (self : json.JSON W)
     (hOv : ¬ CounterTotalFits self.wtr) :
     json.JSON.has_written self = fail .integerOverflow := by
-  sorry
+  unfold json.JSON.has_written
+  have hgt : U64.max < self.wtr.total_count.val + self.wtr.count.val := by
+    unfold CounterTotalFits at hOv
+    scalar_tac
+  rw [Proofs.GrepPrinter.Util.CounterWriter.total_count_overflow self.wtr hgt, bind_fail]
 
 @[step]
 theorem JSON.get_mut_spec {W : Type _} (self : json.JSON W) :
     json.JSON.get_mut self ⦃ ((w, back) : W × (W → json.JSON W)) =>
       w = self.wtr.wtr ∧
       ∀ (w' : W), back w' = { self with wtr := { self.wtr with wtr := w' } } ⦄ := by
-  sorry
+  unfold json.JSON.get_mut
+  step
+  agrind
 
 @[step]
 theorem JSON.into_inner_spec {W : Type _} (self : json.JSON W) :
     json.JSON.into_inner self ⦃ (w : W) => w = self.wtr.wtr ⦄ := by
-  sorry
+  unfold json.JSON.into_inner
+  step
+  agrind
 
 @[step]
 theorem JSONSink.has_match_spec
@@ -169,14 +198,16 @@ theorem JSONSink.has_match_spec
     (self : JSONSink M W C E) :
     JSONSink.has_match mInst wInst self ⦃ (b : Bool) =>
       b = decide (self.match_count > 0#u64) ⦄ := by
-  sorry
+  unfold JSONSink.has_match
+  simp
 
 @[step]
 theorem JSONSink.match_count_spec
     {M W C E : Type _} (mInst : PrinterMatcher M C E) (wInst : PrinterWrite W)
     (self : JSONSink M W C E) :
     JSONSink.impl.match_count mInst wInst self ⦃ (n : Std.U64) => n = self.match_count ⦄ := by
-  sorry
+  unfold JSONSink.impl.match_count
+  simp
 
 @[step]
 theorem JSONSink.binary_byte_offset_spec
@@ -187,13 +218,17 @@ theorem JSONSink.binary_byte_offset_spec
       | none, none => True
       | some a, some b => a = b
       | _, _ => False ⦄ := by
-  sorry
+  unfold JSONSink.impl.binary_byte_offset
+  cases self.binary_byte_offset
+  · simp
+  · simp
 
 @[step]
 theorem JSONSink.stats_spec
     {M W C E : Type _} (mInst : PrinterMatcher M C E) (wInst : PrinterWrite W)
     (self : JSONSink M W C E) :
     JSONSink.impl.stats mInst wInst self ⦃ (st : PrinterStats) => st = self.stats ⦄ := by
-  sorry
+  unfold JSONSink.impl.stats
+  simp
 
 end Proofs.GrepPrinter.Json
