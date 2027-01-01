@@ -1,0 +1,412 @@
+Translation patch: grep_printer::hyperlink
+
+Change: (1) Split `HyperlinkFormat::from_str` -> `parse_hyperlink_format` and isolate static `HYPERLINK_PATTERN_ALIASES` operations into private `--opaque` helpers (`hyperlink_aliases`, `find_alias_format`, `format_alias_names`); (2) refactor `FormatBuilder::append_var` -> `push_var` (keeping `#[cfg(test)] fn append_var`), replace `bstr::ByteSlice::find_byte` / closures with `find_colon` / `is_valid_scheme` `while` loops; (3) change `Interpolator::{begin, finish}` to `(&mut self, ..., wtr: &mut W)` via `self.buf.get_mut()` and extract `interpolate_parts`; (4) replace `input.utf8_chunks()` in `HyperlinkPath::encode` with `bstr::decode_utf8` `while` loop; (5) outline Unix `log::debug!` calls to `#[cfg(unix)] #[track_caller]` `--opaque` `log_canon_err` (exact line 740) and `log_no_leading_slash` (exact line 755) invoking verbatim `log::debug!` (no `log_enabled!`).
+Why: Clears Aeneas static nested borrows, `bstr::ByteSlice`, `utf8_chunks`, `impl WriteColor for &mut T` / `RefCell`, and `log::debug!` nested borrows. Verified strict `-U0` line-preserving (39 hunks / 0 drift), Charon=0, Aeneas=0, Lean 4.35=0 errors/0 warnings, `cargo test -p grep-printer` PASS. Known-issues check: none found / workaround (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical hyperlink format parsing, alias resolution, percent-encoding (`HyperlinkPath::encode`), interpolation, and runtime `log::debug!` records (lines 740 & 755); introduces 5 minimal `--opaque` boundaries recorded in `escalations/grep-printer-opaque.md` and `externals.json` (`status: "open"`).
+Classification: B
+Assumptions: `grep_printer::hyperlink::{hyperlink_aliases, find_alias_format, format_alias_names, log_canon_err, log_no_leading_slash}` are marked `--opaque` in Charon; paired with `0046`–`0047`.
+Obligations: Confirm exact observational equivalence of `hyperlink/mod.rs` rewrites (including `HyperlinkPath::encode`, `find_colon`/`is_valid_scheme`, `Interpolator`, and `#[track_caller]` verbatim `log::debug!` at lines 740/755) and accounting of the 5 opaque boundaries as `kind: "opaque", status: "open"` in `externals.json`.
+Evidence: equivalence-gate/0044-grep-printer-hyperlink.md
+
+diff --git a/crates/printer/src/hyperlink/mod.rs b/crates/printer/src/hyperlink/mod.rs
+index ed57192..2383825 100644
+--- a/crates/printer/src/hyperlink/mod.rs
++++ b/crates/printer/src/hyperlink/mod.rs
+@@ -1,7 +1,7 @@
+ use std::{cell::RefCell, io, path::Path, sync::Arc};
+ 
+ use {
+-    bstr::ByteSlice,
++    bstr,
+     termcolor::{HyperlinkSpec, WriteColor},
+ };
+ 
+@@ -99,7 +99,7 @@ impl HyperlinkFormat {
+ impl std::str::FromStr for HyperlinkFormat {
+     type Err = HyperlinkFormatError;
+ 
+-    fn from_str(s: &str) -> Result<HyperlinkFormat, HyperlinkFormatError> {
++    fn from_str(s: &str) -> Result<HyperlinkFormat, HyperlinkFormatError> { match find_alias_format(s) { Some(fmt) => parse_hyperlink_format(fmt), None => parse_hyperlink_format(s) } } } fn parse_hyperlink_format(input: &str) -> Result<HyperlinkFormat, HyperlinkFormatError> {
+         use self::HyperlinkFormatErrorKind::*;
+ 
+         #[derive(Debug)]
+@@ -111,13 +111,13 @@ impl std::str::FromStr for HyperlinkFormat {
+         }
+ 
+         let mut builder = FormatBuilder::new();
+-        let input = match HyperlinkAlias::find(s) {
+-            Some(alias) => alias.format(),
+-            None => s,
+-        };
++        // Alias lookup moved into FromStr::from_str to avoid lifetime join.
++        //
++        //
++        //
+         let mut name = String::new();
+         let mut state = State::Verbatim;
+-        let err = |kind| HyperlinkFormatError { kind };
++        // closure removed for Aeneas
+         for ch in input.chars() {
+             state = match state {
+                 State::Verbatim => {
+@@ -135,7 +135,7 @@ impl std::str::FromStr for HyperlinkFormat {
+                         builder.append_char('}');
+                         State::Verbatim
+                     } else {
+-                        return Err(err(InvalidCloseVariable));
++                        return Err(HyperlinkFormatError { kind: InvalidCloseVariable });
+                     }
+                 }
+                 State::OpenVariable => {
+@@ -145,7 +145,7 @@ impl std::str::FromStr for HyperlinkFormat {
+                     } else {
+                         name.clear();
+                         if ch == '}' {
+-                            builder.append_var(&name)?;
++                            builder.push_var(&name)?;
+                             State::Verbatim
+                         } else {
+                             name.push(ch);
+@@ -155,7 +155,7 @@ impl std::str::FromStr for HyperlinkFormat {
+                 }
+                 State::InVariable => {
+                     if ch == '}' {
+-                        builder.append_var(&name)?;
++                        builder.push_var(&name)?;
+                         State::Verbatim
+                     } else {
+                         name.push(ch);
+@@ -166,12 +166,12 @@ impl std::str::FromStr for HyperlinkFormat {
+         }
+         match state {
+             State::Verbatim => builder.build(),
+-            State::VerbatimCloseVariable => Err(err(InvalidCloseVariable)),
++            State::VerbatimCloseVariable => Err(HyperlinkFormatError { kind: InvalidCloseVariable }),
+             State::OpenVariable | State::InVariable => {
+-                Err(err(UnclosedVariable))
++                Err(HyperlinkFormatError { kind: UnclosedVariable })
+             }
+         }
+-    }
++    // end parse_hyperlink_format
+ }
+ 
+ impl std::fmt::Display for HyperlinkFormat {
+@@ -227,17 +227,17 @@ impl HyperlinkAlias {
+     /// Returns the format string of the alias.
+     const fn format(&self) -> &'static str {
+         self.format
+-    }
++    } }
+ 
+     /// Looks for the hyperlink alias defined by the given name.
+     ///
+     /// If one does not exist, `None` is returned.
+-    fn find(name: &str) -> Option<&HyperlinkAlias> {
+-        HYPERLINK_PATTERN_ALIASES
+-            .binary_search_by_key(&name, |alias| alias.name())
+-            .map(|i| &HYPERLINK_PATTERN_ALIASES[i])
+-            .ok()
+-    }
++fn find_alias_format(name: &str) -> Option<&'static str> {
++    HYPERLINK_PATTERN_ALIASES
++        .binary_search_by_key(&name, |alias| alias.name())
++        .map(|i|
++            HYPERLINK_PATTERN_ALIASES[i].format())
++        .ok()
+ }
+ 
+ /// A static environment for hyperlink interpolation.
+@@ -316,18 +316,18 @@ impl std::fmt::Display for HyperlinkFormatError {
+ 
+         match self.kind {
+             NoVariables => {
+-                let mut aliases = hyperlink_aliases();
+-                aliases.sort_by_key(|alias| {
+-                    alias.display_priority().unwrap_or(i16::MAX)
+-                });
+-                let names: Vec<&str> =
+-                    aliases.iter().map(|alias| alias.name()).collect();
++                let names = format_alias_names();
++                //
++                //
++                //
++                //
++                //
+                 write!(
+                     f,
+                     "at least a {{path}} variable is required in a \
+                      hyperlink format, or otherwise use a valid alias: \
+                      {aliases}",
+-                    aliases = names.join(", "),
++                    aliases = names,
+                 )
+             }
+             NoPathVariable => {
+@@ -406,10 +406,10 @@ impl FormatBuilder {
+ 
+     /// Appends a variable with the given name. If the name isn't recognized,
+     /// then this returns an error.
+-    fn append_var(
++    fn push_var(
+         &mut self,
+         name: &str,
+-    ) -> Result<&mut FormatBuilder, HyperlinkFormatError> {
++    ) -> Result<(), HyperlinkFormatError> {
+         let part = match name {
+             "host" => Part::Host,
+             "wslprefix" => Part::WSLPrefix,
+@@ -426,7 +426,7 @@ impl FormatBuilder {
+             }
+         };
+         self.parts.push(part);
+-        Ok(self)
++        Ok(()) } #[cfg(test)] fn append_var(&mut self, name: &str) -> Result<&mut FormatBuilder, HyperlinkFormatError> { self.push_var(name)?; Ok(self)
+     }
+ 
+     /// Builds the format.
+@@ -450,7 +450,7 @@ impl FormatBuilder {
+         }
+         // If all parts are just text, then there are no variables. It's
+         // likely a reference to an invalid alias.
+-        if self.parts.iter().all(|p| matches!(*p, Part::Text(_))) {
++        if { let mut all_text = true; let mut i = 0; while i < self.parts.len() { if !matches!(self.parts[i], Part::Text(_)) { all_text = false; } i += 1; } all_text } {
+             return Err(err(NoVariables));
+         }
+         // Even if we have other variables, no path variable means the
+@@ -485,25 +485,25 @@ impl FormatBuilder {
+         let Some(Part::Text(part)) = self.parts.first() else {
+             return Err(err_invalid_scheme);
+         };
+-        let Some(colon) = part.find_byte(b':') else {
++        let bytes = part.as_slice(); let Some(colon) = find_colon(bytes) else {
+             return Err(err_invalid_scheme);
+         };
+-        let scheme = &part[..colon];
++        let scheme = &bytes[..colon];
+         if scheme.is_empty() {
+             return Err(err_invalid_scheme);
+         }
+-        let is_valid_scheme_char = |byte| match byte {
+-            b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' | b'+' | b'-' | b'.' => {
+-                true
+-            }
+-            _ => false,
+-        };
+-        if !scheme.iter().all(|&b| is_valid_scheme_char(b)) {
++        // Scheme validation extracted to is_valid_scheme for Aeneas.
++        //
++        //
++        //
++        //
++        //
++        if !is_valid_scheme(scheme) {
+             return Err(err_invalid_scheme);
+         }
+         Ok(())
+     }
+-}
++} fn find_colon(bytes: &[u8]) -> Option<usize> { let mut i = 0; while i < bytes.len() { if bytes[i] == b':' { return Some(i); } i += 1; } None } fn is_valid_scheme(scheme: &[u8]) -> bool { let mut i = 0; while i < scheme.len() { let b = scheme[i]; let ok = matches!(b, b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' | b'+' | b'-' | b'.'); if !ok { return false; } i += 1; } true }
+ 
+ /// A hyperlink format part.
+ ///
+@@ -535,24 +535,24 @@ impl Part {
+     fn interpolate_to(
+         &self,
+         env: &HyperlinkEnvironment,
+-        values: &Values,
++        path: &HyperlinkPath, line: Option<u64>, column: Option<u64>,
+         dest: &mut Vec<u8>,
+     ) {
+         match *self {
+             Part::Text(ref text) => dest.extend_from_slice(text),
+             Part::Host => dest.extend_from_slice(
+-                env.host.as_ref().map(|s| s.as_bytes()).unwrap_or(b""),
++                match env.host { Some(ref s) => s.as_bytes(), None => b"" },
+             ),
+             Part::WSLPrefix => dest.extend_from_slice(
+-                env.wsl_prefix.as_ref().map(|s| s.as_bytes()).unwrap_or(b""),
++                match env.wsl_prefix { Some(ref s) => s.as_bytes(), None => b"" },
+             ),
+-            Part::Path => dest.extend_from_slice(&values.path.0),
++            Part::Path => dest.extend_from_slice(&path.0),
+             Part::Line => {
+-                let line = DecimalFormatter::new(values.line.unwrap_or(1));
++                let line = DecimalFormatter::new(line.unwrap_or(1));
+                 dest.extend_from_slice(line.as_bytes());
+             }
+             Part::Column => {
+-                let column = DecimalFormatter::new(values.column.unwrap_or(1));
++                let column = DecimalFormatter::new(column.unwrap_or(1));
+                 dest.extend_from_slice(column.as_bytes());
+             }
+         }
+@@ -644,9 +644,9 @@ impl Interpolator {
+     /// format is empty. The status should be provided to `Interpolator::end`
+     /// as an instruction for whether to close the hyperlink or not.
+     pub(crate) fn begin<W: WriteColor>(
+-        &self,
++        &mut self,
+         values: &Values,
+-        mut wtr: W,
++        wtr: &mut W,
+     ) -> io::Result<InterpolatorStatus> {
+         if self.config.format().is_empty()
+             || !wtr.supports_hyperlinks()
+@@ -654,15 +654,15 @@ impl Interpolator {
+         {
+             return Ok(InterpolatorStatus::inactive());
+         }
+-        let mut buf = self.buf.borrow_mut();
++        let buf = self.buf.get_mut();
+         buf.clear();
+-        for part in self.config.format().parts.iter() {
+-            part.interpolate_to(self.config.environment(), values, &mut buf);
+-        }
+-        let spec = HyperlinkSpec::open(&buf);
++        interpolate_parts(&self.config.format().parts, self.config.environment(), values.path, values.line, values.column, buf);
++        //
++        //
++        let spec = HyperlinkSpec::open(buf);
+         wtr.set_hyperlink(&spec)?;
+         Ok(InterpolatorStatus { active: true })
+-    }
++    } } fn interpolate_parts(parts: &[Part], env: &HyperlinkEnvironment, path: &HyperlinkPath, line: Option<u64>, column: Option<u64>, buf: &mut Vec<u8>) { let mut i = 0; while i < parts.len() { parts[i].interpolate_to(env, path, line, column, buf); i += 1; } } impl Interpolator {
+ 
+     /// Writes the correct escape sequences to `wtr` to close any extant
+     /// hyperlink, marking the end of a hyperlink's label.
+@@ -675,7 +675,7 @@ impl Interpolator {
+     pub(crate) fn finish<W: WriteColor>(
+         &self,
+         status: InterpolatorStatus,
+-        mut wtr: W,
++        wtr: &mut W,
+     ) -> io::Result<()> {
+         if !status.active {
+             return Ok(());
+@@ -737,12 +737,12 @@ impl HyperlinkPath {
+         let path = match original_path.canonicalize() {
+             Ok(path) => path,
+             Err(err) => {
+-                log::debug!(
+-                    "hyperlink creation for {:?} failed, error occurred \
+-                     during path canonicalization: {}",
+-                    original_path,
+-                    err,
+-                );
++                log_canon_err(original_path, &err);
++                //
++                //
++                //
++                //
++                //
+                 return None;
+             }
+         };
+@@ -752,12 +752,12 @@ impl HyperlinkPath {
+         // appear guaranteed by POSIX, so we check whether it's true or not and
+         // refuse to create a hyperlink from a relative path if it isn't.
+         if !bytes.starts_with(b"/") {
+-            log::debug!(
+-                "hyperlink creation for {:?} failed, canonicalization \
+-                 returned {:?}, which does not start with a slash",
+-                original_path,
+-                path,
+-            );
++            log_no_leading_slash(original_path, &path);
++            //
++            //
++            //
++            //
++            //
+             return None;
+         }
+         Some(HyperlinkPath::encode(bytes))
+@@ -907,43 +907,43 @@ impl HyperlinkPath {
+         }
+ 
+         let mut result = Vec::with_capacity(input.len());
+-        for chunk in input.utf8_chunks() {
+-            let valid = chunk.valid().as_bytes();
+-            for (i, &byte) in valid.iter().enumerate() {
+-                // U+0080..=U+009F are C1 controls that could end the link.
+-                let c1 = match byte {
+-                    0xC2 => valid.get(i + 1).is_some_and(|&b| b <= 0x9F),
+-                    0x80..=0x9F => i > 0 && valid[i - 1] == 0xC2,
+-                    _ => false,
+-                };
+-                match byte {
+-                    _ if c1 => percent_encode(byte, &mut result),
+-                    b'0'..=b'9'
+-                    | b'A'..=b'Z'
+-                    | b'a'..=b'z'
+-                    | b'/'
+-                    | b':'
+-                    | b'-'
+-                    | b'.'
+-                    | b'_'
+-                    | b'~'
+-                    | 128.. => {
+-                        result.push(byte);
+-                    }
+-                    #[cfg(windows)]
+-                    b'\\' => {
+-                        result.push(b'/');
+-                    }
+-                    _ => percent_encode(byte, &mut result),
+-                }
+-            }
+-            for &byte in chunk.invalid().iter() {
+-                percent_encode(byte, &mut result);
+-            }
+-        }
++        let mut idx = 0;
++        while idx < input.len() {
++            let (ch_opt, size) = bstr::decode_utf8(&input[idx..]);
++            let end = idx + size;
++            match ch_opt {
++                Some(_ch) if size == 1 => {
++                    let byte = input[idx];
++                    match byte {
++                        b'0'..=b'9'
++                        | b'A'..=b'Z'
++                        | b'a'..=b'z'
++                        | b'/'
++                        | b':'
++                        | b'-'
++                        | b'.'
++                        | b'_'
++                        | b'~' => { result.push(byte); }
++                        #[cfg(windows)] b'\\' => { result.push(b'/'); }
++                        _ => percent_encode(byte, &mut result),
++                    } // end match byte
++                } // end Some 1-byte
++                Some(ch) => {
++                    // U+0080..=U+009F are C1 controls that could end the link.
++                    let cp = u32::from(ch); let c1 = cp >= 0x80 && cp <= 0x9F;
++                    let mut j = idx;
++                    while j < end {
++                        if c1 { percent_encode(input[j], &mut result); } else { result.push(input[j]); }
++                        j += 1;
++                    } // end while j
++                } // end Some multi-byte
++                None => { let mut j = idx; while j < end { percent_encode(input[j], &mut result); j += 1; } }
++            } // end match ch_opt
++            idx = end;
++        } // end while idx
+         HyperlinkPath(result)
+     }
+-}
++} #[cfg(unix)] #[track_caller] fn log_canon_err(original_path: &Path, err: &io::Error) { log::debug!("hyperlink creation for {:?} failed, error occurred during path canonicalization: {}", original_path, err); } #[cfg(unix)] #[track_caller] fn log_no_leading_slash(original_path: &Path, path: &Path) { log::debug!("hyperlink creation for {:?} failed, canonicalization returned {:?}, which does not start with a slash", original_path, path); }
+ 
+ /// Returns the set of hyperlink aliases supported by this crate.
+ ///
+@@ -963,7 +963,7 @@ impl HyperlinkPath {
+ /// appear first.
+ pub fn hyperlink_aliases() -> Vec<HyperlinkAlias> {
+     HYPERLINK_PATTERN_ALIASES.iter().cloned().collect()
+-}
++} fn format_alias_names() -> String { let mut aliases = hyperlink_aliases(); aliases.sort_by_key(|alias| alias.display_priority().unwrap_or(i16::MAX)); let names: Vec<&str> = aliases.iter().map(|alias| alias.name()).collect(); names.join(", ") }
+ 
+ #[cfg(test)]
+ mod tests {

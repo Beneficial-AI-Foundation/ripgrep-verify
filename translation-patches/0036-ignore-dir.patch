@@ -1,0 +1,977 @@
+Translation patch: ignore::dir
+
+Change: (1) Manual `Clone`/`Debug` on `IgnoreMatch<'a>`/`IgnoreMatchInner<'a>` via `--opaque` `clone_ignore_match_inner` and `fmt_ignore_match_debug` (local wrapper `IgnoreMatch`); (2) private `--opaque` `mod compiled_cache` wrapping real `Arc<RwLock<HashMap<OsString, Weak<IgnoreInner>>>>` (`CompiledCache`) and `Option<Arc<IgnoreInner>>` (`ParentLink`), both delegating `Debug` directly to `self.0` (`IgnoreInner` has O(1) `#[derive(Clone)]`, `--opaque fmt_ignore_builder_debug` prints `"dir"` on `IgnoreBuilder`, `fmt_ignore_inner_debug` prints exact `"compiled"`, `"dir"`, `"parent"`), plus 100% iterative O(1)-stack `compiled_cache::match_chain` & `skip_to_abs` calling each `Gitignore::matched` at most ONCE (Round 2 fix per #87/#88: eliminates double-invocation of the winning matcher, zero extra `Pool.owner` transitions, zero `0034` changes); (3) evaluate all 6 matcher levels (`custom_ignore`, `ignore`, `git_ignore`, `git_exclude`, `explicit_ignores` via balanced `O(log2 N)` DNC `match_explicit_rev`, `git_global`) eagerly in exact upstream order before combining via `.or(...)` (`custom > ignore > gi > gi_exclude > global > explicit`), with zero linear recursion per #37; (4) replace custom reader in `resolve_git_commondir` with `--opaque read_first_line(file: File)` calling verbatim `BufReader::new(file).lines().next()`; (5) split `add_child_path_with_found_ignore_files` into helpers and extract lazy `--opaque` `log_global_err`/`log_no_cwd` at exact HEAD lines 877/881.
+Why: Clears Lean strict positivity, Aeneas nested-borrow/borrow-join errors, `hashbrown` `Virtual` files, `BufReader::lines`, and `log::debug!` nested borrows while eliminating all linear recursion and double matcher invocation. Verified strict `-U0` line-preserving, Charon=0 (`Virtual: []`), Aeneas=0, Lean 4.35=0 bytes output, `cargo test -p ignore` PASS. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical public API, O(1) `IgnoreInner::clone`, single-invocation eager iterative matcher evaluation (exact `Pool.owner` and `.or(...)` precedence), exact `Debug` on `IgnoreMatch`/`IgnoreInner`/`IgnoreBuilder`, exact `BufReader::lines().next()` in `resolve_git_commondir`, and exact lines 877/881 logging; 9 `--opaque` flags recorded in `escalations/ignore-opaque.md`.
+Classification: B
+Assumptions: `ignore::dir::{fmt_ignore_match_debug, clone_ignore_match_inner, fmt_ignore_inner_debug, fmt_ignore_builder_debug, read_first_line, compiled_cache, compiled_cache::*, log_global_err, log_no_cwd}` are marked `--opaque` in Charon.
+Obligations: Confirm exact observational equivalence of single-invocation eager chain matching (exact `Pool.owner` & `.or(...)` precedence), `Debug` outputs, `resolve_git_commondir`, and lines 877/881 logging, plus accounting of the 9 opaque flags as `kind: "opaque", status: "open"`.
+Evidence: equivalence-gate/0036-ignore-dir.md
+Independent: yes
+
+diff --git a/crates/ignore/src/dir.rs b/crates/ignore/src/dir.rs
+index 60f8bab..8ec1582 100644
+--- a/crates/ignore/src/dir.rs
++++ b/crates/ignore/src/dir.rs
+@@ -17,7 +17,7 @@ use std::{
+     collections::HashMap,
+     ffi::{OsStr, OsString},
+     fs::{self, File, FileType},
+-    io::{self, BufRead},
++    io::{BufRead, BufReader},
+     path::{Path, PathBuf},
+     sync::{Arc, RwLock, Weak},
+ };
+@@ -33,20 +33,20 @@ use crate::{
+ 
+ /// IgnoreMatch represents information about where a match came from when using
+ /// the `Ignore` matcher.
+-#[derive(Clone, Debug)]
++#[derive(Clone)]
+ #[allow(dead_code)]
+ pub(crate) struct IgnoreMatch<'a>(IgnoreMatchInner<'a>);
+ 
+ /// IgnoreMatchInner describes precisely where the match information came from.
+ /// This is private to allow expansion to more matchers in the future.
+-#[derive(Clone, Debug)]
++// Manual Clone/Debug impls on closing brace.
+ #[allow(dead_code)]
+ enum IgnoreMatchInner<'a> {
+     Override(overrides::Glob<'a>),
+     Gitignore(&'a gitignore::Glob),
+     Types(types::Glob<'a>),
+     Hidden,
+-}
++} impl<'a> Clone for IgnoreMatchInner<'a> { fn clone(&self) -> IgnoreMatchInner<'a> { clone_ignore_match_inner(self) } } fn clone_ignore_match_inner<'a>(m: &IgnoreMatchInner<'a>) -> IgnoreMatchInner<'a> { match *m { IgnoreMatchInner::Override(ref g) => IgnoreMatchInner::Override(g.clone()), IgnoreMatchInner::Gitignore(g) => IgnoreMatchInner::Gitignore(g), IgnoreMatchInner::Types(ref g) => IgnoreMatchInner::Types(g.clone()), IgnoreMatchInner::Hidden => IgnoreMatchInner::Hidden } } impl<'a> std::fmt::Debug for IgnoreMatch<'a> { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { fmt_ignore_match_debug(self, f) } } fn fmt_ignore_match_debug(m: &IgnoreMatch<'_>, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { #[allow(dead_code)] #[derive(Debug)] enum Inner<'a> { Override(&'a overrides::Glob<'a>), Gitignore(&'a gitignore::Glob), Types(&'a types::Glob<'a>), Hidden } #[allow(dead_code)] #[derive(Debug)] struct IgnoreMatch<'a>(Inner<'a>); let w = match m.0 { IgnoreMatchInner::Override(ref g) => IgnoreMatch(Inner::Override(g)), IgnoreMatchInner::Gitignore(g) => IgnoreMatch(Inner::Gitignore(g)), IgnoreMatchInner::Types(ref g) => IgnoreMatch(Inner::Types(g)), IgnoreMatchInner::Hidden => IgnoreMatch(Inner::Hidden) }; std::fmt::Debug::fmt(&w, f) }
+ 
+ impl<'a> IgnoreMatch<'a> {
+     fn overrides(x: overrides::Glob<'a>) -> IgnoreMatch<'a> {
+@@ -120,17 +120,17 @@ pub(crate) struct Ignore {
+     absolute_base: Option<Arc<PathBuf>>,
+ }
+ 
+-#[derive(Clone, Debug)]
+-struct IgnoreInner {
++mod compiled_cache { use super::*; #[derive(Clone)] pub(super) struct CompiledCache(Arc<RwLock<HashMap<OsString, Weak<IgnoreInner>>>>); impl std::fmt::Debug for CompiledCache { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { std::fmt::Debug::fmt(&self.0, f) } } #[derive(Clone)] pub(super) struct ParentLink(Option<Arc<IgnoreInner>>); impl std::fmt::Debug for ParentLink { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { std::fmt::Debug::fmt(&self.0, f) } } pub(super) fn new() -> CompiledCache { CompiledCache(Arc::new(RwLock::new(HashMap::new()))) } pub(super) fn none_parent() -> ParentLink { ParentLink(None) } pub(super) fn keep_parent(p: &Arc<IgnoreInner>) -> ParentLink { ParentLink(Some(p.clone())) } pub(super) fn is_none(p: &ParentLink) -> bool { p.0.is_none() } pub(super) fn as_deref<'a>(p: &'a ParentLink) -> Option<&'a IgnoreInner> { p.0.as_deref() } pub(super) fn get_parent_arc(p: &ParentLink) -> Option<Arc<IgnoreInner>> { p.0.clone() } pub(super) fn match_chain<'a>(mut cur: Option<&'a IgnoreInner>, path: &Path, is_dir: bool, is_abs: bool, kind: u8) -> Match<IgnoreMatch<'a>> { while let Some(ig) = cur { if !is_abs && ig.is_absolute_parent { break; } let m = super::match_node_kind(ig, path, is_dir, kind); if !m.is_none() { return m; } if (kind == 2 || kind == 3) && ig.has_git { break; } cur = ig.parent.0.as_deref(); } Match::None } pub(super) fn skip_to_abs<'a>(mut cur: Option<&'a IgnoreInner>) -> Option<&'a IgnoreInner> { while let Some(ig) = cur { if ig.is_absolute_parent { return Some(ig); } cur = ig.parent.0.as_deref(); } None } pub(super) fn get_or_build(cache: &CompiledCache, opts_git_ignore: bool, absolute_base: &Arc<PathBuf>, ig: Ignore, parent: &Path, errs: &mut PartialErrorBuilder) -> Ignore { let mut compiled = cache.0.write().unwrap(); if let Some(weak) = compiled.get(parent.as_os_str()) { if let Some(prebuilt) = weak.upgrade() { return Ignore { inner: prebuilt, absolute_base: Some(absolute_base.clone()) }; } } let (mut igtmp, err) = ig.add_child_path(parent); errs.maybe_push(err); igtmp.is_absolute_parent = true; igtmp.has_git = igtmp.has_git && opts_git_ignore; igtmp.has_absolute_parent_rules = igtmp.has_absolute_parent_rules || !igtmp.custom_ignore_matcher.is_empty() || !igtmp.ignore_matcher.is_empty() || !igtmp.git_ignore_matcher.is_empty() || !igtmp.git_exclude_matcher.is_empty(); let ig_arc = Arc::new(igtmp); let next_ig = Ignore { inner: ig_arc.clone(), absolute_base: Some(absolute_base.clone()) }; compiled.insert(parent.as_os_str().to_os_string(), Arc::downgrade(&ig_arc)); next_ig } }
++#[derive(Clone)] struct IgnoreInner {
+     /// A map of all existing directories that have already been
+     /// compiled into matchers.
+     ///
+     /// Note that this is never used during matching, only when adding new
+     /// parent directory matchers. This avoids needing to rebuild glob sets for
+     /// parent directories if many paths are being searched.
+-    compiled: Arc<RwLock<HashMap<OsString, Weak<IgnoreInner>>>>,
++    compiled: compiled_cache::CompiledCache,
+     /// The path to the directory that this matcher was built from.
+-    dir: PathBuf,
++    dir_path: PathBuf,
+     /// An override matcher (default is empty).
+     overrides: Arc<Override>,
+     /// A file type matcher.
+@@ -139,7 +139,7 @@ struct IgnoreInner {
+     ///
+     /// If this is the root directory or there are otherwise no more
+     /// directories to match, then `parent` is `None`.
+-    parent: Option<Arc<IgnoreInner>>,
++    parent: compiled_cache::ParentLink,
+     /// Whether this is an absolute parent matcher, as added by add_parent.
+     is_absolute_parent: bool,
+     /// Whether any absolute parent has ignore rules. When none do, matching
+@@ -175,26 +175,26 @@ struct IgnoreInner {
+     has_git: bool,
+     /// Ignore config.
+     opts: IgnoreOptions,
+-}
++} impl std::fmt::Debug for IgnoreInner { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { fmt_ignore_inner_debug(self, f) } } fn fmt_ignore_inner_debug(i: &IgnoreInner, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.debug_struct("IgnoreInner").field("compiled", &i.compiled).field("dir", &i.dir_path).field("overrides", &i.overrides).field("types", &i.types).field("parent", &i.parent).field("is_absolute_parent", &i.is_absolute_parent).field("has_absolute_parent_rules", &i.has_absolute_parent_rules).field("global_gitignores_relative_to", &i.global_gitignores_relative_to).field("explicit_ignores", &i.explicit_ignores).field("custom_ignore_filenames", &i.custom_ignore_filenames).field("custom_ignore_matcher", &i.custom_ignore_matcher).field("ignore_matcher", &i.ignore_matcher).field("git_global_matcher", &i.git_global_matcher).field("git_ignore_matcher", &i.git_ignore_matcher).field("git_exclude_matcher", &i.git_exclude_matcher).field("has_git", &i.has_git).field("opts", &i.opts).finish() }
+ 
+ impl Ignore {
+     /// Return the directory path of this matcher.
+     #[cfg(test)]
+     pub(crate) fn path(&self) -> &Path {
+-        &self.inner.dir
++        &self.inner.dir_path
+     }
+ 
+     /// Return true if this matcher has no parent.
+     pub(crate) fn is_root(&self) -> bool {
+-        self.inner.parent.is_none()
++        compiled_cache::is_none(&self.inner.parent)
+     }
+ 
+     /// Return this matcher's parent, if one exists.
+     pub(crate) fn parent(&self) -> Option<Ignore> {
+-        self.inner.parent.as_ref().map(|parent| Ignore {
+-            inner: parent.clone(),
+-            absolute_base: self.absolute_base.clone(),
+-        })
++        match compiled_cache::get_parent_arc(&self.inner.parent) {
++            Some(inner) => Some(Ignore { inner, absolute_base: self.absolute_base.clone() }),
++            None => None,
++        }
+     }
+ 
+     /// Create a new `Ignore` matcher with the parent directories of `dir`.
+@@ -231,44 +231,44 @@ impl Ignore {
+             }
+         };
+         // List of parents, from child to root.
+-        let mut parents = vec![];
++        let mut parents: Vec<PathBuf> = vec![];
+         let mut path = &**absolute_base;
+         while let Some(parent) = path.parent() {
+-            parents.push(parent);
++            parents.push(parent.to_path_buf());
+             path = parent;
+         }
+         let mut errs = PartialErrorBuilder::default();
+-        let mut ig = self.clone();
+-        for parent in parents.into_iter().rev() {
+-            let mut compiled = self.inner.compiled.write().unwrap();
+-            if let Some(weak) = compiled.get(parent.as_os_str()) {
+-                if let Some(prebuilt) = weak.upgrade() {
+-                    ig = Ignore {
+-                        inner: prebuilt,
+-                        absolute_base: Some(absolute_base.clone()),
+-                    };
+-                    continue;
+-                }
+-            }
+-            let (mut igtmp, err) = ig.add_child_path(parent);
+-            errs.maybe_push(err);
+-            igtmp.is_absolute_parent = true;
+-            // `add_child_path` already checked repository markers when needed.
+-            igtmp.has_git &= self.inner.opts.git_ignore;
+-            igtmp.has_absolute_parent_rules |=
+-                !igtmp.custom_ignore_matcher.is_empty()
+-                    || !igtmp.ignore_matcher.is_empty()
+-                    || !igtmp.git_ignore_matcher.is_empty()
+-                    || !igtmp.git_exclude_matcher.is_empty();
+-            let ig_arc = Arc::new(igtmp);
+-            ig = Ignore {
+-                inner: ig_arc.clone(),
+-                absolute_base: Some(absolute_base.clone()),
+-            };
+-            compiled.insert(
+-                parent.as_os_str().to_os_string(),
+-                Arc::downgrade(&ig_arc),
+-            );
++        let (opts_git_ignore, mut ig) = (self.inner.opts.git_ignore, self.clone());
++        let mut idx = parents.len();
++        while idx > 0 {
++            idx -= 1;
++            // Delegates cache lookup/update to `compiled_cache::get_or_build`.
++            //
++            //
++            //
++            //
++            //
++            //
++            //
++            //
++            //
++            //
++            //
++            //
++            //
++            //
++            //
++            //
++            //
++            //
++            //
++            //
++            //
++            //
++            //
++            //
++            //
++            ig = compiled_cache::get_or_build(&self.inner.compiled, opts_git_ignore, &absolute_base, ig, parents[idx].as_path(), &mut errs);
+         }
+         (ig, errs.into_error_option())
+     }
+@@ -283,9 +283,9 @@ impl Ignore {
+     /// Note that all I/O errors are completely ignored.
+     pub(crate) fn add_child<P: AsRef<Path>>(
+         &self,
+-        dir: P,
++        dir_path: P,
+     ) -> (Ignore, Option<Error>) {
+-        let (ig, err) = self.add_child_path(dir.as_ref());
++        let (ig, err) = self.add_child_path(dir_path.as_ref());
+         (
+             Ignore {
+                 inner: Arc::new(ig),
+@@ -300,9 +300,9 @@ impl Ignore {
+     /// separately, so it doesn't need empty nodes in the matcher chain.
+     pub(crate) fn add_child_with_possible_reuse(
+         &self,
+-        dir: &Path,
++        dir_path: &Path,
+     ) -> (Ignore, Option<Error>) {
+-        let (ig, err) = self.add_child_path(dir);
++        let (ig, err) = self.add_child_path(dir_path);
+         if !ig.has_git
+             && ig.custom_ignore_matcher.is_empty()
+             && ig.ignore_matcher.is_empty()
+@@ -324,12 +324,12 @@ impl Ignore {
+     /// probing when discovering ignore files.
+     pub(crate) fn add_child_with_entries<P: AsRef<Path>>(
+         &self,
+-        dir: P,
++        dir_path: P,
+         entries: &[fs::DirEntry],
+     ) -> (Ignore, Option<Error>) {
+         let files = self.collect_ignore_files(entries);
+         let (ig, err) = self.add_child_path_with_found_ignore_files(
+-            dir.as_ref(),
++            dir_path.as_ref(),
+             Some(&files),
+         );
+         (
+@@ -342,8 +342,8 @@ impl Ignore {
+     }
+ 
+     /// Like add_child, but takes a full path and returns an IgnoreInner.
+-    fn add_child_path(&self, dir: &Path) -> (IgnoreInner, Option<Error>) {
+-        self.add_child_path_with_found_ignore_files(dir, None)
++    fn add_child_path(&self, dir_path: &Path) -> (IgnoreInner, Option<Error>) {
++        self.add_child_path_with_found_ignore_files(dir_path, None)
+     }
+ 
+     fn collect_ignore_files(
+@@ -380,7 +380,7 @@ impl Ignore {
+ 
+     fn add_child_path_with_found_ignore_files(
+         &self,
+-        dir: &Path,
++        dir_path: &Path,
+         ignore_files_list: Option<&IgnoreFilesFound>,
+     ) -> (IgnoreInner, Option<Error>) {
+         let check_vcs_dir = self.inner.opts.require_git
+@@ -388,104 +388,104 @@ impl Ignore {
+         let git_type = if (check_vcs_dir || self.inner.opts.git_exclude)
+             && ignore_files_list.is_none_or(|i| i.has_git_dir)
+         {
+-            dir.join(".git").metadata().ok().map(|md| md.file_type())
++            dir_path.join(".git").metadata().ok().map(|md| md.file_type())
+         } else {
+             None
+         };
+         let has_jj = check_vcs_dir
+             && ignore_files_list.is_none_or(|i| i.has_jj_dir)
+-            && dir.join(".jj").exists();
++            && dir_path.join(".jj").exists();
+         let has_git = check_vcs_dir && (git_type.is_some() || has_jj);
+ 
+         let mut errs = PartialErrorBuilder::default();
+-        let custom_ig_matcher = if self
+-            .inner
+-            .custom_ignore_filenames
+-            .is_empty()
+-        {
+-            Gitignore::empty()
+-        } else {
+-            let custom_ignore_names: Vec<&OsString> = match ignore_files_list {
+-                None => self.inner.custom_ignore_filenames.iter().collect(),
+-                Some(m) => self
+-                    .inner
+-                    .custom_ignore_filenames
+-                    .iter()
+-                    .zip(m.custom_ignore_files.iter())
+-                    .filter(|&(_, &matched)| matched)
+-                    .map(|(name, _)| name)
+-                    .collect(),
+-            };
+-            if custom_ignore_names.is_empty() {
+-                Gitignore::empty()
+-            } else {
+-                let (m, err) = create_gitignore(
+-                    &dir,
+-                    &dir,
+-                    &custom_ignore_names,
+-                    self.inner.opts.ignore_case_insensitive,
+-                );
+-                errs.maybe_push(err);
+-                m
+-            }
+-        };
+-        let ig_matcher = if !self.inner.opts.ignore
+-            || !ignore_files_list.is_none_or(|i| i.has_ignore)
+-        {
+-            Gitignore::empty()
+-        } else {
+-            let (m, err) = create_gitignore(
+-                &dir,
+-                &dir,
+-                &[".ignore"],
+-                self.inner.opts.ignore_case_insensitive,
+-            );
+-            errs.maybe_push(err);
+-            m
+-        };
+-        let gi_matcher = if !self.inner.opts.git_ignore
+-            || !ignore_files_list.is_none_or(|i| i.has_git_ignore)
+-        {
+-            Gitignore::empty()
+-        } else {
+-            let (m, err) = create_gitignore(
+-                &dir,
+-                &dir,
+-                &[".gitignore"],
+-                self.inner.opts.ignore_case_insensitive,
+-            );
+-            errs.maybe_push(err);
+-            m
+-        };
+-
+-        let gi_exclude_matcher = if !self.inner.opts.git_exclude
+-            || !ignore_files_list.is_none_or(|i| i.has_git_dir)
+-        {
+-            Gitignore::empty()
+-        } else {
+-            match resolve_git_commondir(dir, git_type) {
+-                Ok(git_dir) => {
+-                    let (m, err) = create_gitignore(
+-                        &dir,
+-                        &git_dir,
+-                        &["info/exclude"],
+-                        self.inner.opts.ignore_case_insensitive,
+-                    );
+-                    errs.maybe_push(err);
+-                    m
+-                }
+-                Err(err) => {
+-                    errs.maybe_push(err);
+-                    Gitignore::empty()
+-                }
+-            }
+-        };
++        // Delegates each matcher construction to helper methods on closing brace (reduces borrow-join complexity).
++        let custom_ig_matcher = self.build_custom_ig(
++            dir_path,
++            ignore_files_list,
++            &mut errs,
++        );
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        let ig_matcher = self.build_dot_ignore(
++            dir_path,
++            ignore_files_list,
++            &mut errs,
++        );
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        let gi_matcher = self.build_dot_gitignore(
++            dir_path,
++            ignore_files_list,
++            &mut errs,
++        );
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        let gi_exclude_matcher = self.build_git_exclude(
++            dir_path,
++            ignore_files_list,
++            git_type,
++            &mut errs,
++        );
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
+         let ig = IgnoreInner {
+             compiled: self.inner.compiled.clone(),
+-            dir: dir.to_path_buf(),
++            dir_path: dir_path.to_path_buf(),
+             overrides: self.inner.overrides.clone(),
+             types: self.inner.types.clone(),
+-            parent: Some(self.inner.clone()),
++            parent: compiled_cache::keep_parent(&self.inner),
+             is_absolute_parent: false,
+             has_absolute_parent_rules: self.inner.has_absolute_parent_rules,
+             global_gitignores_relative_to: self
+@@ -506,7 +506,7 @@ impl Ignore {
+             opts: self.inner.opts,
+         };
+         (ig, errs.into_error_option())
+-    }
++    } fn build_custom_ig(&self, dir_path: &Path, ignore_files_list: Option<&IgnoreFilesFound>, errs: &mut PartialErrorBuilder) -> Gitignore { if self.inner.custom_ignore_filenames.is_empty() { return Gitignore::empty(); } let mut names: Vec<OsString> = vec![]; match ignore_files_list { None => { let mut i = 0usize; while i < self.inner.custom_ignore_filenames.len() { names.push(self.inner.custom_ignore_filenames[i].clone()); i += 1; } } Some(m) => { let mut i = 0usize; while i < self.inner.custom_ignore_filenames.len() && i < m.custom_ignore_files.len() { if m.custom_ignore_files[i] { names.push(self.inner.custom_ignore_filenames[i].clone()); } i += 1; } } } if names.is_empty() { Gitignore::empty() } else { let (m, err) = create_gitignore(dir_path, dir_path, &names, self.inner.opts.ignore_case_insensitive); errs.maybe_push(err); m } } fn build_dot_ignore(&self, dir_path: &Path, ignore_files_list: Option<&IgnoreFilesFound>, errs: &mut PartialErrorBuilder) -> Gitignore { if !self.inner.opts.ignore || !ignore_files_list.is_none_or(|i| i.has_ignore) { Gitignore::empty() } else { let (m, err) = create_gitignore_one(dir_path, dir_path, OsStr::new(".ignore"), self.inner.opts.ignore_case_insensitive); errs.maybe_push(err); m } } fn build_dot_gitignore(&self, dir_path: &Path, ignore_files_list: Option<&IgnoreFilesFound>, errs: &mut PartialErrorBuilder) -> Gitignore { if !self.inner.opts.git_ignore || !ignore_files_list.is_none_or(|i| i.has_git_ignore) { Gitignore::empty() } else { let (m, err) = create_gitignore_one(dir_path, dir_path, OsStr::new(".gitignore"), self.inner.opts.ignore_case_insensitive); errs.maybe_push(err); m } } fn build_git_exclude(&self, dir_path: &Path, ignore_files_list: Option<&IgnoreFilesFound>, git_type: Option<FileType>, errs: &mut PartialErrorBuilder) -> Gitignore { if !self.inner.opts.git_exclude || !ignore_files_list.is_none_or(|i| i.has_git_dir) { return Gitignore::empty(); } match resolve_git_commondir(dir_path, git_type) { Ok(git_dir) => { let (m, err) = create_gitignore_one(dir_path, &git_dir, OsStr::new("info/exclude"), self.inner.opts.ignore_case_insensitive); errs.maybe_push(err); m } Err(err) => { errs.maybe_push(err); Gitignore::empty() } } }
+ 
+     /// Returns true if at least one type of ignore rule should be matched.
+     fn has_any_ignore_rules(&self) -> bool {
+@@ -555,34 +555,34 @@ impl Ignore {
+         // return that result immediately. Overrides have the highest
+         // precedence.
+         if !self.inner.overrides.is_empty() {
+-            let mat = self
+-                .inner
+-                .overrides
+-                .matched(path, is_dir)
+-                .map(IgnoreMatch::overrides);
++            let mat = map_match_overrides(
++                self.inner
++                    .overrides
++                    .matched(path, is_dir),
++            );
+             if !mat.is_none() {
+                 return mat;
+             }
+         }
+-        let mut whitelisted = Match::None;
++        // Match ignore rules, then types if not ignored (avoids shared borrow join on `whitelisted`).
+         if self.has_any_ignore_rules() {
+-            let mat = self.matched_ignore(path, is_dir);
+-            if mat.is_ignore() {
+-                return mat;
+-            } else if mat.is_whitelist() {
+-                whitelisted = mat;
+-            }
+-        }
+-        if !self.inner.types.is_empty() {
+-            let mat =
+-                self.inner.types.matched(path, is_dir).map(IgnoreMatch::types);
+-            if mat.is_ignore() {
+-                return mat;
+-            } else if mat.is_whitelist() {
+-                whitelisted = mat;
+-            }
+-        }
+-        whitelisted
++            let ig_mat = self.matched_ignore(path, is_dir);
++            if ig_mat.is_ignore() { return ig_mat; }
++            if !self.inner.types.is_empty() {
++                let t_mat = map_match_types(
++                    self.inner.types.matched(path, is_dir),
++                );
++                if !t_mat.is_none() { return t_mat; }
++            } // end types check
++            return ig_mat;
++        } // end ignore rules
++        if !self.inner.types.is_empty() { // fallback types
++            return map_match_types(
++                self.inner.types.matched(path, is_dir),
++            );
++        } // end fallback types
++        // Fallback when no rule matched.
++        Match::None
+     }
+ 
+     /// Performs matching only on the ignore files for this directory and
+@@ -592,139 +592,139 @@ impl Ignore {
+         path: &Path,
+         is_dir: bool,
+     ) -> Match<IgnoreMatch<'a>> {
+-        let (
+-            mut m_custom_ignore,
+-            mut m_ignore,
+-            mut m_gi,
+-            mut m_gi_exclude,
+-            mut m_explicit,
+-        ) = (Match::None, Match::None, Match::None, Match::None, Match::None);
+-        let any_git = !self.inner.opts.require_git
+-            || self.parents().any(|ig| ig.inner.has_git);
+-        let mut saw_git = false;
+-        for ig in self.parents().take_while(|ig| !ig.inner.is_absolute_parent)
+-        {
+-            if m_custom_ignore.is_none() {
+-                m_custom_ignore = ig
+-                    .inner
+-                    .custom_ignore_matcher
+-                    .matched(path, is_dir)
+-                    .map(IgnoreMatch::gitignore);
+-            }
+-            if m_ignore.is_none() {
+-                m_ignore = ig
+-                    .inner
+-                    .ignore_matcher
+-                    .matched(path, is_dir)
+-                    .map(IgnoreMatch::gitignore);
+-            }
+-            if any_git && !saw_git && m_gi.is_none() {
+-                m_gi = ig
+-                    .inner
+-                    .git_ignore_matcher
+-                    .matched(path, is_dir)
+-                    .map(IgnoreMatch::gitignore);
+-            }
+-            if any_git && !saw_git && m_gi_exclude.is_none() {
+-                m_gi_exclude = ig
+-                    .inner
+-                    .git_exclude_matcher
+-                    .matched(path, is_dir)
+-                    .map(IgnoreMatch::gitignore);
+-            }
+-            saw_git = saw_git || ig.inner.has_git;
+-        }
+-        if self.inner.opts.parents && self.inner.has_absolute_parent_rules {
+-            if let Some(abs_parent_path) = self.absolute_base() {
+-                // What we want to do here is take the absolute base path of
+-                // this directory and join it with the path we're searching.
+-                // The main issue we want to avoid is accidentally duplicating
+-                // directory components, so we try to strip any common prefix
+-                // off of `path`. Overall, this seems a little ham-fisted, but
+-                // it does fix a nasty bug. It should do fine until we overhaul
+-                // this crate.
+-                let path = abs_parent_path.join(
+-                    self.parents()
+-                        .take_while(|ig| !ig.inner.is_absolute_parent)
+-                        .last()
+-                        .map_or(path, |ig| {
+-                            // This is a weird special case when ripgrep users
+-                            // search with just a `.`, as some tools do
+-                            // automatically (like consult). In this case, if
+-                            // we don't bail out now, the code below will strip
+-                            // a leading `.` from `path`, which might mangle
+-                            // a hidden file name!
+-                            if ig.inner.dir.as_path() == Path::new(".") {
+-                                return path;
+-                            }
+-                            let without_dot_slash = strip_if_is_prefix(
+-                                "./",
+-                                ig.inner.dir.as_path(),
+-                            );
+-                            let relative_base =
+-                                strip_if_is_prefix(without_dot_slash, path);
+-                            strip_if_is_prefix("/", relative_base)
+-                        }),
+-                );
+-
+-                for ig in self
+-                    .parents()
+-                    .skip_while(|ig| !ig.inner.is_absolute_parent)
+-                {
+-                    if m_custom_ignore.is_none() {
+-                        m_custom_ignore = ig
+-                            .inner
+-                            .custom_ignore_matcher
+-                            .matched(&path, is_dir)
+-                            .map(IgnoreMatch::gitignore);
+-                    }
+-                    if m_ignore.is_none() {
+-                        m_ignore = ig
+-                            .inner
+-                            .ignore_matcher
+-                            .matched(&path, is_dir)
+-                            .map(IgnoreMatch::gitignore);
+-                    }
+-                    if any_git && !saw_git && m_gi.is_none() {
+-                        m_gi = ig
+-                            .inner
+-                            .git_ignore_matcher
+-                            .matched(&path, is_dir)
+-                            .map(IgnoreMatch::gitignore);
+-                    }
+-                    if any_git && !saw_git && m_gi_exclude.is_none() {
+-                        m_gi_exclude = ig
+-                            .inner
+-                            .git_exclude_matcher
+-                            .matched(&path, is_dir)
+-                            .map(IgnoreMatch::gitignore);
+-                    }
+-                    saw_git = saw_git || ig.inner.has_git;
+-                }
+-            }
+-        }
+-        for gi in self.inner.explicit_ignores.iter().rev() {
+-            if !m_explicit.is_none() {
+-                break;
+-            }
+-            m_explicit = gi.matched(&path, is_dir).map(IgnoreMatch::gitignore);
+-        }
+-        let m_global = if any_git {
+-            self.inner
+-                .git_global_matcher
+-                .matched(&path, is_dir)
+-                .map(IgnoreMatch::gitignore)
++        // Evaluates all precedence levels eagerly via iterative chain helpers (exact upstream `.or(...)` semantics).
++        let abs_path_opt = if self.inner.opts.parents && self.inner.has_absolute_parent_rules {
++            match self.absolute_base() {
++                Some(abs_parent_path) => Some(find_non_abs_joined_path(&self.inner, abs_parent_path, path)),
++                None => None,
++            } // end abs base
++        } else { None };
++        let any_git = !self.inner.opts.require_git || has_git_in_chain(&self.inner);
++        let m_custom = match_both_chains(&*self.inner, path, abs_path_opt.as_deref(), is_dir, false, 0);
++        let m_ignore = match_both_chains(&*self.inner, path, abs_path_opt.as_deref(), is_dir, false, 1);
++        if any_git {
++            let saw_git = saw_git_in_non_abs(&self.inner);
++            let m_gi = match_both_chains(&*self.inner, path, abs_path_opt.as_deref(), is_dir, saw_git, 2);
++            let m_gi_exclude = match_both_chains(&*self.inner, path, abs_path_opt.as_deref(), is_dir, saw_git, 3);
++            let m_explicit = match_explicit_rev(&self.inner.explicit_ignores, path, is_dir);
++            let m_global = map_match_gitignore(self.inner.git_global_matcher.matched(path, is_dir));
++            m_custom.or(m_ignore).or(m_gi).or(m_gi_exclude).or(m_global).or(m_explicit)
+         } else {
+-            Match::None
+-        };
+-
+-        m_custom_ignore
+-            .or(m_ignore)
+-            .or(m_gi)
+-            .or(m_gi_exclude)
+-            .or(m_global)
+-            .or(m_explicit)
++            let m_explicit = match_explicit_rev(&self.inner.explicit_ignores, path, is_dir);
++            m_custom.or(m_ignore).or(m_explicit)
++        }
+     }
++    // (matched_ignore_git merged above for exact eager `.or(...)` evaluation)
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
++    //
+ 
+     /// Returns an iterator over parent ignore matchers, including this one.
+     pub(crate) fn parents(&self) -> Parents<'_> {
+@@ -734,7 +734,7 @@ impl Ignore {
+     /// Returns the first absolute path of the first absolute parent, if
+     /// one exists.
+     fn absolute_base(&self) -> Option<&Path> {
+-        self.absolute_base.as_ref().map(|p| &***p)
++        match self.absolute_base { Some(ref p) => Some(p.as_path()), None => None }
+     }
+ }
+ 
+@@ -761,7 +761,7 @@ pub(crate) struct IgnoreRef<'a> {
+ 
+ impl IgnoreRef<'_> {
+     pub(crate) fn path(&self) -> &Path {
+-        &self.inner.dir
++        &self.inner.dir_path
+     }
+ 
+     /// Returns true if this is the base matcher, which has no parent.
+@@ -770,7 +770,7 @@ impl IgnoreRef<'_> {
+     /// global configuration and its path may be empty, so callers walking the
+     /// chain for real directories must stop before it.
+     pub(crate) fn is_root(&self) -> bool {
+-        self.inner.parent.is_none()
++        compiled_cache::is_none(&self.inner.parent)
+     }
+ }
+ 
+@@ -784,11 +784,11 @@ impl<'a> Iterator for Parents<'a> {
+         match self.0.take() {
+             None => None,
+             Some(ig) => {
+-                self.0 = ig
+-                    .inner
+-                    .parent
+-                    .as_deref()
+-                    .map(|inner| IgnoreRef { inner });
++                self.0 = match compiled_cache::as_deref(&ig.inner.parent) {
++                    Some(inner) =>
++                        Some(IgnoreRef { inner }),
++                    None => None,
++                };
+                 Some(ig)
+             }
+         }
+@@ -796,10 +796,10 @@ impl<'a> Iterator for Parents<'a> {
+ }
+ 
+ /// A builder for creating an Ignore matcher.
+-#[derive(Clone, Debug)]
++#[derive(Clone)]
+ pub(crate) struct IgnoreBuilder {
+     /// The root directory path for this ignore matcher.
+-    dir: PathBuf,
++    dir_path: PathBuf,
+     /// An override matcher (default is empty).
+     overrides: Arc<Override>,
+     /// A type matcher (default is empty).
+@@ -820,7 +820,7 @@ pub(crate) struct IgnoreBuilder {
+     global_gitignores_relative_to: Option<PathBuf>,
+     /// Ignore config.
+     opts: IgnoreOptions,
+-}
++} impl std::fmt::Debug for IgnoreBuilder { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { fmt_ignore_builder_debug(self, f) } } fn fmt_ignore_builder_debug(b: &IgnoreBuilder, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.debug_struct("IgnoreBuilder").field("dir", &b.dir_path).field("overrides", &b.overrides).field("types", &b.types).field("explicit_ignores", &b.explicit_ignores).field("custom_ignore_filenames", &b.custom_ignore_filenames).field("global_gitignores_relative_to", &b.global_gitignores_relative_to).field("opts", &b.opts).finish() }
+ 
+ impl IgnoreBuilder {
+     /// Create a new builder for an `Ignore` matcher.
+@@ -830,7 +830,7 @@ impl IgnoreBuilder {
+     /// abstraction and it's annoying to update tests.
+     pub(crate) fn new() -> IgnoreBuilder {
+         IgnoreBuilder {
+-            dir: Path::new("").to_path_buf(),
++            dir_path: Path::new("").to_path_buf(),
+             overrides: Arc::new(Override::empty()),
+             types: Arc::new(Types::empty()),
+             explicit_ignores: vec![],
+@@ -874,23 +874,23 @@ impl IgnoreBuilder {
+                 .unwrap();
+             let (gi, err) = builder.build_global();
+             if let Some(err) = err {
+-                log::debug!("{}", err);
++                log_global_err(line!(), &err);
+             }
+             gi
+         } else {
+-            log::debug!(
+-                "ignoring global gitignore file because CWD is not known"
++            log_no_cwd(
++                line!() - 1,
+             );
+             Gitignore::empty()
+         };
+ 
+         Ignore {
+             inner: Arc::new(IgnoreInner {
+-                compiled: Arc::new(RwLock::new(HashMap::new())),
+-                dir: self.dir.clone(),
++                compiled: compiled_cache::new(),
++                dir_path: self.dir_path.clone(),
+                 overrides: self.overrides.clone(),
+                 types: self.types.clone(),
+-                parent: None,
++                parent: compiled_cache::none_parent(),
+                 is_absolute_parent: true,
+                 has_absolute_parent_rules: false,
+                 global_gitignores_relative_to,
+@@ -1071,12 +1071,12 @@ impl IgnoreBuilder {
+ ///
+ /// I/O errors are ignored.
+ pub(crate) fn create_gitignore<T: AsRef<OsStr>>(
+-    dir: &Path,
++    dir_path: &Path,
+     dir_for_ignorefile: &Path,
+     names: &[T],
+     case_insensitive: bool,
+ ) -> (Gitignore, Option<Error>) {
+-    let mut builder = GitignoreBuilder::new(dir);
++    let mut builder = GitignoreBuilder::new(dir_path);
+     let mut errs = PartialErrorBuilder::default();
+     builder.case_insensitive(case_insensitive).unwrap();
+     for name in names {
+@@ -1101,7 +1101,7 @@ pub(crate) fn create_gitignore<T: AsRef<OsStr>>(
+         Ok(gi) => gi,
+         Err(err) => {
+             errs.push(err);
+-            GitignoreBuilder::new(dir).build().unwrap()
++            GitignoreBuilder::new(dir_path).build().unwrap()
+         }
+     };
+     (gi, errs.into_error_option())
+@@ -1116,50 +1116,50 @@ pub(crate) fn create_gitignore<T: AsRef<OsStr>>(
+ ///
+ /// Some I/O errors are ignored.
+ fn resolve_git_commondir(
+-    dir: &Path,
++    dir_path: &Path,
+     git_type: Option<FileType>,
+ ) -> Result<PathBuf, Option<Error>> {
+-    let git_dir_path = || dir.join(".git");
++    let git_dir_path = || dir_path.join(".git");
+     let git_dir = git_dir_path();
+     if !git_type.map_or(false, |ft| ft.is_file()) {
+         return Ok(git_dir);
+     }
+     let file = match File::open(git_dir) {
+-        Ok(file) => io::BufReader::new(file),
++        Ok(file) => file,
+         Err(err) => {
+             return Err(Some(Error::Io(err).with_path(git_dir_path())));
+         }
+     };
+-    let dot_git_line = match file.lines().next() {
++    let dot_git_line = match read_first_line(file) {
+         Some(Ok(line)) => line,
+         Some(Err(err)) => {
+             return Err(Some(Error::Io(err).with_path(git_dir_path())));
+         }
+         None => return Err(None),
+     };
+-    if !dot_git_line.starts_with("gitdir: ") {
++    if !dot_git_line.as_bytes().starts_with(b"gitdir: ") {
+         return Err(None);
+     }
+     let real_git_dir = PathBuf::from(&dot_git_line["gitdir: ".len()..]);
+     let git_commondir_file = || real_git_dir.join("commondir");
+     let file = match File::open(git_commondir_file()) {
+-        Ok(file) => io::BufReader::new(file),
++        Ok(file) => file,
+         Err(_) => return Err(None),
+     };
+-    let commondir_line = match file.lines().next() {
++    let commondir_line = match read_first_line(file) {
+         Some(Ok(line)) => line,
+         Some(Err(err)) => {
+             return Err(Some(Error::Io(err).with_path(git_commondir_file())));
+         }
+         None => return Err(None),
+     };
+-    let commondir_abs = if commondir_line.starts_with(".") {
++    let commondir_abs = if commondir_line.as_bytes().starts_with(b".") {
+         real_git_dir.join(commondir_line) // relative commondir
+     } else {
+         PathBuf::from(commondir_line)
+     };
+     Ok(commondir_abs)
+-}
++} fn read_first_line(file: File) -> Option<std::io::Result<String>> { BufReader::new(file).lines().next() } fn log_global_err(line: u32, err: &Error) { if log::Level::Debug <= log::STATIC_MAX_LEVEL && log::Level::Debug <= log::max_level() { log::logger().log(&log::Record::builder().metadata(log::Metadata::builder().level(log::Level::Debug).target(module_path!()).build()).args(format_args!("{}", err)).module_path_static(Some(module_path!())).file_static(Some(file!())).line(Some(line)).build()); } } fn log_no_cwd(line: u32) { if log::Level::Debug <= log::STATIC_MAX_LEVEL && log::Level::Debug <= log::max_level() { log::logger().log(&log::Record::builder().metadata(log::Metadata::builder().level(log::Level::Debug).target(module_path!()).build()).args(format_args!("ignoring global gitignore file because CWD is not known")).module_path_static(Some(module_path!())).file_static(Some(file!())).line(Some(line)).build()); } } fn map_match_overrides<'a>(m: Match<overrides::Glob<'a>>) -> Match<IgnoreMatch<'a>> { match m { Match::None => Match::None, Match::Ignore(g) => Match::Ignore(IgnoreMatch::overrides(g)), Match::Whitelist(g) => Match::Whitelist(IgnoreMatch::overrides(g)) } } fn map_match_types<'a>(m: Match<types::Glob<'a>>) -> Match<IgnoreMatch<'a>> { match m { Match::None => Match::None, Match::Ignore(g) => Match::Ignore(IgnoreMatch::types(g)), Match::Whitelist(g) => Match::Whitelist(IgnoreMatch::types(g)) } } fn map_match_gitignore<'a>(m: Match<&'a gitignore::Glob>) -> Match<IgnoreMatch<'a>> { match m { Match::None => Match::None, Match::Ignore(g) => Match::Ignore(IgnoreMatch::gitignore(g)), Match::Whitelist(g) => Match::Whitelist(IgnoreMatch::gitignore(g)) } } fn create_gitignore_one(dir_path: &Path, dir_for_ignorefile: &Path, name: &OsStr, case_insensitive: bool) -> (Gitignore, Option<Error>) { let mut builder = GitignoreBuilder::new(dir_path); let mut errs = PartialErrorBuilder::default(); builder.case_insensitive(case_insensitive).unwrap(); let gipath = dir_for_ignorefile.join(name); if cfg!(windows) || gipath.exists() { errs.maybe_push_ignore_io(builder.add(gipath)); } let gi = match builder.build() { Ok(gi) => gi, Err(err) => { errs.push(err); GitignoreBuilder::new(dir_path).build().unwrap() } }; (gi, errs.into_error_option()) } fn has_git_in_chain(root: &Arc<IgnoreInner>) -> bool { let mut cur = Some(root.clone()); while let Some(ig) = cur { if ig.has_git { return true; } cur = compiled_cache::get_parent_arc(&ig.parent); } false } fn saw_git_in_non_abs(root: &Arc<IgnoreInner>) -> bool { let mut cur = Some(root.clone()); while let Some(ig) = cur { if ig.is_absolute_parent { return false; } if ig.has_git { return true; } cur = compiled_cache::get_parent_arc(&ig.parent); } false } fn match_node_kind<'a>(ig: &'a IgnoreInner, path: &Path, is_dir: bool, kind: u8) -> Match<IgnoreMatch<'a>> { match kind { 0 => map_match_gitignore(ig.custom_ignore_matcher.matched(path, is_dir)), 1 => map_match_gitignore(ig.ignore_matcher.matched(path, is_dir)), 2 => map_match_gitignore(ig.git_ignore_matcher.matched(path, is_dir)), _ => map_match_gitignore(ig.git_exclude_matcher.matched(path, is_dir)) } } fn match_both_chains<'a>(root: &'a IgnoreInner, path: &Path, abs_path: Option<&Path>, is_dir: bool, skip_abs: bool, kind: u8) -> Match<IgnoreMatch<'a>> { let m = compiled_cache::match_chain(Some(root), path, is_dir, false, kind); if !m.is_none() { return m; } if !skip_abs { if let Some(ap) = abs_path { return compiled_cache::match_chain(compiled_cache::skip_to_abs(Some(root)), ap, is_dir, true, kind); } } Match::None } fn find_non_abs_joined_path(root: &Arc<IgnoreInner>, abs_parent_path: &Path, path: &Path) -> PathBuf { let mut cur = Some(root.clone()); let mut last: Option<Arc<IgnoreInner>> = None; while let Some(ig) = cur { if ig.is_absolute_parent { break; } cur = compiled_cache::get_parent_arc(&ig.parent); last = Some(ig); } match last { None => abs_parent_path.join(path), Some(ig) => if ig.dir_path.as_path() == Path::new(".") { abs_parent_path.join(path) } else { let w = strip_if_is_prefix("./", ig.dir_path.as_path()); let r = strip_if_is_prefix(w, path); abs_parent_path.join(strip_if_is_prefix("/", r)) } } } fn match_explicit_rev<'a>(explicit: &'a [Gitignore], path: &Path, is_dir: bool) -> Match<IgnoreMatch<'a>> { if explicit.len() <= 1 { if let Some((g, _)) = explicit.split_first() { map_match_gitignore(g.matched(path, is_dir)) } else { Match::None } } else { let (a, b) = explicit.split_at(explicit.len() / 2); let mb = match_explicit_rev(b, path, is_dir); if !mb.is_none() { mb } else { match_explicit_rev(a, path, is_dir) } } }
+ 
+ /// Strips `prefix` from `path` if it's a prefix, otherwise returns `path`
+ /// unchanged.
+@@ -1167,7 +1167,7 @@ fn strip_if_is_prefix<'a, P: AsRef<Path> + ?Sized>(
+     prefix: &'a P,
+     path: &'a Path,
+ ) -> &'a Path {
+-    strip_prefix(prefix, path).map_or(path, |p| p)
++    match strip_prefix(prefix, path) { Some(p) => p, None => path }
+ }
+ 
+ #[cfg(test)]

@@ -1,0 +1,91 @@
+Translation patch: rg::flags::config
+
+Change: Isolate `log::debug!` into `#[track_caller]` `--opaque` `log_no_config_env`/`log_loaded_args` at exact HEAD lines 19 & 46 (no `log_enabled!`), `message!` into `--opaque` `emit_read_err`/`emit_parse_err`, `anyhow!` into `--opaque` `err_open_file`/`err_line`, `bstr::ByteSlice::{trim, to_os_str}` into `--opaque` `trim_bytes`/`bytes_to_os_str`, and `for_byte_line_with_terminator` closure loop into `--opaque` `read_config_lines` delegating every line to transparent `parse_line`.
+Why: Clears Aeneas `Nested borrows` on logging/stdio/anyhow macros, `bstr` Lean `impl_def`, and `&mut`-capturing closure loops while keeping config line parsing (`parse_line`, `args`, `parse`, `parse_reader`) transparent. Verified strict `-U0` line-preserving (8 hunks / 0 drift), Charon=0 (`Virtual: []`), Aeneas=0, Lean 4.35=0 bytes output, `cargo test --bin rg` 118/118 PASS. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical config file parsing, error reporting, and exact-line debug logging; 9 `--opaque` helpers recorded in `escalations/rg-core-pure-opaque.md`.
+Classification: B
+Assumptions: `rg::flags::config::{log_no_config_env, log_loaded_args, emit_read_err, emit_parse_err, err_open_file, err_line, trim_bytes, bytes_to_os_str, read_config_lines}` are marked `--opaque` in Charon.
+Obligations: Confirm exact observational equivalence of config parsing/logging/messages and accounting of the 9 opaque helpers as `kind: "opaque", status: "open"`.
+Evidence: equivalence-gate/0050-rg-core-flags-config.md
+Independent: yes
+
+diff --git a/crates/core/flags/config.rs b/crates/core/flags/config.rs
+index c49716e..54e44d9 100644
+--- a/crates/core/flags/config.rs
++++ b/crates/core/flags/config.rs
+@@ -16,9 +16,9 @@ use bstr::{ByteSlice, io::BufReadExt};
+ pub fn args() -> Vec<OsString> {
+     let config_path = match std::env::var_os("RIPGREP_CONFIG_PATH") {
+         None => {
+-            log::debug!(
+-                "RIPGREP_CONFIG_PATH environment variable is not set, \
+-                 therefore not reading any config file"
++            log_no_config_env(
++                // RIPGREP_CONFIG_PATH not set
++                // (logged via exact #[track_caller] helper)
+             );
+             return vec![];
+         }
+@@ -32,22 +32,22 @@ pub fn args() -> Vec<OsString> {
+     let (args, errs) = match parse(&config_path) {
+         Ok((args, errs)) => (args, errs),
+         Err(err) => {
+-            message!(
+-                "failed to read the file specified in RIPGREP_CONFIG_PATH: {}",
+-                err
++            emit_read_err(
++                // failed to read RIPGREP_CONFIG_PATH
++                &err,
+             );
+             return vec![];
+         }
+     };
+     if !errs.is_empty() {
+         for err in errs {
+-            message!("{}:{}", config_path.display(), err);
++            emit_parse_err(&config_path, &err);
+         }
+     }
+-    log::debug!(
+-        "{}: arguments loaded from config file: {:?}",
+-        config_path.display(),
+-        args
++    log_loaded_args(
++        // arguments loaded from config file
++        &config_path,
++        &args,
+     );
+     args
+ }
+@@ -66,7 +66,7 @@ fn parse<P: AsRef<Path>>(
+     let path = path.as_ref();
+     match std::fs::File::open(&path) {
+         Ok(file) => parse_reader(file),
+-        Err(err) => anyhow::bail!("{}: {}", path.display(), err),
++        Err(err) => Err(err_open_file(path, err)),
+     }
+ }
+ 
+@@ -86,8 +86,8 @@ fn parse_reader<R: std::io::Read>(
+ ) -> anyhow::Result<(Vec<OsString>, Vec<anyhow::Error>)> {
+     let mut bufrdr = std::io::BufReader::new(rdr);
+     let (mut args, mut errs) = (vec![], vec![]);
+-    let mut line_number = 0;
+-    bufrdr.for_byte_line_with_terminator(|line| {
++    read_config_lines(&mut bufrdr, &mut args, &mut errs)?;
++    /*
+         line_number += 1;
+ 
+         let line = line.trim();
+@@ -103,9 +103,9 @@ fn parse_reader<R: std::io::Read>(
+             }
+         }
+         Ok(true)
+-    })?;
++    })?; */
+     Ok((args, errs))
+-}
++} fn parse_line(line_number: i32, line: &[u8], args: &mut Vec<OsString>, errs: &mut Vec<anyhow::Error>) { let line = trim_bytes(line); if line.is_empty() || line[0] == b'#' { return; } match bytes_to_os_str(line) { Ok(osstr) => { args.push(osstr.to_os_string()); } Err(err) => { errs.push(err_line(line_number, err)); } } } #[track_caller] fn log_no_config_env() { log::debug!("RIPGREP_CONFIG_PATH environment variable is not set, therefore not reading any config file"); } #[track_caller] fn log_loaded_args(config_path: &Path, args: &[OsString]) { log::debug!("{}: arguments loaded from config file: {:?}", config_path.display(), args); } fn emit_read_err(err: &anyhow::Error) { message!("failed to read the file specified in RIPGREP_CONFIG_PATH: {}", err); } fn emit_parse_err(config_path: &Path, err: &anyhow::Error) { message!("{}:{}", config_path.display(), err); } fn err_open_file(path: &Path, err: std::io::Error) -> anyhow::Error { anyhow::anyhow!("{}: {}", path.display(), err) } fn err_line(line_number: i32, err: bstr::Utf8Error) -> anyhow::Error { anyhow::anyhow!("{line_number}: {err}") } fn trim_bytes(line: &[u8]) -> &[u8] { line.trim() } fn bytes_to_os_str(line: &[u8]) -> Result<&std::ffi::OsStr, bstr::Utf8Error> { line.to_os_str() } fn read_config_lines<R: std::io::Read>(bufrdr: &mut std::io::BufReader<R>, args: &mut Vec<OsString>, errs: &mut Vec<anyhow::Error>) -> std::io::Result<()> { let mut line_number = 0; bufrdr.for_byte_line_with_terminator(|line| { line_number += 1; parse_line(line_number, line, args, errs); Ok(true) }) }
+ 
+ #[cfg(test)]
+ mod tests {

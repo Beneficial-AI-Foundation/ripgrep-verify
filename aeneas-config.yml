@@ -1,0 +1,8 @@
+aeneas:
+  commit: "5a392f4b80a4d0d05abc240eb2a7fa70622a9a35"
+crate:
+  dir: "."
+charon:
+  cargo_args: ["--lib", "--locked"]
+aeneas_args:
+  dest: "Ripgrep/Extraction"

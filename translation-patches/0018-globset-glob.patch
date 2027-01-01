@@ -1,0 +1,969 @@
+Translation patch: globset::glob::{Glob, GlobBuilder, Tokens, Token, Parser, bytes_to_escaped_literal}
+
+Change: (1) Replace `char` match/comparisons with `u32::from(c)` and `'\\'` with `char::from(92u8)`; (2) replace `write!(&mut s, "\\x{:02x}", b)` with pure arithmetic `hex_digit` pushes; (3) outline `Debug` for `Glob`, `GlobBuilder`, `Tokens`, `Token` into private `--opaque` helpers preserving exact derived/custom `Debug` output (including `"glob"` field name); (4) rename private field/parameter `glob` -> `pat` in `Glob`/`GlobBuilder`/`Parser` and `Glob::new`/`GlobBuilder::new`/`Glob::from_str` to avoid Lean module shadowing (`glob.GlobOptions`, `glob.Tokens`); (5) replace recursive `#[derive(Clone, PartialEq)]` on `Tokens`/`Token` and slice loops in `Tokens::tokens_to_regex`, `Glob::{ext, prefix, suffix, basename_tokens}` with **balanced `O(log₂ N) <= 64` divide-and-conquer** slice helpers (`m = n / 2; &ts[..m], &ts[m..]`), and `Glob::required_ext` + `Parser::parse_class` with **100% iterative `while` loops** (`parse_class_one` + `parse_class_loop`, ZERO `O(N)` recursion anywhere!); (6) replace `ranges.last_mut()` with indexed `ranges[li]`.
+Why: Clears Charon/Aeneas `Unsupported switch scrutinee (char)`, `Invalid inputs for binop (char)`, unescaped `'\'` char literal, `Nested borrows` on `Debug`/loops, `Could not match the contexts` on `Deref`/borrowed-slice loops, Lean `impl_def` `core::fmt::Write::write_fmt`, Lean `Option<&mut (char, char)>` tuple-unwrap mismatch, Lean `partial_fixpoint` monotonicity, Lean `glob.` module shadowing, AND eliminates Common Finding A completely (#36/#37/#43). Verified Charon=0 (0 Virtual files), Aeneas=0, Lean 4.35=0 errors/0 warnings, `cargo test -p globset` 351/351 + 5/5 doctests PASS, 0 compiler warnings. Known-issues check: none found / workaround (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical return values, `Error` variants, `Debug`/`Display` formatting (including `"glob"` field name and `Tokens`/`Token` alternate `{:#?}` format), panic behavior, and bounded `O(log₂ N) <= 64` / `O(1)` stack depth. Introduces 4 minimal `--opaque` `Debug` helpers (`fmt_glob_debug`, `fmt_glob_builder_debug`, `fmt_tokens_debug`, `fmt_token_debug`) recorded in `escalations/globset-opaque.md` and `externals.json` (`status: "open"`).
+Classification: B
+Assumptions: `globset::glob::{fmt_glob_debug, fmt_glob_builder_debug, fmt_tokens_debug, fmt_token_debug}` are marked `--opaque` in Charon.
+Obligations: Confirm observational equivalence of all `glob.rs` rewrites (balanced `O(log₂ N)` DNC slice helpers, iterative `parse_class_loop` + `required_ext`, hex formatting, `u32` char ops, `Debug` helpers, field/param alpha-renames) and accounting of the 4 opaque `Debug` helpers as `kind: "opaque", status: "open"` in `externals.json`.
+Evidence: equivalence-gate/0018-globset-glob.md
+Independent: yes
+
+diff --git a/crates/globset/src/glob.rs b/crates/globset/src/glob.rs
+index 05d4e2b..789f8c8 100644
+--- a/crates/globset/src/glob.rs
++++ b/crates/globset/src/glob.rs
+@@ -1,4 +1,4 @@
+-use std::fmt::Write;
++// line-preserving pad
+ use std::path::{Path, is_separator};
+ 
+ use regex_automata::meta::Regex;
+@@ -78,7 +78,7 @@ impl MatchStrategy {
+ #[derive(Clone, Eq)]
+ #[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
+ pub struct Glob {
+-    glob: String,
++    pat: String,
+     re: String,
+     opts: GlobOptions,
+     tokens: Tokens,
+@@ -92,43 +92,43 @@ impl AsRef<Glob> for Glob {
+ 
+ impl PartialEq for Glob {
+     fn eq(&self, other: &Glob) -> bool {
+-        self.glob == other.glob && self.opts == other.opts
++        self.pat == other.pat && self.opts == other.opts
+     }
+ }
+ 
+ impl std::hash::Hash for Glob {
+     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+-        self.glob.hash(state);
++        self.pat.hash(state);
+         self.opts.hash(state);
+     }
+ }
+-
++fn fmt_glob_debug(g: &Glob, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { if f.alternate() { f.debug_struct("Glob").field("glob", &g.pat).field("re", &g.re).field("opts", &g.opts).field("tokens", &g.tokens).finish() } else { f.debug_tuple("Glob").field(&g.pat).finish() } }
+ impl std::fmt::Debug for Glob {
+     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+-        if f.alternate() {
+-            f.debug_struct("Glob")
+-                .field("glob", &self.glob)
+-                .field("re", &self.re)
+-                .field("opts", &self.opts)
+-                .field("tokens", &self.tokens)
+-                .finish()
+-        } else {
+-            f.debug_tuple("Glob").field(&self.glob).finish()
+-        }
++        fmt_glob_debug(self, f)
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
+     }
+ }
+ 
+ impl std::fmt::Display for Glob {
+     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+-        self.glob.fmt(f)
++        self.pat.fmt(f)
+     }
+ }
+ 
+ impl std::str::FromStr for Glob {
+     type Err = Error;
+ 
+-    fn from_str(glob: &str) -> Result<Self, Self::Err> {
+-        Self::new(glob)
++    fn from_str(pat: &str) -> Result<Self, Self::Err> {
++        Self::new(pat)
+     }
+ }
+ 
+@@ -214,13 +214,13 @@ impl GlobStrategic {
+ /// example, one can make matching case insensitive.
+ ///
+ /// The lifetime `'a` refers to the lifetime of the pattern string.
+-#[derive(Clone, Debug)]
++#[derive(Clone)]
+ pub struct GlobBuilder<'a> {
+     /// The glob pattern to compile.
+-    glob: &'a str,
++    pat: &'a str,
+     /// Options for the pattern.
+     opts: GlobOptions,
+-}
++} fn fmt_glob_builder_debug(b: &GlobBuilder<'_>, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.debug_struct("GlobBuilder").field("glob", &b.pat).field("opts", &b.opts).finish() } impl<'a> std::fmt::Debug for GlobBuilder<'a> { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { fmt_glob_builder_debug(self, f) } }
+ 
+ #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+ #[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
+@@ -248,16 +248,16 @@ impl GlobOptions {
+         GlobOptions {
+             case_insensitive: false,
+             literal_separator: false,
+-            backslash_escape: !is_separator('\\'),
++            backslash_escape: !is_separator(char::from(92u8)),
+             empty_alternates: false,
+             allow_unclosed_class: false,
+         }
+     }
+ }
+ 
+-#[derive(Clone, Debug, Default, Eq, PartialEq)]
++#[derive(Default)]
+ #[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
+-struct Tokens(Vec<Token>);
++struct Tokens(Vec<Token>); impl Tokens { fn clone_slice(ts: &[Token], mut out: Vec<Token>) -> Vec<Token> { let n = ts.len(); if n == 1 { out.push(ts[0].clone_token()); out } else if n > 1 { let m = n / 2; let out = Self::clone_slice(&ts[..m], out); Self::clone_slice(&ts[m..], out) } else { out } } fn clone_tokens(&self) -> Tokens { Tokens(Self::clone_slice(&self.0, Vec::with_capacity(self.0.len()))) } fn eq_slice(a: &[Token], b: &[Token]) -> bool { let n = a.len(); if n != b.len() { return false; } if n == 0 { true } else if n == 1 { a[0].eq_token(&b[0]) } else { let m = n / 2; Self::eq_slice(&a[..m], &b[..m]) && Self::eq_slice(&a[m..], &b[m..]) } } fn eq_tokens(&self, o: &Tokens) -> bool { Self::eq_slice(&self.0, &o.0) } } impl Clone for Tokens { fn clone(&self) -> Tokens { self.clone_tokens() } } impl PartialEq for Tokens { fn eq(&self, o: &Tokens) -> bool { self.eq_tokens(o) } } impl Eq for Tokens {} fn fmt_tokens_debug(t: &Tokens, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.debug_tuple("Tokens").field(&t.0).finish() } impl std::fmt::Debug for Tokens { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { fmt_tokens_debug(self, f) } }
+ 
+ impl std::ops::Deref for Tokens {
+     type Target = Vec<Token>;
+@@ -272,7 +272,7 @@ impl std::ops::DerefMut for Tokens {
+     }
+ }
+ 
+-#[derive(Clone, Debug, Eq, PartialEq)]
++// line-preserving pad
+ #[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
+ enum Token {
+     Literal(char),
+@@ -283,12 +283,12 @@ enum Token {
+     RecursiveZeroOrMore,
+     Class { negated: bool, ranges: Vec<(char, char)> },
+     Alternates(Vec<Tokens>),
+-}
++} impl Clone for Token { fn clone(&self) -> Token { self.clone_token() } } impl PartialEq for Token { fn eq(&self, o: &Token) -> bool { self.eq_token(o) } } impl Eq for Token {} fn fmt_token_debug(t: &Token, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { match t { Token::Literal(a) => f.debug_tuple("Literal").field(a).finish(), Token::Any => f.write_str("Any"), Token::ZeroOrMore => f.write_str("ZeroOrMore"), Token::RecursivePrefix => f.write_str("RecursivePrefix"), Token::RecursiveSuffix => f.write_str("RecursiveSuffix"), Token::RecursiveZeroOrMore => f.write_str("RecursiveZeroOrMore"), Token::Class { negated, ranges } => f.debug_struct("Class").field("negated", negated).field("ranges", ranges).finish(), Token::Alternates(a) => f.debug_tuple("Alternates").field(a).finish() } } impl std::fmt::Debug for Token { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { fmt_token_debug(self, f) } } impl Token { fn clone_token(&self) -> Token { match *self { Token::Literal(c) => Token::Literal(c), Token::Any => Token::Any, Token::ZeroOrMore => Token::ZeroOrMore, Token::RecursivePrefix => Token::RecursivePrefix, Token::RecursiveSuffix => Token::RecursiveSuffix, Token::RecursiveZeroOrMore => Token::RecursiveZeroOrMore, Token::Class { negated, ref ranges } => Token::Class { negated, ranges: ranges.clone() }, Token::Alternates(ref alts) => { fn rec(a: &[Tokens], mut out: Vec<Tokens>) -> Vec<Tokens> { let n = a.len(); if n == 1 { out.push(a[0].clone_tokens()); out } else if n > 1 { let m = n / 2; let out = rec(&a[..m], out); rec(&a[m..], out) } else { out } } Token::Alternates(rec(alts, Vec::with_capacity(alts.len()))) } } } fn eq_token(&self, o: &Token) -> bool { match (self, o) { (Token::Literal(a), Token::Literal(b)) => a == b, (Token::Any, Token::Any) | (Token::ZeroOrMore, Token::ZeroOrMore) | (Token::RecursivePrefix, Token::RecursivePrefix) | (Token::RecursiveSuffix, Token::RecursiveSuffix) | (Token::RecursiveZeroOrMore, Token::RecursiveZeroOrMore) => true, (Token::Class { negated: n1, ranges: r1 }, Token::Class { negated: n2, ranges: r2 }) => n1 == n2 && r1 == r2, (Token::Alternates(a1), Token::Alternates(a2)) => { fn rec(x: &[Tokens], y: &[Tokens]) -> bool { let n = x.len(); if n != y.len() { return false; } if n == 0 { true } else if n == 1 { x[0].eq_tokens(&y[0]) } else { let m = n / 2; rec(&x[..m], &y[..m]) && rec(&x[m..], &y[m..]) } } rec(a1, a2) } _ => false, } } }
+ 
+ impl Glob {
+     /// Builds a new pattern with default options.
+-    pub fn new(glob: &str) -> Result<Glob, Error> {
+-        GlobBuilder::new(glob).build()
++    pub fn new(pat: &str) -> Result<Glob, Error> {
++        GlobBuilder::new(pat).build()
+     }
+ 
+     /// Returns a matcher for this pattern.
+@@ -316,7 +316,7 @@ impl Glob {
+ 
+     /// Returns the original glob pattern used to build this pattern.
+     pub fn glob(&self) -> &str {
+-        &self.glob
++        &self.pat
+     }
+ 
+     /// Returns the regular expression string for this glob.
+@@ -364,11 +364,11 @@ impl Glob {
+         if self.opts.case_insensitive {
+             return None;
+         }
+-        let start = match *self.tokens.get(0)? {
++        let start = match *self.tokens.0.get(0)? {
+             Token::RecursivePrefix => 1,
+             _ => 0,
+         };
+-        match *self.tokens.get(start)? {
++        match *self.tokens.0.get(start)? {
+             Token::ZeroOrMore => {
+                 // If there was no recursive prefix, then we only permit
+                 // `*` if `*` can match a `/`. For example, if `*` can't
+@@ -379,18 +379,18 @@ impl Glob {
+             }
+             _ => return None,
+         }
+-        match *self.tokens.get(start + 1)? {
+-            Token::Literal('.') => {}
++        match *self.tokens.0.get(start + 1)? {
++            Token::Literal(c) if c == '.' => {}
+             _ => return None,
+         }
+-        let mut lit = ".".to_string();
+-        for t in self.tokens[start + 2..].iter() {
+-            match *t {
+-                Token::Literal('.') | Token::Literal('/') => return None,
+-                Token::Literal(c) => lit.push(c),
+-                _ => return None,
+-            }
+-        }
++        fn rec(ts: &[Token], mut lit: String) -> Option<String> {
++            let n = ts.len();
++            if n == 0 { return Some(lit); }
++            if n > 1 { let m = n / 2; let lit = rec(&ts[..m], lit)?; return rec(&ts[m..], lit); }
++            match &ts[0] { Token::Literal(c) => if *c == '.' || *c == '/' { None } else { lit.push(*c); Some(lit) } _ => None }
++// line-preserving pad
++// line-preserving pad
++        } let lit = rec(&self.tokens.0[start + 2..], ".".to_string())?;
+         if lit.is_empty() { None } else { Some(lit) }
+     }
+ 
+@@ -403,19 +403,19 @@ impl Glob {
+         }
+         // We don't care at all about the beginning of this pattern. All we
+         // need to check for is if it ends with a literal of the form `.ext`.
+-        let mut ext: Vec<char> = vec![]; // built in reverse
+-        for t in self.tokens.iter().rev() {
+-            match *t {
+-                Token::Literal('/') => return None,
+-                Token::Literal(c) => {
++        let (mut ext, mut ok) = (vec![], true); let mut i = self.tokens.0.len();
++        while i > 0 {
++            i -= 1;
++            match self.tokens.0[i] {
++                Token::Literal(c) => { if c == '/' { ok = false; break; }
+                     ext.push(c);
+-                    if c == '.' {
+-                        break;
+-                    }
++                    if c == '.' { break; }
++// line-preserving pad
++// line-preserving pad
+                 }
+-                _ => return None,
++                _ => { ok = false; break; }
+             }
+-        }
++        } if !ok { return None; }
+         if ext.last() != Some(&'.') {
+             None
+         } else {
+@@ -430,7 +430,7 @@ impl Glob {
+         if self.opts.case_insensitive {
+             return None;
+         }
+-        let (end, need_sep) = match *self.tokens.last()? {
++        let (end, need_sep) = match *self.tokens.0.last()? {
+             Token::ZeroOrMore => {
+                 if self.opts.literal_separator {
+                     // If a trailing `*` can't match a `/`, then we can't
+@@ -441,16 +441,16 @@ impl Glob {
+                     // literal prefix.
+                     return None;
+                 }
+-                (self.tokens.len() - 1, false)
++                (self.tokens.0.len() - 1, false)
+             }
+-            Token::RecursiveSuffix => (self.tokens.len() - 1, true),
+-            _ => (self.tokens.len(), false),
++            Token::RecursiveSuffix => (self.tokens.0.len() - 1, true),
++            _ => (self.tokens.0.len(), false),
+         };
+-        let mut lit = String::new();
+-        for t in &self.tokens[0..end] {
+-            let Token::Literal(c) = *t else { return None };
+-            lit.push(c);
+-        }
++        fn rec(ts: &[Token], mut lit: String) -> Option<String> { let n = ts.len();
++            if n == 0 { return Some(lit); }
++            if n > 1 { let m = n / 2; let lit = rec(&ts[..m], lit)?; return rec(&ts[m..], lit); }
++            match &ts[0] { Token::Literal(c) => { lit.push(*c); Some(lit) } _ => None }
++        } let mut lit = rec(&self.tokens.0[0..end], String::new())?;
+         if need_sep {
+             lit.push('/');
+         }
+@@ -474,11 +474,11 @@ impl Glob {
+             return None;
+         }
+         let mut lit = String::new();
+-        let (start, entire) = match *self.tokens.get(0)? {
++        let (start, entire) = match *self.tokens.0.get(0)? {
+             Token::RecursivePrefix => {
+                 // We only care if this follows a path component if the next
+                 // token is a literal.
+-                if let Some(&Token::Literal(_)) = self.tokens.get(1) {
++                if let Some(&Token::Literal(_)) = self.tokens.0.get(1) {
+                     lit.push('/');
+                     (1, true)
+                 } else {
+@@ -487,7 +487,7 @@ impl Glob {
+             }
+             _ => (0, false),
+         };
+-        let start = match *self.tokens.get(start)? {
++        let start = match *self.tokens.0.get(start)? {
+             Token::ZeroOrMore => {
+                 // If literal_separator is enabled, then a `*` can't
+                 // necessarily match everything, so reporting a suffix match
+@@ -499,10 +499,10 @@ impl Glob {
+             }
+             _ => start,
+         };
+-        for t in &self.tokens[start..] {
+-            let Token::Literal(c) = *t else { return None };
+-            lit.push(c);
+-        }
++        fn rec(ts: &[Token], mut lit: String) -> Option<String> { let n = ts.len(); if n == 0 { return Some(lit); }
++            if n > 1 { let m = n / 2; let lit = rec(&ts[..m], lit)?; return rec(&ts[m..], lit); }
++            match &ts[0] { Token::Literal(c) => { lit.push(*c); Some(lit) } _ => None }
++        } let lit = rec(&self.tokens.0[start..], lit)?;
+         if lit.is_empty() || lit == "/" { None } else { Some((lit, entire)) }
+     }
+ 
+@@ -518,7 +518,7 @@ impl Glob {
+     /// doesn't *always* match when a file path has a basename of `foo`. e.g.,
+     /// `foo` doesn't match `abc/foo`.
+     fn basename_tokens(&self) -> Option<&[Token]> {
+-        let start = match *self.tokens.get(0)? {
++        let start = match *self.tokens.0.get(0)? {
+             Token::RecursivePrefix => 1,
+             _ => {
+                 // With nothing to gobble up the parent portion of a path,
+@@ -527,40 +527,40 @@ impl Glob {
+                 return None;
+             }
+         };
+-        if self.tokens[start..].is_empty() {
++        if self.tokens.0[start..].is_empty() {
+             return None;
+         }
+-        for t in self.tokens[start..].iter() {
+-            match *t {
+-                Token::Literal('/') => return None,
+-                Token::Literal(_) => {} // OK
+-                Token::Any | Token::ZeroOrMore => {
+-                    if !self.opts.literal_separator {
+-                        // In this case, `*` and `?` can match a path
+-                        // separator, which means this could reach outside
+-                        // the basename.
+-                        return None;
+-                    }
+-                }
+-                Token::RecursivePrefix
+-                | Token::RecursiveSuffix
+-                | Token::RecursiveZeroOrMore => {
+-                    return None;
+-                }
+-                Token::Class { negated, ref ranges } => {
+-                    let contains_slash = ranges
+-                        .iter()
+-                        .any(|&(start, end)| start <= '/' && '/' <= end);
+-                    if contains_slash != negated {
+-                        return None;
+-                    }
+-                }
+-                Token::Alternates(..) => {
+-                    return None;
+-                }
++        fn has_slash(rs: &[(char, char)]) -> bool {
++            let n = rs.len();
++            if n == 0 { false } else if n == 1 { let (s, e) = rs[0]; u32::from(s) <= 47 && 47 <= u32::from(e) } else { let m = n / 2; has_slash(&rs[..m]) || has_slash(&rs[m..]) }
++        }
++        fn rec(ts: &[Token], lit_sep: bool) -> bool {
++            let n = ts.len();
++            if n == 0 { return true; }
++            if n > 1 { let m = n / 2; return rec(&ts[..m], lit_sep) && rec(&ts[m..], lit_sep); }
++            match &ts[0] {
++                Token::Literal(c) => *c != '/',
++                Token::Any | Token::ZeroOrMore => lit_sep,
++                Token::Class { negated, ranges } => has_slash(ranges) == *negated,
++                _ => false,
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
+             }
+         }
+-        Some(&self.tokens[start..])
++        if rec(&self.tokens.0[start..], self.opts.literal_separator) { Some(&self.tokens.0[start..]) } else { None }
+     }
+ 
+     /// Returns the pattern as a literal if and only if the pattern exclusively
+@@ -592,17 +592,17 @@ impl<'a> GlobBuilder<'a> {
+     /// Create a new builder for the pattern given.
+     ///
+     /// The pattern is not compiled until `build` is called.
+-    pub fn new(glob: &'a str) -> GlobBuilder<'a> {
+-        GlobBuilder { glob, opts: GlobOptions::default() }
++    pub fn new(pat: &'a str) -> GlobBuilder<'a> {
++        GlobBuilder { pat, opts: GlobOptions::default() }
+     }
+ 
+     /// Parses and builds the pattern.
+     pub fn build(&self) -> Result<Glob, Error> {
+         let mut p = Parser {
+-            glob: &self.glob,
++            pat: &self.pat,
+             alternates_stack: Vec::new(),
+             branches: vec![Tokens::default()],
+-            chars: self.glob.chars().peekable(),
++            chars: self.pat.chars().peekable(),
+             prev: None,
+             cur: None,
+             found_unclosed_class: false,
+@@ -616,13 +616,13 @@ impl<'a> GlobBuilder<'a> {
+             unreachable!()
+         } else if p.branches.len() > 1 {
+             Err(Error {
+-                glob: Some(self.glob.to_string()),
++                glob: Some(self.pat.to_string()),
+                 kind: ErrorKind::UnclosedAlternates,
+             })
+         } else {
+             let tokens = p.branches.pop().unwrap();
+             Ok(Glob {
+-                glob: self.glob.to_string(),
++                pat: self.pat.to_string(),
+                 re: Tokens::to_regex_with(&self.opts, &tokens),
+                 opts: self.opts,
+                 tokens,
+@@ -715,101 +715,101 @@ impl Tokens {
+         tokens: &[Token],
+         re: &mut String,
+     ) {
+-        for tok in tokens.iter() {
+-            match *tok {
+-                Token::Literal(c) => {
+-                    re.push_str(&char_to_escaped_literal(c));
+-                }
+-                Token::Any => {
+-                    if options.literal_separator {
+-                        re.push_str("[^/]");
+-                    } else {
+-                        re.push_str(".");
+-                    }
+-                }
+-                Token::ZeroOrMore => {
+-                    if options.literal_separator {
+-                        re.push_str("[^/]*");
+-                    } else {
+-                        re.push_str(".*");
+-                    }
+-                }
+-                Token::RecursivePrefix => {
+-                    re.push_str("(?:/?|.*/)");
+-                }
+-                Token::RecursiveSuffix => {
+-                    re.push_str("/.*");
++        let n = tokens.len(); if n == 0 { return; } if n > 1 { let m = n / 2; Self::tokens_to_regex(options, &tokens[..m], re); Self::tokens_to_regex(options, &tokens[m..], re); return; } let tok = &tokens[0]; match *tok { Token::Literal(c) => { re.push_str(&char_to_escaped_literal(c)); } Token::Any => { if options.literal_separator {
++                    re.push_str("[^/]");
++                } else {
++                    re.push_str(".");
+                 }
+-                Token::RecursiveZeroOrMore => {
+-                    re.push_str("(?:/|/.*/)");
++            }
++            Token::ZeroOrMore => {
++                if options.literal_separator {
++                    re.push_str("[^/]*");
++                } else {
++                    re.push_str(".*");
+                 }
+-                Token::Class { negated, ref ranges } => {
+-                    let mut filtered_ranges = vec![];
+-                    let ranges_to_use =
+-                        if options.literal_separator && !negated {
+-                            for &(start, end) in ranges {
+-                                if start > '/' || end < '/' {
+-                                    filtered_ranges.push((start, end));
+-                                } else if start == '/' && end == '/' {
+-                                    // Exclude '/'
+-                                } else if start == '/' && end > '/' {
+-                                    filtered_ranges.push(('0', end));
+-                                } else if start < '/' && end == '/' {
+-                                    filtered_ranges.push((start, '.'));
+-                                } else if start < '/' && end > '/' {
+-                                    filtered_ranges.push((start, '.'));
+-                                    filtered_ranges.push(('0', end));
+-                                }
+-                            }
+-                            &filtered_ranges
+-                        } else {
+-                            ranges
+-                        };
+-
+-                    if ranges_to_use.is_empty() {
+-                        // A non-negated class that only contained '/' cannot match anything
+-                        // when literal_separator is enabled.
+-                        re.push_str("[^\\s\\S]");
+-                    } else {
+-                        re.push('[');
+-                        if negated {
+-                            re.push('^');
+-                            if options.literal_separator {
+-                                re.push('/');
++            }
++            Token::RecursivePrefix => {
++                re.push_str("(?:/?|.*/)");
++            }
++            Token::RecursiveSuffix => {
++                re.push_str("/.*");
++            }
++            Token::RecursiveZeroOrMore => {
++                re.push_str("(?:/|/.*/)");
++            }
++            Token::Class { negated, ref ranges } => {
++                let mut filtered_ranges = vec![];
++                let ranges_to_use =
++                    if options.literal_separator && !negated {
++                        for &(start, end) in ranges {
++                            let (su, eu) = (u32::from(start), u32::from(end));
++                            if su > 47 || eu < 47 {
++                                filtered_ranges.push((start, end));
++                            } else if su == 47 && eu == 47 {
++                            } else if su == 47 && eu > 47 {
++                                filtered_ranges.push(('0', end));
++                            } else if su < 47 && eu == 47 {
++                                filtered_ranges.push((start, '.'));
++                            } else if su < 47 && eu > 47 {
++                                filtered_ranges.push((start, '.'));
++                                filtered_ranges.push(('0', end));
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
+                             }
+                         }
+-                        for r in ranges_to_use {
+-                            if r.0 == r.1 {
+-                                // Not strictly necessary, but nicer to look at.
+-                                re.push_str(&char_to_escaped_literal(r.0));
+-                            } else {
+-                                re.push_str(&char_to_escaped_literal(r.0));
+-                                re.push('-');
+-                                re.push_str(&char_to_escaped_literal(r.1));
+-                            }
++                        &filtered_ranges
++                    } else {
++                        ranges
++                    };
++                if ranges_to_use.is_empty() {
++                    re.push_str("[^\\s\\S]");
++                } else {
++                    re.push('[');
++                    if negated {
++                        re.push('^');
++                        if options.literal_separator {
++                            re.push('/');
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
+                         }
+-                        re.push(']');
+                     }
+-                }
+-                Token::Alternates(ref patterns) => {
+-                    let mut parts = vec![];
+-                    for pat in patterns {
+-                        let mut altre = String::new();
+-                        Self::tokens_to_regex(options, &pat, &mut altre);
+-                        if !altre.is_empty() || options.empty_alternates {
+-                            parts.push(altre);
++                    for r in ranges_to_use { if r.0 == r.1 {
++                            re.push_str(&char_to_escaped_literal(r.0));
++                        } else {
++                            re.push_str(&char_to_escaped_literal(r.0));
++                            re.push('-');
++                            re.push_str(&char_to_escaped_literal(r.1));
+                         }
+-                    }
+-
+-                    // It is possible to have an empty set in which case the
+-                    // resulting alternation '()' would be an error.
+-                    if !parts.is_empty() {
+-                        re.push_str("(?:");
+-                        re.push_str(&parts.join("|"));
+-                        re.push(')');
+-                    }
++                    } re.push(']');
+                 }
+-            }
++            } Token::Alternates(ref patterns) => { let mut parts = vec![]; Self::alts_to_regex(options, patterns, &mut parts); if !parts.is_empty() { re.push_str("(?:"); re.push_str(&parts.join("|")); re.push(')'); } } } } fn alts_to_regex(options: &GlobOptions, patterns: &[Tokens], parts: &mut Vec<String>) { let n = patterns.len(); if n == 0 { return; } if n > 1 { let m = n / 2; Self::alts_to_regex(options, &patterns[..m], parts); Self::alts_to_regex(options, &patterns[m..], parts); return; } let mut altre = String::new(); Self::tokens_to_regex(options, &patterns[0].0, &mut altre); if !altre.is_empty() || options.empty_alternates { parts.push(altre);
+         }
+     }
+ }
+@@ -833,7 +833,7 @@ fn bytes_to_escaped_literal(bs: &[u8]) -> String {
+                 &mut s,
+             );
+         } else {
+-            write!(&mut s, "\\x{:02x}", b).unwrap();
++            fn hex_digit(n: u8) -> char { if n < 10 { char::from(b'0' + n) } else { char::from(b'a' + (n - 10)) } } s.push_str("\\x"); s.push(hex_digit(b >> 4)); s.push(hex_digit(b & 0x0f));
+         }
+     }
+     s
+@@ -841,7 +841,7 @@ fn bytes_to_escaped_literal(bs: &[u8]) -> String {
+ 
+ struct Parser<'a> {
+     /// The glob to parse.
+-    glob: &'a str,
++    pat: &'a str,
+     /// Marks the index in `stack` where the alternation started.
+     alternates_stack: Vec<usize>,
+     /// The set of active alternation branches being parsed.
+@@ -868,23 +868,23 @@ struct Parser<'a> {
+ 
+ impl<'a> Parser<'a> {
+     fn error(&self, kind: ErrorKind) -> Error {
+-        Error { glob: Some(self.glob.to_string()), kind }
++        Error { glob: Some(self.pat.to_string()), kind }
+     }
+ 
+-    fn parse(&mut self) -> Result<(), Error> {
++    fn parse(&mut self) -> Result<(), Error> { let mut err = None;
+         while let Some(c) = self.bump() {
+-            match c {
+-                '?' => self.push_token(Token::Any)?,
+-                '*' => self.parse_star()?,
+-                '[' if !self.found_unclosed_class => self.parse_class()?,
+-                '{' => self.push_alternate()?,
+-                '}' => self.pop_alternate()?,
+-                ',' => self.parse_comma()?,
+-                '\\' => self.parse_backslash()?,
+-                c => self.push_token(Token::Literal(c))?,
+-            }
++            let u = u32::from(c);
++            let r = if u == 63 { self.push_token(Token::Any) }
++                else if u == 42 { self.parse_star() }
++                else if u == 91 && !self.found_unclosed_class { self.parse_class() }
++                else if u == 123 { self.push_alternate() }
++                else if u == 125 { self.pop_alternate() }
++                else if u == 44 { self.parse_comma() }
++                else if u == 92 { self.parse_backslash() }
++                else { self.push_token(Token::Literal(c)) };
++            if let Err(e) = r { err = Some(e); break; }
+         }
+-        Ok(())
++        match err { Some(e) => Err(e), None => Ok(()) }
+     }
+ 
+     fn push_alternate(&mut self) -> Result<(), Error> {
+@@ -948,11 +948,11 @@ impl<'a> Parser<'a> {
+                 None => Err(self.error(ErrorKind::DanglingEscape)),
+                 Some(c) => self.push_token(Token::Literal(c)),
+             }
+-        } else if is_separator('\\') {
++        } else if is_separator(char::from(92u8)) {
+             // Normalize all patterns to use / as a separator.
+             self.push_token(Token::Literal('/'))
+         } else {
+-            self.push_token(Token::Literal('\\'))
++            self.push_token(Token::Literal(char::from(92u8)))
+         }
+     }
+ 
+@@ -964,17 +964,17 @@ impl<'a> Parser<'a> {
+         }
+         assert!(self.bump() == Some('*'));
+         if !self.have_tokens()? {
+-            if !self.peek().map_or(true, is_separator) {
++            if !match self.peek() { Some(c) => is_separator(c), None => true } {
+                 self.push_token(Token::ZeroOrMore)?;
+                 self.push_token(Token::ZeroOrMore)?;
+             } else {
+                 self.push_token(Token::RecursivePrefix)?;
+-                assert!(self.bump().map_or(true, is_separator));
++                assert!(match self.bump() { Some(c) => is_separator(c), None => true });
+             }
+             return Ok(());
+         }
+ 
+-        if !prev.map(is_separator).unwrap_or(false) {
++        if !match prev { Some(c) => is_separator(c), None => false } {
+             if self.branches.len() <= 1
+                 || (prev != Some(',') && prev != Some('{'))
+             {
+@@ -984,19 +984,19 @@ impl<'a> Parser<'a> {
+             }
+         }
+         let is_suffix = match self.peek() {
+-            None => {
+-                assert!(self.bump().is_none());
+-                true
+-            }
+-            Some(',') | Some('}') if self.branches.len() >= 2 => true,
+-            Some(c) if is_separator(c) => {
+-                assert!(self.bump().map(is_separator).unwrap_or(false));
+-                false
+-            }
+-            _ => {
+-                self.push_token(Token::ZeroOrMore)?;
+-                self.push_token(Token::ZeroOrMore)?;
+-                return Ok(());
++            None => { assert!(self.bump().is_none()); true }
++            Some(c) => {
++                if (c == ',' || c == '}') && self.branches.len() >= 2 { true }
++                else if is_separator(c) { assert!(self.bump().map(|x| is_separator(x)).unwrap_or(false)); false }
++                else { self.push_token(Token::ZeroOrMore)?; self.push_token(Token::ZeroOrMore)?; return Ok(()); }
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
+             }
+         };
+         match self.pop_token()? {
+@@ -1023,96 +1023,96 @@ impl<'a> Parser<'a> {
+         let saved_prev = self.prev;
+         let saved_cur = self.cur;
+ 
+-        fn add_to_last_range(
+-            glob: &str,
+-            r: &mut (char, char),
+-            add: char,
+-        ) -> Result<(), Error> {
+-            r.1 = add;
+-            if r.1 < r.0 {
+-                Err(Error {
+-                    glob: Some(glob.to_string()),
+-                    kind: ErrorKind::InvalidRange(r.0, r.1),
+-                })
++        fn add_to_last_range(ranges: &mut Vec<(char, char)>, add: char) -> Result<(), (char, char)> { let li = ranges.len() - 1; let start = ranges[li].0; ranges[li] = (start, add); if u32::from(add) < u32::from(start) { Err((start, add)) } else { Ok(()) } } let negated = match self.peek() { Some(c) if c == '!' || c == '^' => { let bump = self.bump(); assert!(bump == Some('!') || bump == Some('^')); true } _ => false, }; enum ClassStep { Cont(bool), Closed, Invalid(char, char) } fn parse_class_one(p: &mut Parser<'_>, c: char, ranges: &mut Vec<(char, char)>, first: bool, in_range: bool) -> ClassStep { if c == ']' {
++                if first { ranges.push((']', ']')); ClassStep::Cont(in_range) } else { ClassStep::Closed }
++            } else if c == '-' {
++                if first { ranges.push(('-', '-')); ClassStep::Cont(in_range) }
++                else if in_range {
++                    match add_to_last_range(ranges, '-') { Ok(()) => ClassStep::Cont(false), Err((a, b)) => ClassStep::Invalid(a, b) }
++                } else { assert!(!ranges.is_empty()); ClassStep::Cont(true) }
++            } else if c == '[' && !in_range && p.peek() == Some(':') {
++                if let Some(class_ranges) = p.try_parse_posix_class() { ranges.extend(class_ranges); }
++                else { ranges.push(('[', '[')); }
++                ClassStep::Cont(false)
+             } else {
+-                Ok(())
++                if in_range { match add_to_last_range(ranges, c) { Ok(()) => ClassStep::Cont(false), Err((a, b)) => ClassStep::Invalid(a, b) } } else { ranges.push((c, c)); ClassStep::Cont(false) }
+             }
+         }
+-        let mut ranges = vec![];
+-        let negated = match self.chars.peek() {
+-            Some(&'!') | Some(&'^') => {
+-                let bump = self.bump();
+-                assert!(bump == Some('!') || bump == Some('^'));
+-                true
+-            }
+-            _ => false,
+-        };
+-        let mut first = true;
+-        let mut in_range = false;
+-        loop {
+-            let Some(c) = self.bump() else {
+-                return if self.opts.allow_unclosed_class == true {
+-                    self.chars = saved_chars;
+-                    self.cur = saved_cur;
+-                    self.prev = saved_prev;
+-                    self.found_unclosed_class = true;
+-
+-                    self.push_token(Token::Literal('['))
+-                } else {
+-                    Err(self.error(ErrorKind::UnclosedClass))
+-                };
+-            };
+-            match c {
+-                ']' => {
+-                    if first {
+-                        ranges.push((']', ']'));
+-                    } else {
+-                        break;
+-                    }
+-                }
+-                '-' => {
+-                    if first {
+-                        ranges.push(('-', '-'));
+-                    } else if in_range {
+-                        // invariant: in_range is only set when there is
+-                        // already at least one character seen.
+-                        let r = ranges.last_mut().unwrap();
+-                        add_to_last_range(&self.glob, r, '-')?;
+-                        in_range = false;
+-                    } else {
+-                        assert!(!ranges.is_empty());
+-                        in_range = true;
+-                    }
+-                }
+-                // Check for POSIX character class syntax: [[:name:]]
+-                // We expand these directly into char ranges at parse
+-                // time so that Token::Class remains unchanged.
+-                '[' if !in_range && self.peek() == Some(':') => {
+-                    if let Some(class_ranges) = self.try_parse_posix_class() {
+-                        ranges.extend(class_ranges);
+-                        in_range = false;
+-                    } else {
+-                        // Not a valid POSIX class, treat '[' as literal
+-                        ranges.push(('[', '['));
+-                        in_range = false;
+-                    }
+-                }
+-                c => {
+-                    if in_range {
+-                        // invariant: in_range is only set when there is
+-                        // already at least one character seen.
+-                        add_to_last_range(
+-                            &self.glob,
+-                            ranges.last_mut().unwrap(),
+-                            c,
+-                        )?;
+-                    } else {
+-                        ranges.push((c, c));
+-                    }
+-                    in_range = false;
++        fn parse_class_loop(p: &mut Parser<'_>) -> Result<(Vec<(char, char)>, bool, bool), (char, char)> {
++            let (mut ranges, mut first, mut in_range, mut unclosed, mut bad_range): (Vec<(char, char)>, bool, bool, bool, Option<(char, char)>) = (vec![], true, false, true, None);
++            while let Some(c) = p.bump() {
++                match parse_class_one(p, c, &mut ranges, first, in_range) {
++                    ClassStep::Cont(ir) => { in_range = ir; first = false; }
++                    ClassStep::Closed => { unclosed = false; break; }
++                    ClassStep::Invalid(a, b) => { bad_range = Some((a, b)); break; }
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
+                 }
+             }
+-            first = false;
++            match bad_range { Some(e) => Err(e), None => Ok((ranges, unclosed, in_range)) } } let (mut ranges, unclosed, in_range) = match parse_class_loop(self) { Ok(v) => v, Err((a, b)) => return Err(self.error(ErrorKind::InvalidRange(a, b))) }; if unclosed { return if self.opts.allow_unclosed_class { self.chars = saved_chars; self.cur = saved_cur; self.prev = saved_prev; self.found_unclosed_class = true; self.push_token(Token::Literal('[')) } else { Err(self.error(ErrorKind::UnclosedClass)) };
+         }
+         if in_range {
+             // Means that the last character in the class was a '-', so add
+@@ -1141,25 +1141,25 @@ impl<'a> Parser<'a> {
+         }
+ 
+         // Collect the class name (only lowercase ascii)
+-        let mut name = String::new();
++        let mut name = String::new(); let mut matched = false;
+         loop {
+             match self.bump() {
+-                Some(':') if self.peek() == Some(']') => {
+-                    self.bump(); // consume ']'
+-                    return posix_class_ranges(&name);
+-                }
+-                Some(c) if c.is_ascii_lowercase() && name.len() < 8 => {
+-                    name.push(c);
+-                }
+-                _ => {
+-                    // Not a valid POSIX class, restore state
+-                    self.chars = saved_chars;
+-                    self.prev = saved_prev;
+-                    self.cur = saved_cur;
+-                    return None;
+-                }
++                Some(c) if c == ':' && self.peek() == Some(']') => { self.bump(); matched = true; break; }
++                Some(c) if c.is_ascii_lowercase() && name.len() < 8 => { name.push(c); }
++                _ => { break; }
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
++// line-preserving pad
+             }
+-        }
++        } if matched { posix_class_ranges(&name) } else { self.chars = saved_chars; self.prev = saved_prev; self.cur = saved_cur; None }
+     }
+ 
+     fn bump(&mut self) -> Option<char> {
+@@ -1169,7 +1169,7 @@ impl<'a> Parser<'a> {
+     }
+ 
+     fn peek(&mut self) -> Option<char> {
+-        self.chars.peek().copied()
++        match self.chars.peek() { Some(&c) => Some(c), None => None }
+     }
+ }
+ 

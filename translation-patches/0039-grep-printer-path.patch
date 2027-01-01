@@ -1,0 +1,37 @@
+Translation patch: grep_printer::path
+
+Change: Alpha-rename local variable `path` -> `p` to avoid Lean module-name shadowing of `grep_printer::path`.
+Why: Clears Lean 4.35 module-name shadowing. Verified strict `-U0` line-preserving (3 hunks / 0 drift), Charon=0, Aeneas=0, Lean 4.35=0 errors/0 warnings, `cargo test -p grep-printer` PASS. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Pure local variable alpha-renaming; 100% semantically identical.
+Classification: B
+Obligations: Confirm exact observational equivalence of local variable alpha-renames in `path.rs`.
+Evidence: equivalence-gate/0039-grep-printer-path.md
+Independent: yes
+
+diff --git a/crates/printer/src/path.rs b/crates/printer/src/path.rs
+index 7839191..08c9a81 100644
+--- a/crates/printer/src/path.rs
++++ b/crates/printer/src/path.rs
+@@ -155,8 +155,8 @@ pub struct PathPrinter<W> {
+ 
+ impl<W: WriteColor> PathPrinter<W> {
+     /// Write the given path to the underlying writer.
+-    pub fn write(&mut self, path: &Path) -> io::Result<()> {
+-        let ppath = PrinterPath::new(path.as_ref())
++    pub fn write(&mut self, p: &Path) -> io::Result<()> {
++        let ppath = PrinterPath::new(p.as_ref())
+             .with_separator(self.config.separator)
+             .with_escape(self.config.escape);
+         if !self.wtr.supports_color() {
+@@ -174,9 +174,9 @@ impl<W: WriteColor> PathPrinter<W> {
+     /// Starts a hyperlink span when applicable.
+     fn start_hyperlink(
+         &mut self,
+-        path: &PrinterPath,
++        p: &PrinterPath,
+     ) -> io::Result<hyperlink::InterpolatorStatus> {
+-        let Some(hyperpath) = path.as_hyperlink() else {
++        let Some(hyperpath) = p.as_hyperlink() else {
+             return Ok(hyperlink::InterpolatorStatus::inactive());
+         };
+         let values = hyperlink::Values::new(hyperpath);

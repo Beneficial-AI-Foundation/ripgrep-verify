@@ -1,0 +1,226 @@
+Translation patch: grep_regex::literal::{InnerLiterals, Extractor}
+
+Change: Convert `extract_concat` and `extract_alternation` to balanced `O(log₂ N) <= 64` divide-and-conquer slice helpers (`extract_concat_dnc` returning `Result<(TSeq, Option<TSeq>), TSeq>` to preserve exact early-return semantics bypassing `prev.choose(seq)`, and `extract_alternation_dnc` short-circuiting on `!seq.is_finite()`), rename `pub(crate) fn InnerLiterals::none` to `infinite`, eta-expand `is_poisonous` and `Error::regex`, split `Regex::builder` chain, and outline `log::trace!`/`log::debug!` into private `#[track_caller]` `--opaque` helpers (`trace_msg(u8)`, `trace_seq(bool, &Seq)`, `debug_fast_line(&Hir)`) invoking exact verbatim `log::trace!`/`log::debug!` format-literal macros (no `log_enabled!`).
+Why: Clears Aeneas `FnMut`/`FnOnce` fn-item error, `extract_alternation` internal error, `Nested borrows` on `log::*`, Lean `partial_fixpoint` monotonicity errors, Lean `Option.none` shadowing, and eliminates Common Finding A (#36/#37) by capping sibling recursion depth at `O(log₂ N) <= 64` frames. Verified Charon=0, Aeneas=0, Lean 4.35=0 local errors/warnings, `cargo test -p grep-regex` PASS. Known-issues check: none found / workaround (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Preserves exact left-to-right order, exact early-return short-circuiting (`seq.is_empty()` / `seq.is_really_good()` bypassing `prev.choose(seq)`, `!seq.is_finite()`), `O(log₂ N) <= 64` sibling stack depth, return values, error variants, panic behavior, and runtime `log::Log` record fields (`file`, `line`, `args`, no `log_enabled!`); introduces 3 minimal opaque logging helpers recorded in `escalations/grep-regex-opaque.md` and `externals.json` (`status: "open"`).
+Classification: B
+Assumptions: `grep_regex::literal::{trace_msg, trace_seq, debug_fast_line}` are marked `--opaque` in Charon.
+Obligations: Confirm observational equivalence of all `literal.rs` rewrites (including balanced `O(log₂ N)` DNC short-circuiting and `#[track_caller]` verbatim `log::trace!`/`debug!` format literals) and accounting of the 3 opaque logging helpers as `kind: "opaque", status: "open"` in `externals.json`.
+Evidence: equivalence-gate/0016-grep-regex-literal.md
+Independent: yes
+
+diff --git a/crates/regex/src/literal.rs b/crates/regex/src/literal.rs
+index 3919b90..a0749d2 100644
+--- a/crates/regex/src/literal.rs
++++ b/crates/regex/src/literal.rs
+@@ -55,11 +55,11 @@ impl InnerLiterals {
+         // If there's no line terminator, then the inner literal optimization
+         // at this level is not valid.
+         if chir.config().line_terminator.is_none() {
+-            log::trace!(
+-                "skipping inner literal extraction, \
+-                 no line terminator is set"
+-            );
+-            return InnerLiterals::none();
++            trace_msg(0);
++            // line-preserving pad
++            // line-preserving pad
++            // line-preserving pad
++            return InnerLiterals::infinite();
+         }
+         // If we believe the regex is already accelerated, then just let
+         // the regex engine do its thing. We'll skip the inner literal
+@@ -71,21 +71,21 @@ impl InnerLiterals {
+         // optimization.
+         if re.is_accelerated() {
+             if !chir.hir().properties().look_set().contains_word_unicode() {
+-                log::trace!(
+-                    "skipping inner literal extraction, \
+-                     existing regex is believed to already be accelerated",
+-                );
+-                return InnerLiterals::none();
++                trace_msg(1);
++                // line-preserving pad
++                // line-preserving pad
++                // line-preserving pad
++                return InnerLiterals::infinite();
+             }
+         }
+         // In this case, we pretty much know that the regex engine will handle
+         // it as best as possible, even if it isn't reported as accelerated.
+         if chir.hir().properties().is_alternation_literal() {
+-            log::trace!(
+-                "skipping inner literal extraction, \
+-                 found alternation of literals, deferring to regex engine",
+-            );
+-            return InnerLiterals::none();
++            trace_msg(2);
++            // line-preserving pad
++            // line-preserving pad
++            // line-preserving pad
++            return InnerLiterals::infinite();
+         }
+         let seq = Extractor::new().extract_untagged(chir.hir());
+         InnerLiterals { seq }
+@@ -93,7 +93,7 @@ impl InnerLiterals {
+ 
+     /// Returns a infinite set of inner literals, such that it can never
+     /// produce a matcher.
+-    pub(crate) fn none() -> InnerLiterals {
++    pub(crate) fn infinite() -> InnerLiterals {
+         InnerLiterals { seq: Seq::infinite() }
+     }
+ 
+@@ -113,11 +113,11 @@ impl InnerLiterals {
+             alts.push(Hir::literal(lit.as_bytes()));
+         }
+         let hir = Hir::alternation(alts);
+-        log::debug!("extracted fast line regex: {:?}", hir.to_string());
+-        let re = Regex::builder()
+-            .configure(Regex::config().utf8_empty(false))
+-            .build_from_hir(&hir)
+-            .map_err(Error::regex)?;
++        debug_fast_line(&hir);
++        let mut builder = Regex::builder();
++        builder.configure(Regex::config().utf8_empty(false));
++        let re = builder.build_from_hir(&hir)
++            .map_err(|e| Error::regex(e))?;
+         Ok(Some(re))
+     }
+ }
+@@ -150,16 +150,16 @@ impl Extractor {
+     /// of literals.
+     fn extract_untagged(&self, hir: &Hir) -> Seq {
+         let mut seq = self.extract(hir);
+-        log::trace!("extracted inner literals: {:?}", seq.seq);
++        trace_seq(false, &seq.seq);
+         seq.seq.optimize_for_prefix_by_preference();
+-        log::trace!(
+-            "extracted inner literals after optimization: {:?}",
+-            seq.seq
+-        );
++        trace_seq(true, &seq.seq);
++        // line-preserving pad
++        // line-preserving pad
++        // line-preserving pad
+         if !seq.is_good() {
+-            log::trace!(
+-                "throwing away inner literals because they might be slow"
+-            );
++            trace_msg(3);
++            // line-preserving pad
++            // line-preserving pad
+             seq.make_infinite();
+         }
+         seq.seq
+@@ -183,8 +183,8 @@ impl Extractor {
+             Class(hir::Class::Bytes(ref cls)) => self.extract_class_bytes(cls),
+             Repetition(ref rep) => self.extract_repetition(rep),
+             Capture(hir::Capture { ref sub, .. }) => self.extract(sub),
+-            Concat(ref hirs) => self.extract_concat(hirs.iter()),
+-            Alternation(ref hirs) => self.extract_alternation(hirs.iter()),
++            Concat(ref hirs) => self.extract_concat(hirs),
++            Alternation(ref hirs) => self.extract_alternation(hirs),
+         }
+     }
+ 
+@@ -193,10 +193,10 @@ impl Extractor {
+     ///
+     /// This short circuits once the cross product turns into a sequence
+     /// containing only inexact literals.
+-    fn extract_concat<'a, I: Iterator<Item = &'a Hir>>(&self, it: I) -> TSeq {
+-        let mut seq = TSeq::singleton(self::Literal::exact(vec![]));
+-        let mut prev: Option<TSeq> = None;
+-        for hir in it {
++    fn extract_concat(&self, it: &[Hir]) -> TSeq {
++        match self.extract_concat_dnc(TSeq::singleton(self::Literal::exact(vec![])), None, it) { Err(early) => early, Ok((seq, prev)) => if let Some(p) = prev { p.choose(seq) } else { seq } }
++    }
++    fn extract_concat_dnc(&self, seq: TSeq, prev: Option<TSeq>, it: &[Hir]) -> Result<(TSeq, Option<TSeq>), TSeq> { let n = it.len(); if n == 0 { return Ok((seq, prev)); } if n > 1 { let m = n / 2; let (s1, p1) = self.extract_concat_dnc(seq, prev, &it[..m])?; return self.extract_concat_dnc(s1, p1, &it[m..]); } let (mut seq, mut prev, hir) = (seq, prev, &it[0]);
+             // If every element in the sequence is inexact, then a cross
+             // product will always be a no-op. Thus, there is nothing else we
+             // can add to it and can quit early. Note that this also includes
+@@ -206,10 +206,10 @@ impl Extractor {
+                 // it's impossible for the concatenantion to ever match. So we
+                 // can just quit now.
+                 if seq.is_empty() {
+-                    return seq;
++                    return Err(seq);
+                 }
+                 if seq.is_really_good() {
+-                    return seq;
++                    return Err(seq);
+                 }
+                 prev = Some(match prev {
+                     None => seq,
+@@ -221,30 +221,30 @@ impl Extractor {
+             // Note that 'cross' also dispatches based on whether we're
+             // extracting prefixes or suffixes.
+             seq = self.cross(seq, self.extract(hir));
+-        }
+-        if let Some(prev) = prev { prev.choose(seq) } else { seq }
++            Ok((seq, prev))
++        // balanced O(log2 N) divide-and-conquer
+     }
+ 
+     /// Extract a sequence from the given alternation.
+     ///
+     /// This short circuits once the union turns into an infinite sequence.
+-    fn extract_alternation<'a, I: Iterator<Item = &'a Hir>>(
+-        &self,
+-        it: I,
+-    ) -> TSeq {
+-        let mut seq = TSeq::empty();
+-        for hir in it {
+-            // Once our 'seq' is infinite, every subsequent union
+-            // operation on it will itself always result in an
+-            // infinite sequence. Thus, it can never change and we can
+-            // short-circuit.
+-            if !seq.is_finite() {
+-                break;
+-            }
+-            seq = self.union(seq, &mut self.extract(hir));
+-        }
+-        seq
+-    }
++    fn extract_alternation(&self, it: &[Hir]) -> TSeq {
++        self.extract_alternation_dnc(TSeq::empty(), it)
++    }
++    fn extract_alternation_dnc(&self, seq: TSeq, it: &[Hir]) -> TSeq {
++        if !seq.is_finite() { return seq; }
++        let n = it.len();
++        if n == 0 { return seq; }
++        if n > 1 { let m = n / 2; let s1 = self.extract_alternation_dnc(seq, &it[..m]); return self.extract_alternation_dnc(s1, &it[m..]); }
++        let mut sub = self.extract(&it[0]);
++        self.union(seq, &mut sub)
++    }
++    // line-preserving pad
++    // line-preserving pad
++    // line-preserving pad
++    // line-preserving pad
++    // line-preserving pad
++    // line-preserving pad
+ 
+     /// Extract a sequence of literals from the given repetition. We do our
+     /// best, Some examples:
+@@ -579,7 +579,7 @@ impl TSeq {
+     /// Returns true if the given sequence contains a poisonous literal.
+     fn has_poisonous_literal(&self) -> bool {
+         let Some(lits) = self.literals() else { return false };
+-        lits.iter().any(is_poisonous)
++        lits.iter().any(|l| is_poisonous(l))
+     }
+ 
+     /// Compare the two sequences and return the one that is believed to be
+@@ -630,9 +630,9 @@ impl FromIterator<Literal> for TSeq {
+     }
+ }
+ 
+-/// Returns true if it is believe that this literal is likely to match very
+-/// frequently, and is thus not a good candidate for a prefilter.
+-fn is_poisonous(lit: &Literal) -> bool {
++#[track_caller] fn trace_msg(kind: u8) { match kind { 0 => log::trace!("skipping inner literal extraction, no line terminator is set"), 1 => log::trace!("skipping inner literal extraction, existing regex is believed to already be accelerated",), 2 => log::trace!("skipping inner literal extraction, found alternation of literals, deferring to regex engine",), _ => log::trace!("throwing away inner literals because they might be slow"), } }
++#[track_caller] fn trace_seq(after_opt: bool, seq: &Seq) { if after_opt { log::trace!("extracted inner literals after optimization: {:?}", seq); } else { log::trace!("extracted inner literals: {:?}", seq); } }
++#[track_caller] fn debug_fast_line(hir: &Hir) { log::debug!("extracted fast line regex: {:?}", hir.to_string()); } fn is_poisonous(lit: &Literal) -> bool {
+     use regex_syntax::hir::literal::rank;
+ 
+     lit.is_empty() || (lit.len() == 1 && rank(lit.as_bytes()[0]) >= 250)

@@ -1,0 +1,356 @@
+Translation patch: ignore::types
+
+Change: (1) Manual `Clone`/`Debug` on `Glob<'a>`/`GlobInner<'a>` via `--opaque` `clone_type_glob_inner` and `fmt_type_glob_debug` (local wrapper `Glob`), and `--opaque` `glob_file_type_def`; (2) wrap `Arc<Pool<Vec<usize>>>` in private `--opaque` `mod matches_pool` on `Types.matches` (fresh proposal per #82: `matches_pool::matches_last` holds the real `PoolGuard` alive across `set.matches_into(name, &mut matches)` and drops it on return, preserving exact concurrent cross-thread `Pool` `Debug` state and avoiding any premature push of an empty `Vec`); (3) wrap `HashMap<String, FileTypeDef>` in private `--opaque` `mod types_map` on `TypesBuilder.defs_map` (real `HashMap`, 0 `hashbrown` Virtual files, preserves exact `HashMap` key order for `select("all")`/`negate("all")`, private field renamed `types` -> `defs_map` to avoid Lean module-name shadowing of `types.Selection`); (4) rewrite `TypesBuilder::{build, definitions, add, add_def}` iteratively (fresh proposal per #82: `all_types_present` and `add_included_types` scan `types_string` commas lazily in O(1) memory with 0 `Vec` allocation — no 32-bit capacity overflow on `2^27` commas — while looking up each included type's globs on every iteration for exact self-inclusion semantics); (5) delegate `add_defaults` to `--opaque add_default_types`.
+Why: Clears Aeneas `Arrow types` (`Pool`), `hashbrown` `Virtual` files, Lean module-name shadowing, nested static borrows (`DEFAULT_TYPES`), and iterator/closure borrow joins. Verified strict `-U0` line-preserving, Charon=0 (`Virtual: []`), Aeneas=0, Lean 4.35=0 bytes output, `cargo test -p ignore` PASS. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical public API, `Types` and `Glob` `Debug` output, concurrent `PoolGuard` lifetime, `HashMap` key iteration order, lazy fail-fast comma scan, and `add_def` self-inclusion semantics; 9 `--opaque` flags recorded in `escalations/ignore-opaque.md`.
+Classification: B
+Assumptions: `ignore::types::{fmt_type_glob_debug, clone_type_glob_inner, glob_file_type_def, matches_pool, matches_pool::*, types_map, types_map::*, add_default_types}` and `ignore::default_types::DEFAULT_TYPES` are marked `--opaque` in Charon.
+Obligations: Confirm exact observational equivalence of `PoolGuard` lifetime in `matches_last`, lazy comma scan, `Debug`, `HashMap` ordering, and `add_def` self-inclusion, plus accounting of the 9 opaque flags as `kind: "opaque", status: "open"`.
+Evidence: equivalence-gate/0033-ignore-types.md
+Independent: yes
+
+diff --git a/crates/ignore/src/types.rs b/crates/ignore/src/types.rs
+index 313cf5c..7c8dd60 100644
+--- a/crates/ignore/src/types.rs
++++ b/crates/ignore/src/types.rs
+@@ -84,11 +84,11 @@ assert!(matcher.matched("y.cpp", false).is_whitelist());
+ ```
+ */
+ 
+-use std::{collections::HashMap, path::Path, sync::Arc};
++use std::path::Path;
+ 
+-use {
+-    globset::{GlobBuilder, GlobSet, GlobSetBuilder},
+-    regex_automata::util::pool::Pool,
++// (Pool removed: scratch Vec allocated per match call)
++use globset::{
++    GlobBuilder, GlobSet, GlobSetBuilder,
+ };
+ 
+ use crate::{Error, Match, default_types::DEFAULT_TYPES, pathutil::file_name};
+@@ -107,10 +107,10 @@ use crate::{Error, Match, default_types::DEFAULT_TYPES, pathutil::file_name};
+ ///
+ /// The lifetime `'a` refers to the lifetime of the underlying file type
+ /// definition, which corresponds to the lifetime of the file type matcher.
+-#[derive(Clone, Debug)]
++#[derive(Clone)]
+ pub struct Glob<'a>(GlobInner<'a>);
+ 
+-#[derive(Clone, Debug)]
++// (manual Clone/Debug impls below avoid nested borrow derive errors)
+ enum GlobInner<'a> {
+     /// No glob matched, but the file path should still be ignored.
+     UnmatchedIgnore,
+@@ -119,7 +119,7 @@ enum GlobInner<'a> {
+         /// The file type definition which provided the glob.
+         def: &'a FileTypeDef,
+     },
+-}
++} impl<'a> Clone for GlobInner<'a> { fn clone(&self) -> GlobInner<'a> { clone_type_glob_inner(self) } } fn clone_type_glob_inner<'a>(g: &GlobInner<'a>) -> GlobInner<'a> { match *g { GlobInner::UnmatchedIgnore => GlobInner::UnmatchedIgnore, GlobInner::Matched { def } => GlobInner::Matched { def } } } impl<'a> std::fmt::Debug for Glob<'a> { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { fmt_type_glob_debug(self, f) } } fn fmt_type_glob_debug(g: &Glob<'_>, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { #[allow(dead_code)] #[derive(Debug)] enum Inner<'a> { UnmatchedIgnore, Matched { def: &'a FileTypeDef } } #[allow(dead_code)] #[derive(Debug)] struct Glob<'a>(Inner<'a>); let w = match g.0 { GlobInner::UnmatchedIgnore => Glob(Inner::UnmatchedIgnore), GlobInner::Matched { def } => Glob(Inner::Matched { def }) }; std::fmt::Debug::fmt(&w, f) }
+ 
+ impl<'a> Glob<'a> {
+     fn unmatched() -> Glob<'a> {
+@@ -130,12 +130,12 @@ impl<'a> Glob<'a> {
+     /// definition always exists when a specific definition matches a file
+     /// path.
+     pub fn file_type_def(&self) -> Option<&FileTypeDef> {
+-        match self {
+-            Glob(GlobInner::UnmatchedIgnore) => None,
+-            Glob(GlobInner::Matched { def, .. }) => Some(def),
+-        }
++        // Delegates to opaque helper to avoid nested borrow copy error in Aeneas.
++        //
++        //
++        glob_file_type_def(self)
+     }
+-}
++} fn glob_file_type_def<'a, 'b>(g: &'b Glob<'a>) -> Option<&'b FileTypeDef> { match *g { Glob(GlobInner::UnmatchedIgnore) => None, Glob(GlobInner::Matched { def }) => Some(def) } }
+ 
+ /// A single file type definition.
+ ///
+@@ -177,7 +177,7 @@ pub struct Types {
+     /// The set of all glob selections, used for actual matching.
+     set: GlobSet,
+     /// Temporary storage for globs that match.
+-    matches: Arc<Pool<Vec<usize>>>,
++    matches: matches_pool::MatchesPool,
+ }
+ 
+ /// Indicates the type of a selection for a particular file type.
+@@ -231,9 +231,9 @@ impl Types {
+             has_selected: false,
+             glob_to_selection: vec![],
+             set: GlobSetBuilder::new().build().unwrap(),
+-            matches: Arc::new(Pool::with_available_parallelism_capacity(
+-                || vec![],
+-            )),
++            matches: matches_pool::new(),
++            //
++            //
+         }
+     }
+ 
+@@ -281,10 +281,10 @@ impl Types {
+                 return Match::None;
+             }
+         };
+-        let mut matches = self.matches.get();
+-        self.set.matches_into(name, &mut *matches);
+-        // The highest precedent match is the last one.
+-        if let Some(&i) = matches.last() {
++        // Holds PoolGuard alive across `matches_into` (exact upstream concurrency/Debug semantics).
++        //
++        let last = matches_pool::matches_last(&self.matches, &self.set, name);
++        if let Some(i) = last {
+             let (isel, _) = self.glob_to_selection[i];
+             let sel = &self.selections[isel];
+             let glob = Glob(GlobInner::Matched { def: sel.inner() });
+@@ -305,7 +305,7 @@ impl Types {
+ /// TypesBuilder builds a type matcher from a set of file type definitions and
+ /// a set of file type selections.
+ pub struct TypesBuilder {
+-    types: HashMap<String, FileTypeDef>,
++    defs_map: types_map::TypesMap,
+     selections: Vec<Selection<()>>,
+ }
+ 
+@@ -316,40 +316,40 @@ impl TypesBuilder {
+     /// of default type definitions can be added with `add_defaults`, and
+     /// additional type definitions can be added with `select` and `negate`.
+     pub fn new() -> TypesBuilder {
+-        TypesBuilder { types: HashMap::new(), selections: vec![] }
++        TypesBuilder { defs_map: types_map::new(), selections: vec![] }
+     }
+ 
+     /// Build the current set of file type definitions *and* selections into
+     /// a file type matcher.
+     pub fn build(&self) -> Result<Types, Error> {
+         let defs = self.definitions();
+-        let has_selected = self.selections.iter().any(|s| !s.is_negated());
++        let has_selected = { let (mut hs, mut si) = (false, 0usize); while si < self.selections.len() { if !self.selections[si].is_negated() { hs = true; break; } si += 1; } hs };
+ 
+         let mut selections = vec![];
+         let mut glob_to_selection = vec![];
+-        let mut build_set = GlobSetBuilder::new();
+-        for (isel, selection) in self.selections.iter().enumerate() {
+-            let def = match self.types.get(selection.name()) {
+-                Some(def) => def.clone(),
++        let (mut build_set, mut err_out, mut isel) = (GlobSetBuilder::new(), None, 0usize);
++        while isel < self.selections.len() {
++            let selection = &self.selections[isel]; let def = match types_map::get_cloned(&self.defs_map, selection.name()) {
++                Some(def) => def,
+                 None => {
+-                    let name = selection.name().to_string();
+-                    return Err(Error::UnrecognizedFileType(name));
++                    err_out = Some(Error::UnrecognizedFileType(selection.name().to_string()));
++                    break;
+                 }
+             };
+-            for (iglob, glob) in def.globs.iter().enumerate() {
+-                build_set.add(
+-                    GlobBuilder::new(glob)
+-                        .literal_separator(true)
+-                        .build()
+-                        .map_err(|err| Error::Glob {
+-                            glob: Some(glob.to_string()),
+-                            err: err.kind().to_string(),
+-                        })?,
+-                );
+-                glob_to_selection.push((isel, iglob));
+-            }
+-            selections.push(selection.clone().map(move |_| def));
+-        }
++            let mut iglob = 0usize;
++            while iglob < def.globs.len() {
++                let glob = &def.globs[iglob];
++                match build_type_glob(glob) {
++                    Ok(g) => {
++                        build_set.add(g);
++                        glob_to_selection.push((isel, iglob));
++                    }
++                    Err(err) => { err_out = Some(Error::Glob { glob: Some(glob.to_string()), err: err.kind().to_string() }); break; }
++                }
++                iglob += 1;
++            } if err_out.is_some() { break; }
++            selections.push(selection.clone().map(move |_| def)); isel += 1;
++        } if let Some(err) = err_out { return Err(err); }
+         let set = build_set
+             .build()
+             .map_err(|err| Error::Glob { glob: None, err: err.to_string() })?;
+@@ -359,9 +359,9 @@ impl TypesBuilder {
+             has_selected,
+             glob_to_selection,
+             set,
+-            matches: Arc::new(Pool::with_available_parallelism_capacity(
+-                || vec![],
+-            )),
++            matches: matches_pool::new(),
++            //
++            //
+         })
+     }
+ 
+@@ -369,11 +369,11 @@ impl TypesBuilder {
+     ///
+     /// Definitions and globs are sorted.
+     pub fn definitions(&self) -> Vec<FileTypeDef> {
+-        let mut defs = vec![];
+-        for def in self.types.values() {
+-            let mut def = def.clone();
++        let (raw, mut defs, mut i) = (types_map::values_cloned(&self.defs_map), vec![], 0usize);
++        while i < raw.len() {
++            let mut def = raw[i].clone();
+             def.globs.sort();
+-            defs.push(def);
++            defs.push(def); i += 1;
+         }
+         defs.sort_by(|def1, def2| def1.name().cmp(def2.name()));
+         defs
+@@ -384,9 +384,9 @@ impl TypesBuilder {
+     /// If `name` is `all`, then all file types currently defined are selected.
+     pub fn select(&mut self, name: &str) -> &mut TypesBuilder {
+         if name == "all" {
+-            for name in self.types.keys() {
+-                self.selections.push(Selection::Select(name.to_string(), ()));
+-            }
++            // Delegates to opaque `types_map::push_select_all` (preserves exact HashMap key order).
++            //
++            types_map::push_select_all(&self.defs_map, &mut self.selections);
+         } else {
+             self.selections.push(Selection::Select(name.to_string(), ()));
+         }
+@@ -398,9 +398,9 @@ impl TypesBuilder {
+     /// If `name` is `all`, then all file types currently defined are negated.
+     pub fn negate(&mut self, name: &str) -> &mut TypesBuilder {
+         if name == "all" {
+-            for name in self.types.keys() {
+-                self.selections.push(Selection::Negate(name.to_string(), ()));
+-            }
++            // Delegates to opaque `types_map::push_negate_all` (preserves exact HashMap key order).
++            //
++            types_map::push_negate_all(&self.defs_map, &mut self.selections);
+         } else {
+             self.selections.push(Selection::Negate(name.to_string(), ()));
+         }
+@@ -409,7 +409,7 @@ impl TypesBuilder {
+ 
+     /// Clear any file type definitions for the type name given.
+     pub fn clear(&mut self, name: &str) -> &mut TypesBuilder {
+-        self.types.remove(name);
++        types_map::remove(&mut self.defs_map, name);
+         self
+     }
+ 
+@@ -419,18 +419,18 @@ impl TypesBuilder {
+     /// If `name` is `all` or otherwise contains any character that is not a
+     /// Unicode letter or number, then an error is returned.
+     pub fn add(&mut self, name: &str, glob: &str) -> Result<(), Error> {
+-        if name == "all" || !name.chars().all(|c| c.is_alphanumeric()) {
++        if name == "all" || !is_all_alphanumeric(name) {
+             return Err(Error::InvalidDefinition);
+         }
+-        let (key, glob) = (name.to_string(), glob.to_string());
+-        self.types
+-            .entry(key)
+-            .or_insert_with(|| FileTypeDef {
+-                name: name.to_string(),
+-                globs: vec![],
+-            })
+-            .globs
+-            .push(glob);
++        // Delegates to opaque `types_map::insert_glob` (uses real HashMap::entry).
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        types_map::insert_glob(&mut self.defs_map, name, glob.to_string());
+         Ok(())
+     }
+ 
+@@ -444,39 +444,39 @@ impl TypesBuilder {
+     /// Names may not include any characters that are not
+     /// Unicode letters or numbers.
+     pub fn add_def(&mut self, def: &str) -> Result<(), Error> {
+-        let parts: Vec<&str> = def.split(':').collect();
++        let parts = split_ascii_ranges(def, b':');
+         match parts.len() {
+             2 => {
+-                let name = parts[0];
+-                let glob = parts[1];
++                let (s0, e0) = parts[0]; let name = &def[s0..e0];
++                let (s1, e1) = parts[1]; let glob = &def[s1..e1];
+                 if name.is_empty() || glob.is_empty() {
+                     return Err(Error::InvalidDefinition);
+                 }
+                 self.add(name, glob)
+             }
+             3 => {
+-                let name = parts[0];
+-                let types_string = parts[2];
++                let (s0, e0) = parts[0]; let (s1, e1) = parts[1]; let name = &def[s0..e0];
++                let (s2, e2) = parts[2]; let types_string = &def[s2..e2];
+                 if name.is_empty()
+-                    || parts[1] != "include"
++                    || &def[s1..e1] != "include"
+                     || types_string.is_empty()
+                 {
+                     return Err(Error::InvalidDefinition);
+                 }
+-                let types = types_string.split(',');
++                // Scan comma-separated types lazily without allocating a Vec.
+                 // Check ahead of time to ensure that all types specified are
+                 // present and fail fast if not.
+-                if types.clone().any(|t| !self.types.contains_key(t)) {
++                if !all_types_present(&self.defs_map, types_string) {
+                     return Err(Error::InvalidDefinition);
+                 }
+-                for type_name in types {
+-                    let globs =
+-                        self.types.get(type_name).unwrap().globs.clone();
+-                    for glob in globs {
+-                        self.add(name, &glob)?;
+-                    }
+-                }
+-                Ok(())
++                // Looks up each included type's globs on every iteration (exact self-inclusion semantics).
++                //
++                //
++                //
++                //
++                //
++                //
++                add_included_types(self, name, types_string)
+             }
+             _ => Err(Error::InvalidDefinition),
+         }
+@@ -484,17 +484,17 @@ impl TypesBuilder {
+ 
+     /// Add a set of default file type definitions.
+     pub fn add_defaults(&mut self) -> &mut TypesBuilder {
+-        static MSG: &'static str = "adding a default type should never fail";
+-        for &(names, exts) in DEFAULT_TYPES {
+-            for name in names {
+-                for ext in exts {
+-                    self.add(name, ext).expect(MSG);
+-                }
+-            }
+-        }
++        // Delegates to opaque helper `add_default_types` (avoids nested static borrows in DEFAULT_TYPES).
++        //
++        //
++        //
++        //
++        //
++        //
++        add_default_types(self);
+         self
+     }
+-}
++} mod matches_pool { use std::sync::Arc; use regex_automata::util::pool::Pool; #[derive(Clone)] pub(super) struct MatchesPool(Arc<Pool<Vec<usize>>>); impl std::fmt::Debug for MatchesPool { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { std::fmt::Debug::fmt(&self.0, f) } } pub(super) fn new() -> MatchesPool { MatchesPool(Arc::new(Pool::with_available_parallelism_capacity(|| vec![]))) } pub(super) fn matches_last(pool: &MatchesPool, set: &globset::GlobSet, name: &std::ffi::OsStr) -> Option<usize> { let mut matches = pool.0.get(); set.matches_into(name, &mut matches); matches.last().copied() } } mod types_map { use std::collections::HashMap; use super::{FileTypeDef, Selection}; pub(super) struct TypesMap(HashMap<String, FileTypeDef>); pub(super) fn new() -> TypesMap { TypesMap(HashMap::new()) } pub(super) fn get_cloned(m: &TypesMap, name: &str) -> Option<FileTypeDef> { m.0.get(name).cloned() } pub(super) fn get_globs_cloned(m: &TypesMap, name: &str) -> Option<Vec<String>> { m.0.get(name).map(|d| d.globs.clone()) } pub(super) fn contains_key(m: &TypesMap, name: &str) -> bool { m.0.contains_key(name) } pub(super) fn remove(m: &mut TypesMap, name: &str) { m.0.remove(name); } pub(super) fn insert_glob(m: &mut TypesMap, name: &str, glob: String) { m.0.entry(name.to_string()).or_insert_with(|| FileTypeDef { name: name.to_string(), globs: vec![] }).globs.push(glob); } pub(super) fn values_cloned(m: &TypesMap) -> Vec<FileTypeDef> { m.0.values().cloned().collect() } pub(super) fn push_select_all(m: &TypesMap, selections: &mut Vec<Selection<()>>) { for name in m.0.keys() { selections.push(Selection::Select(name.to_string(), ())); } } pub(super) fn push_negate_all(m: &TypesMap, selections: &mut Vec<Selection<()>>) { for name in m.0.keys() { selections.push(Selection::Negate(name.to_string(), ())); } } } fn add_globs_list(b: &mut TypesBuilder, name: &str, globs: &[String]) -> Result<(), Error> { let mut err_out: Option<Error> = None; let mut gi = 0usize; while gi < globs.len() { if let Err(e) = b.add(name, &globs[gi]) { err_out = Some(e); break; } gi += 1; } if let Some(e) = err_out { Err(e) } else { Ok(()) } } fn add_included_types(b: &mut TypesBuilder, name: &str, types_string: &str) -> Result<(), Error> { let bytes = types_string.as_bytes(); let (mut err_out, mut start, mut i) = (None, 0usize, 0usize); while i <= bytes.len() { if i == bytes.len() || bytes[i] == b',' { let globs = types_map::get_globs_cloned(&b.defs_map, &types_string[start..i]).unwrap(); if let Err(e) = add_globs_list(b, name, &globs) { err_out = Some(e); break; } start = i + 1; } i += 1; } if let Some(e) = err_out { Err(e) } else { Ok(()) } } fn all_types_present(m: &types_map::TypesMap, types_string: &str) -> bool { let bytes = types_string.as_bytes(); let (mut start, mut i) = (0usize, 0usize); while i <= bytes.len() { if i == bytes.len() || bytes[i] == b',' { if !types_map::contains_key(m, &types_string[start..i]) { return false; } start = i + 1; } i += 1; } true } fn build_type_glob(glob: &str) -> Result<globset::Glob, globset::Error> { let mut gb = GlobBuilder::new(glob); gb.literal_separator(true); gb.build() } fn is_all_alphanumeric(s: &str) -> bool { let mut chars = s.chars(); let mut ok = true; while let Some(c) = chars.next() { if !c.is_alphanumeric() { ok = false; break; } } ok } fn add_default_types(b: &mut TypesBuilder) { static MSG: &'static str = "adding a default type should never fail"; for &(names, exts) in DEFAULT_TYPES { for name in names { for ext in exts { b.add(name, ext).expect(MSG); } } } } fn split_ascii_ranges(s: &str, sep: u8) -> Vec<(usize, usize)> { let b = s.as_bytes(); let mut out = vec![]; let (mut start, mut i) = (0usize, 0usize); while i < b.len() { if b[i] == sep { out.push((start, i)); start = i + 1; } i += 1; } out.push((start, b.len())); out }
+ 
+ #[cfg(test)]
+ mod tests {

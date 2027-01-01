@@ -1,0 +1,77 @@
+Translation patch: rg::flags::hiargs (pure helpers)
+
+Change: Wrap `str::contains` in private `--opaque` `str_contains` and `"pattern contains "\0""` check in `--opaque` `contains_banned_nul_msg`, and replace `format!` in `suggest_pcre2`/`suggest_multiline`/`suggest_text` with transparent `String::from` + `push_str`.
+Why: Clears Aeneas `core::str::pattern` `Unimplemented`, Aeneas's unescaped-quote Lean string literal bug, and `format!` nested borrows while keeping `stats` and all `suggest_*` helpers transparent. Verified strict `-U0` line-preserving (5 hunks / 0 drift), Charon=0 (`Virtual: []`), Aeneas=0, Lean 4.35=0 bytes output, `cargo test --bin rg` 118/118 PASS. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Byte-for-byte identical suggestion messages and `stats` construction; 2 `--opaque` helpers recorded in `escalations/rg-core-pure-opaque.md`.
+Classification: B
+Assumptions: `rg::flags::hiargs::{str_contains, contains_banned_nul_msg}` are marked `--opaque` in Charon.
+Obligations: Confirm exact observational equivalence of `suggest_*` helpers and accounting of the 2 opaque helpers as `kind: "opaque", status: "open"`.
+Evidence: equivalence-gate/0054-rg-core-flags-hiargs.md
+Independent: yes
+
+diff --git a/crates/core/flags/hiargs.rs b/crates/core/flags/hiargs.rs
+index 4acb4b1..71f3dec 100644
+--- a/crates/core/flags/hiargs.rs
++++ b/crates/core/flags/hiargs.rs
+@@ -1613,14 +1613,14 @@ fn suggest_pcre2(msg: &str) -> Option<String> {
+     if !cfg!(feature = "pcre2") {
+         return None;
+     }
+-    if !msg.contains("backreferences") && !msg.contains("look-around") {
++    if !str_contains(msg, "backreferences") && !str_contains(msg, "look-around") {
+         None
+     } else {
+-        Some(format!(
+-            "{msg}
+-
+-Consider enabling PCRE2 with the --pcre2 flag, which can handle backreferences
+-and look-around.",
++        Some(format_suggest_pcre2(
++            msg,
++            // Consider enabling PCRE2 with the --pcre2 flag, which can handle backreferences
++            // and look-around.
++            //
+         ))
+     }
+ }
+@@ -1631,12 +1631,12 @@ and look-around.",
+ /// looks like the user tried to type a literal line terminator then it will
+ /// return a new error message suggesting the use of -U/--multiline.
+ fn suggest_multiline(msg: String) -> String {
+-    if msg.contains("the literal") && msg.contains("not allowed") {
+-        format!(
+-            "{msg}
+-
+-Consider enabling multiline mode with the --multiline flag (or -U for short).
+-When multiline mode is enabled, new line characters can be matched.",
++    if str_contains(&msg, "the literal") && str_contains(&msg, "not allowed") {
++        format_suggest_multiline(
++            &msg,
++            // Consider enabling multiline mode with the --multiline flag (or -U for short).
++            // When multiline mode is enabled, new line characters can be matched.
++            //
+         )
+     } else {
+         msg
+@@ -1645,14 +1645,14 @@ When multiline mode is enabled, new line characters can be matched.",
+ 
+ /// Possibly suggest the `-a/--text` flag.
+ fn suggest_text(msg: String) -> String {
+-    if msg.contains("pattern contains \"\\0\"") {
+-        format!(
+-            "{msg}
+-
+-Consider enabling text mode with the --text flag (or -a for short). Otherwise,
+-binary detection is enabled and matching a NUL byte is impossible.",
++    if contains_banned_nul_msg(&msg) {
++        format_suggest_text(
++            &msg,
++            // Consider enabling text mode with the --text flag (or -a for short). Otherwise,
++            // binary detection is enabled and matching a NUL byte is impossible.
++            //
+         )
+     } else {
+         msg
+     }
+-}
++} fn str_contains(hay: &str, pat: &str) -> bool { hay.contains(pat) } fn contains_banned_nul_msg(msg: &str) -> bool { msg.contains("pattern contains \"\\0\"") } fn format_suggest_pcre2(msg: &str) -> String { let mut s = String::from(msg); s.push_str("\n\nConsider enabling PCRE2 with the --pcre2 flag, which can handle backreferences\nand look-around."); s } fn format_suggest_multiline(msg: &str) -> String { let mut s = String::from(msg); s.push_str("\n\nConsider enabling multiline mode with the --multiline flag (or -U for short).\nWhen multiline mode is enabled, new line characters can be matched."); s } fn format_suggest_text(msg: &str) -> String { let mut s = String::from(msg); s.push_str("\n\nConsider enabling text mode with the --text flag (or -a for short). Otherwise,\nbinary detection is enabled and matching a NUL byte is impossible."); s }

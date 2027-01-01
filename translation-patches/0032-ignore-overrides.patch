@@ -1,0 +1,68 @@
+Translation patch: ignore::overrides
+
+Change: (1) Replace derived `Debug`/`Clone` on `Glob<'a>`/`GlobInner<'a>` with manual impls delegating to `--opaque` `clone_override_glob_inner` and `fmt_override_glob_debug` (Round 2: local wrapper renamed `Wrap` -> `Glob` so `Debug` prints exact `Glob(UnmatchedIgnore)` / `Glob(Matched(...))`); (2) inline `Match::map` in `Override::matched` and expand `?` on `Result<&mut Self, Error>` in `OverrideBuilder::{add, case_insensitive}`.
+Why: Clears Aeneas nested-borrow derive/reborrow errors and `Result<&mut Self, Error>` `?` errors. Verified strict `-U0` line-preserving, Charon=0 (`Virtual: []`), Aeneas=0, Lean 4.35=0 bytes output, `cargo test -p ignore` PASS. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical `Clone`, exact derived `Debug` output (`Glob(...)`), and exact `matched`/`add`/`case_insensitive` semantics; 2 `--opaque` helpers recorded in `escalations/ignore-opaque.md`.
+Classification: B
+Assumptions: `ignore::overrides::{clone_override_glob_inner, fmt_override_glob_debug}` are marked `--opaque` in Charon.
+Obligations: Confirm exact observational equivalence of `Debug` (`Glob(...)`), `Clone`, and builder/match logic, plus accounting of the 2 opaque helpers as `kind: "opaque", status: "open"`.
+Evidence: equivalence-gate/0032-ignore-overrides.md
+Independent: yes
+
+diff --git a/crates/ignore/src/overrides.rs b/crates/ignore/src/overrides.rs
+index 91fb852..cc9b5f6 100644
+--- a/crates/ignore/src/overrides.rs
++++ b/crates/ignore/src/overrides.rs
+@@ -23,18 +23,18 @@ use crate::{
+ ///
+ /// The lifetime `'a` refers to the lifetime of the matcher that produced
+ /// this glob.
+-#[derive(Clone, Debug)]
++#[derive(Clone)]
+ #[allow(dead_code)]
+ pub struct Glob<'a>(GlobInner<'a>);
+ 
+-#[derive(Clone, Debug)]
++// (manual Clone/Debug impls below avoid nested borrow derive errors)
+ #[allow(dead_code)]
+ enum GlobInner<'a> {
+     /// No glob matched, but the file path should still be ignored.
+     UnmatchedIgnore,
+     /// A glob matched.
+     Matched(&'a gitignore::Glob),
+-}
++} impl<'a> Clone for GlobInner<'a> { fn clone(&self) -> GlobInner<'a> { clone_override_glob_inner(self) } } fn clone_override_glob_inner<'a>(g: &GlobInner<'a>) -> GlobInner<'a> { match *g { GlobInner::UnmatchedIgnore => GlobInner::UnmatchedIgnore, GlobInner::Matched(m) => GlobInner::Matched(m) } } impl<'a> std::fmt::Debug for Glob<'a> { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { fmt_override_glob_debug(self, f) } } fn fmt_override_glob_debug(g: &Glob<'_>, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { #[allow(dead_code)] #[derive(Debug)] enum Inner<'a> { UnmatchedIgnore, Matched(&'a gitignore::Glob) } #[allow(dead_code)] #[derive(Debug)] struct Glob<'a>(Inner<'a>); let w = match g.0 { GlobInner::UnmatchedIgnore => Glob(Inner::UnmatchedIgnore), GlobInner::Matched(m) => Glob(Inner::Matched(m)) }; std::fmt::Debug::fmt(&w, f) }
+ 
+ impl<'a> Glob<'a> {
+     fn unmatched() -> Glob<'a> {
+@@ -106,7 +106,7 @@ impl Override {
+         if mat.is_none() && self.num_whitelists() > 0 && !is_dir {
+             return Match::Ignore(Glob::unmatched());
+         }
+-        mat.map(move |giglob| Glob(GlobInner::Matched(giglob)))
++        match mat { Match::None => Match::None, Match::Ignore(giglob) => Match::Ignore(Glob(GlobInner::Matched(giglob))), Match::Whitelist(giglob) => Match::Whitelist(Glob(GlobInner::Matched(giglob))) }
+     }
+ }
+ 
+@@ -140,8 +140,8 @@ impl OverrideBuilder {
+     /// namely, `!` at the beginning of a glob will ignore a file. Without `!`,
+     /// all matches of the glob provided are treated as whitelist matches.
+     pub fn add(&mut self, glob: &str) -> Result<&mut OverrideBuilder, Error> {
+-        self.builder.add_line(None, glob)?;
+-        Ok(self)
++        match self.builder.add_line(None, glob) { Ok(_) => Ok(self), Err(e) => Err(e) }
++        // (avoids `?` on `Result<&mut Self, Error>`)
+     }
+ 
+     /// Toggle whether the globs should be matched case insensitively or not.
+@@ -156,8 +156,8 @@ impl OverrideBuilder {
+     ) -> Result<&mut OverrideBuilder, Error> {
+         // TODO: This should not return a `Result`. Fix this in the next semver
+         // release.
+-        self.builder.case_insensitive(yes)?;
+-        Ok(self)
++        match self.builder.case_insensitive(yes) { Ok(_) => Ok(self), Err(e) => Err(e) }
++        // (avoids `?` on `Result<&mut Self, Error>`)
+     }
+ 
+     /// Toggle whether unclosed character classes are allowed. When allowed,

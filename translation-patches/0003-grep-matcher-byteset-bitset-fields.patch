@@ -1,0 +1,67 @@
+Translation patch: grep_matcher::{BitSet, ByteSet}
+
+Change: Replace private newtype `struct BitSet([u64; 4])` with 4-field private tuple struct `struct BitSet(u64, u64, u64, u64)` and dispatch `bucket = byte / 64` in `ByteSet::{empty, full, add, remove, contains}` via exhaustive match over `0 | 1 | 2 | _`.
+Why: Clears Aeneas `expand_symbolic_value_no_branching: unexpected type: TArray(U64, 4)` (Interp.ml:686) in `ByteSet::{add, remove, contains}`. Known-issues check: not checked (web search returned empty summary; no match in blocker-catalog.md; known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: `BitSet` and `ByteSet.0` are private (private helper structure is not observed). For all `byte: u8`, `bucket = byte / 64` is in `0..=3`, so `empty`, `full`, `add`, `remove`, `contains` preserve all return values, state transitions, and panic freedom identically.
+Classification: B
+Obligations: Confirm observational equivalence of 4-field tuple representation and match dispatch against `[u64; 4]` indexing for all `byte: u8` under the recorded Observer set.
+Evidence: equivalence-gate/0003-grep-matcher-byteset-bitset-fields.md
+Independent: yes
+
+diff --git a/crates/matcher/src/lib.rs b/crates/matcher/src/lib.rs
+index 25afb06..d4a1470 100644
+--- a/crates/matcher/src/lib.rs
++++ b/crates/matcher/src/lib.rs
+@@ -288,7 +288,7 @@ impl Default for LineTerminator {
+ pub struct ByteSet(BitSet);
+ 
+ #[derive(Clone, Copy)]
+-struct BitSet([u64; 4]);
++struct BitSet(u64, u64, u64, u64);
+ 
+ impl std::fmt::Debug for BitSet {
+     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+@@ -306,14 +306,14 @@ impl ByteSet {
+     /// Create an empty set of bytes.
+     #[inline]
+     pub fn empty() -> ByteSet {
+-        ByteSet(BitSet([0; 4]))
++        ByteSet(BitSet(0, 0, 0, 0))
+     }
+ 
+     /// Create a full set of bytes such that every possible byte is in the set
+     /// returned.
+     #[inline]
+     pub fn full() -> ByteSet {
+-        ByteSet(BitSet([u64::MAX; 4]))
++        ByteSet(BitSet(u64::MAX, u64::MAX, u64::MAX, u64::MAX))
+     }
+ 
+     /// Add a byte to this set.
+@@ -323,7 +323,7 @@ impl ByteSet {
+     pub fn add(&mut self, byte: u8) {
+         let bucket = byte / 64;
+         let bit = byte % 64;
+-        (self.0).0[usize::from(bucket)] |= 1 << bit;
++        match bucket { 0 => (self.0).0 |= 1 << bit, 1 => (self.0).1 |= 1 << bit, 2 => (self.0).2 |= 1 << bit, _ => (self.0).3 |= 1 << bit }
+     }
+ 
+     /// Add an inclusive range of bytes.
+@@ -341,7 +341,7 @@ impl ByteSet {
+     pub fn remove(&mut self, byte: u8) {
+         let bucket = byte / 64;
+         let bit = byte % 64;
+-        (self.0).0[usize::from(bucket)] &= !(1 << bit);
++        match bucket { 0 => (self.0).0 &= !(1 << bit), 1 => (self.0).1 &= !(1 << bit), 2 => (self.0).2 &= !(1 << bit), _ => (self.0).3 &= !(1 << bit) }
+     }
+ 
+     /// Remove an inclusive range of bytes.
+@@ -357,7 +357,7 @@ impl ByteSet {
+     pub fn contains(&self, byte: u8) -> bool {
+         let bucket = byte / 64;
+         let bit = byte % 64;
+-        (self.0).0[usize::from(bucket)] & (1 << bit) > 0
++        (match bucket { 0 => (self.0).0, 1 => (self.0).1, 2 => (self.0).2, _ => (self.0).3 }) & (1 << bit) > 0
+     }
+ }
+ 

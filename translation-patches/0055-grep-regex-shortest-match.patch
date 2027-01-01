@@ -1,0 +1,21 @@
+Translation patch: grep_regex::matcher::RegexMatcher::find_candidate_line
+
+Change: Replace `self.shortest_match(haystack)?` with `self.shortest_match_at(haystack, 0)?` in `<RegexMatcher as Matcher>::find_candidate_line` (`crates/regex/src/matcher.rs:502`).
+Why: Clears Lean 4.35 `impl_def: could not resolve recursive fields: [shortest_match]` when extracting `grep_regex` in single-file mode (without `-split-files`): calling default trait method `self.shortest_match` inside `impl Matcher for RegexMatcher` creates a self-reference through unexposed external `@[trait_default] axiom grep_matcher.Matcher.shortest_match.default`. Verified strict 1-line edit, `cargo test -p grep-regex --locked` 26/26 PASS, Charon=0, Aeneas=0, Lean 4.35=0 errors / 0 warnings (`bytes=0`). Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical — `RegexMatcher` does not override `Matcher::shortest_match`, whose default body in `crates/matcher/src/lib.rs` is literally `self.shortest_match_at(haystack, 0)`.
+Classification: B
+Obligations: Confirm exact observational equivalence of `self.shortest_match_at(haystack, 0)?` vs `self.shortest_match(haystack)?` inside `<RegexMatcher as Matcher>::find_candidate_line`; applied after `0017-grep-regex-matcher.patch`.
+Evidence: equivalence-gate/0055-grep-regex-shortest-match.md
+
+diff --git a/crates/regex/src/matcher.rs b/crates/regex/src/matcher.rs
+--- a/crates/regex/src/matcher.rs
++++ b/crates/regex/src/matcher.rs
+@@ -500,7 +500,7 @@
+                     .map(|hm| LineMatchKind::Candidate(hm.offset()))
+             }
+             None => {
+-                self.shortest_match(haystack)?.map(|i| LineMatchKind::Confirmed(i))
++                self.shortest_match_at(haystack, 0)?.map(|i| LineMatchKind::Confirmed(i))
+             }
+         })
+     }

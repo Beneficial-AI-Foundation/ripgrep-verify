@@ -1,0 +1,524 @@
+Translation patch: ignore::walk
+
+Change: (1) Isolate trait-object `Sorter`/`Filter` callbacks in private `--opaque` `mod dyn_cbs` and multi-threaded `WalkParallel`/`ParallelVisitor` in private `--opaque` `mod parallel_walk` (re-exported at `ignore::walk` root); (2) extract manual `Debug` helpers (`--opaque` `fmt_dir_entry_raw_debug`, `fmt_walk_builder_debug`) and 5 lazy `--opaque` logging helpers (`log_discovered_cwd`, `log_failed_cwd`, `log_skip_filesize`, `log_ignoring_entry`, `log_whitelisting_entry`) at exact HEAD line numbers (no `log_enabled!`); (3) rewrite `WalkBuilder::{build, build_matchers}` loops iteratively with `Vec::with_capacity(self.paths.len())` (Round 2: preserves exact `ExactSizeIterator` `.collect()` capacity allocation), and refactor `Walk::next` into `Walk::next_step` + `check_dir_entry` + `is_hidden_opt`.
+Why: Clears Charon/Aeneas `dyn Trait` / `crossbeam_deque` / `std::thread::scope` / `Atomic*`, `DebugStruct`, `log::*!` nested borrows, and `Walk::next` loop borrow-join issues. Verified strict `-U0` line-preserving, Charon=0 (`Virtual: []`), Aeneas=0, Lean 4.35=0 bytes output, `cargo test -p ignore` PASS. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical public API (including `WalkParallel`, `ParallelVisitor`, `ParallelVisitorBuilder`, `WalkState`, `DirEntry`, `Walk`, `WalkBuilder`), exact capacity preallocation in `build`/`build_matchers`, exact `Debug`, and exact-line lazy logging; 11 `--opaque` flags recorded in `escalations/ignore-opaque.md`.
+Classification: B
+Assumptions: `ignore::walk::{fmt_dir_entry_raw_debug, fmt_walk_builder_debug, log_discovered_cwd, log_failed_cwd, log_skip_filesize, log_ignoring_entry, log_whitelisting_entry, dyn_cbs, dyn_cbs::*, parallel_walk, parallel_walk::*}` are marked `--opaque` in Charon; uses `ignore::{io_err_other_str, io_err_other_string}` from `0030-ignore-lib.patch`.
+Obligations: Confirm exact observational equivalence of `Walk`, `WalkBuilder::{build, build_matchers}`, `DirEntry`, `Debug`, and exact-line logging, plus accounting of the 11 opaque flags as `kind: "opaque", status: "open"`.
+Evidence: equivalence-gate/0037-ignore-walk.md
+
+diff --git a/crates/ignore/src/walk.rs b/crates/ignore/src/walk.rs
+index ed86e0b..29cad76 100644
+--- a/crates/ignore/src/walk.rs
++++ b/crates/ignore/src/walk.rs
+@@ -173,8 +173,8 @@ impl DirEntryInner {
+         use self::DirEntryInner::*;
+         match *self {
+             Stdin => {
+-                let err = Error::Io(io::Error::new(
+-                    io::ErrorKind::Other,
++                let err = Error::Io(
++                    crate::io_err_other_str(
+                     "<stdin> has no metadata",
+                 ));
+                 Err(err.with_path("<stdin>"))
+@@ -260,13 +260,13 @@ impl std::fmt::Debug for DirEntryRaw {
+         // Leaving out FileType because it doesn't have a debug impl
+         // in Rust 1.9. We could add it if we really wanted to by manually
+         // querying each possibly file type. Meh. ---AG
+-        f.debug_struct("DirEntryRaw")
+-            .field("path", &self.path)
+-            .field("follow_link", &self.follow_link)
+-            .field("depth", &self.depth)
+-            .finish()
++        //
++        // Delegates to opaque helper `fmt_dir_entry_raw_debug`.
++        //
++        //
++        fmt_dir_entry_raw_debug(self, f)
+     }
+-}
++} fn fmt_dir_entry_raw_debug(d: &DirEntryRaw, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.debug_struct("DirEntryRaw").field("path", &d.path).field("follow_link", &d.follow_link).field("depth", &d.depth).finish() }
+ 
+ impl DirEntryRaw {
+     fn path(&self) -> &Path {
+@@ -533,36 +533,36 @@ pub struct WalkBuilder {
+         OnceLock<Result<PathBuf, Arc<std::io::Error>>>,
+ }
+ 
+-#[derive(Clone)]
+-enum Sorter {
+-    ByName(Arc<dyn Fn(&OsStr, &OsStr) -> Ordering + Send + Sync + 'static>),
+-    ByPath(Arc<dyn Fn(&Path, &Path) -> Ordering + Send + Sync + 'static>),
+-}
+-
+-#[derive(Clone)]
+-struct Filter(Arc<dyn Fn(&DirEntry) -> bool + Send + Sync + 'static>);
++mod dyn_cbs { use super::*;
++    #[derive(Clone)] pub(super) enum Sorter {
++        ByName(Arc<dyn Fn(&OsStr, &OsStr) -> Ordering + Send + Sync + 'static>),
++        ByPath(Arc<dyn Fn(&Path, &Path) -> Ordering + Send + Sync + 'static>),
++    } #[derive(Clone)] pub(super) struct Filter(Arc<dyn Fn(&DirEntry) -> bool + Send + Sync + 'static>);
++    pub(super) fn sorter_by_path<F: Fn(&Path, &Path) -> Ordering + Send + Sync + 'static>(cmp: F) -> Sorter { Sorter::ByPath(Arc::new(cmp)) } pub(super) fn sorter_by_name<F: Fn(&OsStr, &OsStr) -> Ordering + Send + Sync + 'static>(cmp: F) -> Sorter { Sorter::ByName(Arc::new(cmp)) }
++    pub(super) fn new_filter<P: Fn(&DirEntry) -> bool + Send + Sync + 'static>(filter: P) -> Filter { Filter(Arc::new(filter)) } pub(super) fn filter_matches(filter: &Filter, ent: &DirEntry) -> bool { (filter.0)(ent) }
++    pub(super) fn apply_sorter(wd: WalkDir, sorter: &Sorter) -> WalkDir { match sorter.clone() { Sorter::ByName(cmp) => wd.sort_by(move |a, b| cmp(a.file_name(), b.file_name())), Sorter::ByPath(cmp) => wd.sort_by(move |a, b| cmp(a.path(), b.path())) } } } use self::dyn_cbs::{Filter, Sorter};
+ 
+ impl std::fmt::Debug for WalkBuilder {
+     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+-        f.debug_struct("WalkBuilder")
+-            .field("paths", &self.paths)
+-            .field("ig_builder", &self.ig_builder)
+-            .field("max_depth", &self.max_depth)
+-            .field("min_depth", &self.min_depth)
+-            .field("max_filesize", &self.max_filesize)
+-            .field("follow_links", &self.follow_links)
+-            .field("same_file_system", &self.same_file_system)
+-            .field("sorter", &"<...>")
+-            .field("threads", &self.threads)
+-            .field("skip", &self.skip)
+-            .field("filter", &"<...>")
+-            .field(
+-                "global_gitignores_relative_to",
+-                &self.global_gitignores_relative_to,
+-            )
+-            .finish()
++        // Delegates to opaque helper `fmt_walk_builder_debug`.
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        //
++        fmt_walk_builder_debug(self, f)
+     }
+-}
++} fn fmt_walk_builder_debug(w: &WalkBuilder, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.debug_struct("WalkBuilder").field("paths", &w.paths).field("ig_builder", &w.ig_builder).field("max_depth", &w.max_depth).field("min_depth", &w.min_depth).field("max_filesize", &w.max_filesize).field("follow_links", &w.follow_links).field("same_file_system", &w.same_file_system).field("sorter", &"<...>").field("threads", &w.threads).field("skip", &w.skip).field("filter", &"<...>").field("global_gitignores_relative_to", &w.global_gitignores_relative_to).finish() }
+ 
+ impl WalkBuilder {
+     /// Create a new builder for a recursive directory iterator for the
+@@ -616,11 +616,11 @@ impl WalkBuilder {
+         let follow_links = self.follow_links;
+         let max_depth = self.max_depth;
+         let min_depth = self.min_depth;
+-        let sorter = self.sorter.clone();
+-        let its = self
+-            .paths
+-            .iter()
+-            .map(move |p| {
++        let mut its_vec = Vec::with_capacity(self.paths.len());
++        // Iterative replacement for `.paths.iter().map(...)` to avoid closure borrow joins.
++        //
++        for p in &self.paths {
++            let item =
+                 if p == Path::new("-") {
+                     (p.to_path_buf(), None)
+                 } else {
+@@ -633,25 +633,25 @@ impl WalkBuilder {
+                     if let Some(min_depth) = min_depth {
+                         wd = wd.min_depth(min_depth);
+                     }
+-                    if let Some(ref sorter) = sorter {
+-                        match sorter.clone() {
+-                            Sorter::ByName(cmp) => {
+-                                wd = wd.sort_by(move |a, b| {
+-                                    cmp(a.file_name(), b.file_name())
+-                                });
+-                            }
+-                            Sorter::ByPath(cmp) => {
+-                                wd = wd.sort_by(move |a, b| {
+-                                    cmp(a.path(), b.path())
+-                                });
+-                            }
+-                        }
++                    if let Some(ref sorter) = self.sorter {
++                        // Delegates to `dyn_cbs::apply_sorter`.
++                        //
++                        //
++                        //
++                        //
++                        //
++                        //
++                        //
++                        //
++                        //
++                        //
++                        wd = dyn_cbs::apply_sorter(wd, sorter);
+                     }
+                     (p.to_path_buf(), Some(WalkEventIter::from(wd)))
+-                }
+-            })
+-            .collect::<Vec<_>>()
+-            .into_iter();
++                };
++            its_vec.push(item);
++        }
++        let its = its_vec.into_iter();
+         let ig_root = self.build_ignore();
+         Walk {
+             its,
+@@ -703,16 +703,16 @@ impl WalkBuilder {
+             hidden: self.ig_builder.is_hidden(),
+             follow_links: self.follow_links,
+         };
+-        self.paths
+-            .iter()
+-            .map(move |path| {
++        let mut out = Vec::with_capacity(self.paths.len());
++        for path in &self.paths {
++            out.push(
+                 IncrementalIgnore::new(
+                     path.clone(),
+                     ignore.clone(),
+                     options.clone(),
+                 )
+-            })
+-            .collect()
++            );
++        } out
+     }
+ 
+     /// Build a new `WalkParallel` iterator.
+@@ -722,18 +722,18 @@ impl WalkBuilder {
+     /// `builder.build_parallel().run(|| |path| { println!("{path:?}"); WalkState::Continue })`.
+     pub fn build_parallel(&self) -> WalkParallel {
+         let ig_root = self.build_ignore();
+-        WalkParallel {
+-            paths: self.paths.clone().into_iter(),
++        parallel_walk::new_walk_parallel(
++            self.paths.clone().into_iter(),
+             ig_root,
+-            max_depth: self.max_depth,
+-            min_depth: self.min_depth,
+-            max_filesize: self.max_filesize,
+-            follow_links: self.follow_links,
+-            same_file_system: self.same_file_system,
+-            threads: self.threads,
+-            skip: self.skip.clone(),
+-            filter: self.filter.clone(),
+-        }
++            self.max_depth,
++            self.min_depth,
++            self.max_filesize,
++            self.follow_links,
++            self.same_file_system,
++            self.threads,
++            self.skip.clone(),
++            self.filter.clone(),
++        )
+     }
+ 
+     /// Add a file path to the iterator.
+@@ -817,7 +817,7 @@ impl WalkBuilder {
+     pub fn add_ignore<P: AsRef<Path>>(&mut self, path: P) -> Option<Error> {
+         let path = path.as_ref();
+         let Some(cwd) = self.get_or_set_current_dir() else {
+-            let err = std::io::Error::other(format!(
++            let err = crate::io_err_other_string(format!(
+                 "CWD is not known, ignoring global gitignore {}",
+                 path.display()
+             ));
+@@ -1000,7 +1000,7 @@ impl WalkBuilder {
+     where
+         F: Fn(&Path, &Path) -> Ordering + Send + Sync + 'static,
+     {
+-        self.sorter = Some(Sorter::ByPath(Arc::new(cmp)));
++        self.sorter = Some(dyn_cbs::sorter_by_path(cmp));
+         self
+     }
+ 
+@@ -1019,7 +1019,7 @@ impl WalkBuilder {
+     where
+         F: Fn(&OsStr, &OsStr) -> Ordering + Send + Sync + 'static,
+     {
+-        self.sorter = Some(Sorter::ByName(Arc::new(cmp)));
++        self.sorter = Some(dyn_cbs::sorter_by_name(cmp));
+         self
+     }
+ 
+@@ -1049,7 +1049,7 @@ impl WalkBuilder {
+     /// This is disabled by default.
+     pub fn skip_stdout(&mut self, yes: bool) -> &mut WalkBuilder {
+         if yes {
+-            self.skip = stdout_handle().map(Arc::new);
++            self.skip = stdout_handle().map(|h| Arc::new(h));
+         } else {
+             self.skip = None;
+         }
+@@ -1073,7 +1073,7 @@ impl WalkBuilder {
+     where
+         P: Fn(&DirEntry) -> bool + Send + Sync + 'static,
+     {
+-        self.filter = Some(Filter(Arc::new(filter)));
++        self.filter = Some(dyn_cbs::new_filter(filter));
+         self
+     }
+ 
+@@ -1093,7 +1093,7 @@ impl WalkBuilder {
+         self.ig_builder.current_dir(cwd.clone());
+         if let Err(cwd) = self.global_gitignores_relative_to.set(Ok(cwd)) {
+             // OK because `Err` from `set` implies a value exists.
+-            *self.global_gitignores_relative_to.get_mut().unwrap() = cwd;
++            match self.global_gitignores_relative_to.get_mut() { Some(slot) => *slot = cwd, None => panic!("OnceLock::set Err implies value exists") }
+         }
+         self
+     }
+@@ -1105,25 +1105,25 @@ impl WalkBuilder {
+     /// that we only do it once.
+     fn get_or_set_current_dir(&self) -> Option<&Path> {
+         let result = self.global_gitignores_relative_to.get_or_init(|| {
+-            let result = std::env::current_dir().map_err(Arc::new);
++            let result = std::env::current_dir().map_err(|e| Arc::new(e));
+             match result {
+                 Ok(ref path) => {
+-                    log::trace!(
+-                        "automatically discovered CWD: {}",
+-                        path.display()
++                    log_discovered_cwd(
++                        line!() - 1,
++                        path,
+                     );
+                 }
+                 Err(ref err) => {
+-                    log::debug!(
+-                        "failed to find CWD \
+-                         (global gitignores will be ignored): \
+-                         {err}"
++                    log_failed_cwd(
++                        line!() - 1,
++                        // (CWD discovery error)
++                        err,
+                     );
+                 }
+             }
+             result
+         });
+-        result.as_ref().ok().map(|path| &**path)
++        match *result { Ok(ref path) => Some(path.as_path()), Err(_) => None }
+     }
+ 
+     /// Build the root ignore matcher shared by all consumers of this builder.
+@@ -1202,8 +1202,8 @@ impl Walk {
+                 return Ok(true);
+             }
+         }
+-        if let Some(Filter(filter)) = &self.filter {
+-            if !filter(ent) {
++        if let Some(ref filter) = self.filter {
++            if !dyn_cbs::filter_matches(filter, ent) {
+                 return Ok(true);
+             }
+         }
+@@ -1211,19 +1211,19 @@ impl Walk {
+     }
+ }
+ 
+-impl Iterator for Walk {
+-    type Item = Result<DirEntry, Error>;
++enum WalkStep { Continue, Yield(Option<Result<DirEntry, Error>>) }
++impl Walk {
+ 
+     #[inline(always)]
+-    fn next(&mut self) -> Option<Result<DirEntry, Error>> {
+-        loop {
+-            let ev = match self.it.as_mut().and_then(|it| it.next()) {
++    fn next_step(&mut self) -> WalkStep {
++        let ev_opt = match self.it { Some(ref mut it) => it.next(), None => None };
++            let ev = match ev_opt {
+                 Some(ev) => ev,
+                 None => {
+                     match self.its.next() {
+-                        None => return None,
++                        None => return WalkStep::Yield(None),
+                         Some((_, None)) => {
+-                            return Some(Ok(DirEntry::new_stdin()));
++                            return WalkStep::Yield(Some(Ok(DirEntry::new_stdin())));
+                         }
+                         Some((path, Some(it))) => {
+                             self.it = Some(it);
+@@ -1231,14 +1231,14 @@ impl Iterator for Walk {
+                                 let (ig, err) = self.ig_root.add_parents(path);
+                                 self.ig = ig;
+                                 if let Some(err) = err {
+-                                    return Some(Err(err));
++                                    return WalkStep::Yield(Some(Err(err)));
+                                 }
+                             } else {
+                                 self.ig = self.ig_root.clone();
+                             }
+                         }
+                     }
+-                    continue;
++                    return WalkStep::Continue;
+                 }
+             };
+             match ev {
+@@ -1255,30 +1255,30 @@ impl Iterator for Walk {
+                             if link.path_is_symlink()
+                                 && should_skip_entry(&self.ig, &link)
+                             {
+-                                continue;
++                                return WalkStep::Continue;
+                             }
+                         }
+                     }
+-                    return Some(Err(Error::from_walkdir(err)));
++                    return WalkStep::Yield(Some(Err(Error::from_walkdir(err))));
+                 }
+                 Ok(WalkEvent::Exit) => {
+-                    self.ig = self.ig.parent().unwrap();
++                    self.ig = self.ig.parent().unwrap(); return WalkStep::Continue;
+                 }
+                 Ok(WalkEvent::Dir(ent)) => {
+                     let mut ent = DirEntry::new_walkdir(ent, None);
+                     let should_skip = match self.skip_entry(&ent) {
+-                        Err(err) => return Some(Err(err)),
++                        Err(err) => return WalkStep::Yield(Some(Err(err))),
+                         Ok(should_skip) => should_skip,
+                     };
+                     if should_skip {
+-                        self.it.as_mut().unwrap().it.skip_current_dir();
++                        match self.it { Some(ref mut it) => it.it.skip_current_dir(), None => panic!("Walk::it is None while skipping dir") }
+                         // Still need to push this on the stack because
+                         // we'll get a WalkEvent::Exit event for this dir.
+                         // Its ignore files cannot apply to any visited entry.
+                         let (igtmp, _) =
+                             self.ig.add_child_with_entries(ent.path(), &[]);
+                         self.ig = igtmp;
+-                        continue;
++                        return WalkStep::Continue;
+                     }
+                     let (igtmp, err) = if self.max_depth == Some(ent.depth()) {
+                         self.ig.add_child_with_entries(ent.path(), &[])
+@@ -1287,23 +1287,23 @@ impl Iterator for Walk {
+                     };
+                     self.ig = igtmp;
+                     ent.err = err;
+-                    return Some(Ok(ent));
++                    return WalkStep::Yield(Some(Ok(ent)));
+                 }
+                 Ok(WalkEvent::File(ent)) => {
+                     let ent = DirEntry::new_walkdir(ent, None);
+                     let should_skip = match self.skip_entry(&ent) {
+-                        Err(err) => return Some(Err(err)),
++                        Err(err) => return WalkStep::Yield(Some(Err(err))),
+                         Ok(should_skip) => should_skip,
+                     };
+                     if should_skip {
+-                        continue;
++                        return WalkStep::Continue;
+                     }
+-                    return Some(Ok(ent));
++                    return WalkStep::Yield(Some(Ok(ent)));
+                 }
+             }
+-        }
++        // end of next_step
+     }
+-}
++} impl Iterator for Walk { type Item = Result<DirEntry, Error>; #[inline(always)] fn next(&mut self) -> Option<Result<DirEntry, Error>> { loop { match self.next_step() { WalkStep::Continue => {} WalkStep::Yield(res) => return res } } } }
+ 
+ impl std::iter::FusedIterator for Walk {}
+ 
+@@ -1335,7 +1335,7 @@ impl Iterator for WalkEventIter {
+ 
+     #[inline(always)]
+     fn next(&mut self) -> Option<walkdir::Result<WalkEvent>> {
+-        let dent = self.next.take().or_else(|| self.it.next());
++        let dent = match self.next.take() { Some(d) => Some(d), None => self.it.next() };
+         let depth = match dent {
+             None => 0,
+             Some(Ok(ref dent)) => dent.depth(),
+@@ -1388,7 +1388,7 @@ impl WalkState {
+     fn is_quit(&self) -> bool {
+         *self == WalkState::Quit
+     }
+-}
++} pub use self::parallel_walk::{ParallelVisitor, ParallelVisitorBuilder, WalkParallel}; mod parallel_walk { use super::*; pub(super) fn new_walk_parallel(paths: std::vec::IntoIter<PathBuf>, ig_root: Ignore, max_depth: Option<usize>, min_depth: Option<usize>, max_filesize: Option<u64>, follow_links: bool, same_file_system: bool, threads: usize, skip: Option<Arc<Handle>>, filter: Option<Filter>) -> WalkParallel { WalkParallel { paths, ig_root, max_depth, min_depth, max_filesize, follow_links, same_file_system, threads, skip, filter } }
+ 
+ /// A builder for constructing a visitor when using [`WalkParallel::visit`].
+ /// The builder will be called for each thread started by `WalkParallel`. The
+@@ -1973,8 +1973,8 @@ impl<'s> Worker<'s> {
+                 false
+             };
+         let should_skip_filtered =
+-            if let Some(Filter(predicate)) = &self.filter {
+-                !predicate(&dent)
++            if let Some(ref predicate) = self.filter {
++                !dyn_cbs::filter_matches(predicate, &dent)
+             } else {
+                 false
+             };
+@@ -2082,7 +2082,7 @@ impl<'s> Drop for Worker<'s> {
+             self.quit_now();
+         }
+     }
+-}
++} }
+ 
+ fn check_symlink_loop(
+     ig_parent: &Ignore,
+@@ -2100,19 +2100,19 @@ fn check_symlink_loop(
+     // second, after everything above the root has already been walked once.
+     // The base matcher is excluded: it is not a directory in the traversal
+     // and its path may be empty.
+-    for ig in ig_parent.parents().take_while(|ig| !ig.is_root()) {
+-        let h = Handle::from_path(ig.path()).map_err(|err| {
+-            Error::from(err).with_path(child_path).with_depth(child_depth)
+-        })?;
++    let (mut err_out, mut parents) = (None, ig_parent.parents());
++    while let Some(ig) = parents.next() {
++        if ig.is_root() { break; }
++        let h = match Handle::from_path(ig.path()) { Ok(h) => h, Err(err) => { err_out = Some(Error::from(err).with_path(child_path).with_depth(child_depth)); break; } };
+         if hchild == h {
+-            return Err(Error::Loop {
++            err_out = Some(Error::Loop {
+                 ancestor: ig.path().to_path_buf(),
+                 child: child_path.to_path_buf(),
+             }
+-            .with_depth(child_depth));
++            .with_depth(child_depth)); break;
+         }
+     }
+-    Ok(())
++    if let Some(e) = err_out { Err(e) } else { Ok(()) }
+ }
+ 
+ // Before calling this function, make sure that you ensure that is really
+@@ -2129,7 +2129,7 @@ fn skip_filesize(
+ 
+     if let Some(fs) = filesize {
+         if fs > max_filesize {
+-            log::debug!("ignoring {}: {} bytes", path.display(), fs);
++            log_skip_filesize(line!(), path, fs);
+             true
+         } else {
+             false
+@@ -2142,15 +2142,15 @@ fn skip_filesize(
+ fn should_skip_entry(ig: &Ignore, dent: &DirEntry) -> bool {
+     let m = ig.matched_dir_entry(dent);
+     if m.is_ignore() {
+-        log::debug!("ignoring {}: {:?}", dent.path().display(), m);
++        log_ignoring_entry(line!(), dent.path(), &m);
+         true
+     } else if m.is_whitelist() {
+-        log::debug!("whitelisting {}: {:?}", dent.path().display(), m);
++        log_whitelisting_entry(line!(), dent.path(), &m);
+         false
+     } else {
+         false
+     }
+-}
++} fn log_discovered_cwd(line: u32, path: &Path) { if log::Level::Trace <= log::STATIC_MAX_LEVEL && log::Level::Trace <= log::max_level() { log::logger().log(&log::Record::builder().metadata(log::Metadata::builder().level(log::Level::Trace).target(module_path!()).build()).args(format_args!("automatically discovered CWD: {}", path.display())).module_path_static(Some(module_path!())).file_static(Some(file!())).line(Some(line)).build()); } } fn log_failed_cwd(line: u32, err: &Arc<std::io::Error>) { if log::Level::Debug <= log::STATIC_MAX_LEVEL && log::Level::Debug <= log::max_level() { log::logger().log(&log::Record::builder().metadata(log::Metadata::builder().level(log::Level::Debug).target(module_path!()).build()).args(format_args!("failed to find CWD (global gitignores will be ignored): {err}")).module_path_static(Some(module_path!())).file_static(Some(file!())).line(Some(line)).build()); } } fn log_skip_filesize(line: u32, path: &Path, fs: u64) { if log::Level::Debug <= log::STATIC_MAX_LEVEL && log::Level::Debug <= log::max_level() { log::logger().log(&log::Record::builder().metadata(log::Metadata::builder().level(log::Level::Debug).target(module_path!()).build()).args(format_args!("ignoring {}: {} bytes", path.display(), fs)).module_path_static(Some(module_path!())).file_static(Some(file!())).line(Some(line)).build()); } } fn log_ignoring_entry(line: u32, path: &Path, m: &crate::Match<crate::dir::IgnoreMatch<'_>>) { if log::Level::Debug <= log::STATIC_MAX_LEVEL && log::Level::Debug <= log::max_level() { log::logger().log(&log::Record::builder().metadata(log::Metadata::builder().level(log::Level::Debug).target(module_path!()).build()).args(format_args!("ignoring {}: {:?}", path.display(), m)).module_path_static(Some(module_path!())).file_static(Some(file!())).line(Some(line)).build()); } } fn log_whitelisting_entry(line: u32, path: &Path, m: &crate::Match<crate::dir::IgnoreMatch<'_>>) { if log::Level::Debug <= log::STATIC_MAX_LEVEL && log::Level::Debug <= log::max_level() { log::logger().log(&log::Record::builder().metadata(log::Metadata::builder().level(log::Level::Debug).target(module_path!()).build()).args(format_args!("whitelisting {}: {:?}", path.display(), m)).module_path_static(Some(module_path!())).file_static(Some(file!())).line(Some(line)).build()); } }
+ 
+ /// Returns a handle to stdout for filtering search.
+ ///

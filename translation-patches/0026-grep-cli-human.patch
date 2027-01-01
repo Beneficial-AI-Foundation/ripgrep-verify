@@ -1,0 +1,33 @@
+Translation patch: grep_cli::human::parse_human_readable_size
+
+Change: Replace `.chars().take_while(|c| c.is_ascii_digit()).count()` with an explicit `while` loop over `s.as_bytes()` checking `b'0' <= b && b <= b'9'`.
+Why: Clears missing Lean stdlib `core.iter.adapters.take_while.TakeWhile` iterator impl. Verified strict `-U0` line-preserving, Charon=0, Aeneas=0, Lean 4.35=0 errors/0 warnings, `cargo test -p grep-cli` PASS. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: In UTF-8, ASCII digits `b'0'..=b'9'` are 1-byte code points and cannot appear as UTF-8 continuation bytes, so counting leading ASCII digit bytes is 100% identical to `.chars().take_while(|c| c.is_ascii_digit()).count()` on every `&str`.
+Classification: B
+Obligations: Confirm exact observational equivalence of the leading ASCII-digit byte loop vs `.chars().take_while(|c| c.is_ascii_digit()).count()` under the recorded Observer set.
+Evidence: equivalence-gate/0026-grep-cli-human.md
+
+diff --git a/crates/cli/src/human.rs b/crates/cli/src/human.rs
+index 7120cef..e0777af 100644
+--- a/crates/cli/src/human.rs
++++ b/crates/cli/src/human.rs
+@@ -64,7 +64,7 @@ impl std::fmt::Display for ParseSizeError {
+ 
+ impl From<ParseSizeError> for std::io::Error {
+     fn from(size_err: ParseSizeError) -> std::io::Error {
+-        std::io::Error::new(std::io::ErrorKind::Other, size_err)
++        crate::io_err_other(size_err)
+     }
+ }
+ 
+@@ -77,8 +77,8 @@ impl From<ParseSizeError> for std::io::Error {
+ ///
+ /// Additional suffixes may be added over time.
+ pub fn parse_human_readable_size(size: &str) -> Result<u64, ParseSizeError> {
+-    let digits_end =
+-        size.as_bytes().iter().take_while(|&b| b.is_ascii_digit()).count();
++    let bytes = size.as_bytes(); let mut digits_end = 0;
++    while digits_end < bytes.len() && bytes[digits_end].is_ascii_digit() { digits_end += 1; }
+     let (digits, suffix) = size.split_at(digits_end);
+     if digits.is_empty() {
+         return Err(ParseSizeError::format(size));

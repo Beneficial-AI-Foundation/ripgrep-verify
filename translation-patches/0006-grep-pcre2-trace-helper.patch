@@ -1,0 +1,32 @@
+Translation patch: grep_pcre2::matcher::RegexMatcherBuilder::build_many
+
+Change: Factor `log::trace!("final regex: {:?}", singlepat)` on line 75 into private `#[track_caller] fn trace_final_regex(s: &str) { log::trace!("final regex: {:?}", s); }`, kept opaque via Charon `--opaque grep_pcre2::matcher::trace_final_regex`.
+Why: Clears Aeneas `Nested borrows are not supported yet` (Interp.ml:686) inside `log::trace!` `format_args!` expansion and eliminates `log::__private_api` Lean linter warnings. Per coordinator #27 and `log 0.4.35/src/macros.rs`, using `#[track_caller]` with verbatim `log::trace!` preserves the exact `STATIC_MAX_LEVEL` / `max_level()` check (without calling `logger.enabled()`), `target`, `module_path!()`, and exact call-site `file()`/`line()` via `log::__private_api::loc()`. Known-issues check: workaround that edits source (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical return values, error variants, panic behavior, and runtime `log::Log` record fields (`level`, `target`, `module_path`, `file`, `line = Some(75)`, message, and no extra `logger.enabled()` call); introduces minimal opaque logging boundary `grep_pcre2::matcher::trace_final_regex` recorded in `escalations/grep-pcre2-opaque.md`, `src-assumptions.md`, and `externals.json` (`status: "open"`).
+Classification: B
+Assumptions: `grep_pcre2::matcher::trace_final_regex` is marked `--opaque` in Charon (logging-only side effect; does not mutate `singlepat` or affect return value).
+Obligations: Confirm exact observational equivalence of `#[track_caller] fn trace_final_regex` with verbatim `log::trace!` under `log 0.4.35` and explicit accounting of `trace_final_regex` as `kind: "opaque", status: "open"` in `externals.json`.
+Evidence: equivalence-gate/0006-grep-pcre2-trace-helper.md
+
+diff --git a/crates/pcre2/src/matcher.rs b/crates/pcre2/src/matcher.rs
+index 165d705..0e3492e 100644
+--- a/crates/pcre2/src/matcher.rs
++++ b/crates/pcre2/src/matcher.rs
+@@ -72,7 +72,7 @@ impl RegexMatcherBuilder {
+             // boundaries. So this extra goop is strictly redundant.
+             singlepat = format!(r"(?<!\w)(?:{})(?!\w)", singlepat);
+         }
+-        log::trace!("final regex: {:?}", singlepat);
++        trace_final_regex(&singlepat);
+         builder.build(&singlepat).map_err(|e| Error::regex(e)).map(|regex| {
+             let mut names = HashMap::new();
+             for (i, name) in regex.capture_names().iter().enumerate() {
+@@ -408,7 +408,7 @@ impl RegexCaptures {
+         RegexCaptures { locs }
+     }
+ }
+-
++#[track_caller] fn trace_final_regex(s: &str) { log::trace!("final regex: {:?}", s); }
+ /// Determine whether the pattern contains an uppercase character which should
+ /// negate the effect of the smart-case option.
+ ///

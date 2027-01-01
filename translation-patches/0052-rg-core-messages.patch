@@ -1,0 +1,78 @@
+Translation patch: rg::messages
+
+Change: (1) Wrap `bstr::ByteVec::from_path_lossy` and `bstr::ByteSlice::to_path_lossy` in private `--opaque` `path_to_bytes_lossy`/`bytes_to_path_lossy`; (2) rewrite recursive `escape_error` to a 100% iterative explicit-stack loop (`enum Frame { Partial { done, rem }, Line(u64), Path(PathBuf), Depth(usize) }`), eliminating fn-item `.map(escape_error)` mixed recursion and all call-stack recursion.
+Why: Clears `bstr` Lean `impl_def` and Aeneas mixed fn-item recursion cycle while eliminating recursion depth (compliant with #37). Verified strict `-U0` line-preserving (4 hunks / 0 drift), Charon=0 (`Virtual: []`), Aeneas=0, Lean 4.35=0 bytes output, `cargo test --bin rg` 118/118 PASS. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical path/error control-character escaping and move/order semantics (0 recursion, O(1) call stack); 2 `--opaque` helpers recorded in `escalations/rg-core-pure-opaque.md`.
+Classification: B
+Assumptions: `rg::messages::{path_to_bytes_lossy, bytes_to_path_lossy}` are marked `--opaque` in Charon.
+Obligations: Confirm exact observational equivalence of `escape_path` and iterative `escape_error`, plus accounting of the 2 opaque helpers as `kind: "opaque", status: "open"`.
+Evidence: equivalence-gate/0052-rg-core-messages.md
+Independent: yes
+
+diff --git a/crates/core/messages.rs b/crates/core/messages.rs
+index e983711..90fbad0 100644
+--- a/crates/core/messages.rs
++++ b/crates/core/messages.rs
+@@ -163,38 +163,38 @@ pub(crate) fn stderr_error(err: ignore::Error) -> ignore::Error {
+ 
+ /// Replace control characters in `path` with U+FFFD.
+ fn escape_path(path: &Path) -> Cow<'_, Path> {
+-    let bytes = Vec::from_path_lossy(path);
++    let bytes = path_to_bytes_lossy(path);
+     match grep::printer::replace_controls(&bytes) {
+         Cow::Borrowed(_) => Cow::Borrowed(path),
+-        Cow::Owned(out) => Cow::Owned(out.to_path_lossy().into_owned()),
++        Cow::Owned(out) => Cow::Owned(bytes_to_path_lossy(&out)),
+     }
+ }
+ 
+ /// Replace control characters in the paths of `err` with U+FFFD.
+ fn escape_error(err: ignore::Error) -> ignore::Error {
+-    use ignore::Error;
+-
+-    let fix = |path: PathBuf| escape_path(&path).into_owned();
+-    let fix_err = |err: Box<Error>| Box::new(escape_error(*err));
+-    match err {
+-        Error::Partial(errs) => {
+-            Error::Partial(errs.into_iter().map(escape_error).collect())
+-        }
+-        Error::WithLineNumber { line, err } => {
+-            Error::WithLineNumber { line, err: fix_err(err) }
+-        }
+-        Error::WithPath { path, err } => {
+-            Error::WithPath { path: fix(path), err: fix_err(err) }
+-        }
+-        Error::WithDepth { depth, err } => {
+-            Error::WithDepth { depth, err: fix_err(err) }
+-        }
+-        Error::Loop { ancestor, child } => {
+-            Error::Loop { ancestor: fix(ancestor), child: fix(child) }
++    use ignore::Error; enum Frame { Partial { done: Vec<Error>, rem: Vec<Error> }, Line(u64), Path(PathBuf), Depth(usize) }
++    let (mut stack, mut cur): (Vec<Frame>, Error) = (Vec::new(), err);
++    loop {
++        cur = match cur {
++            Error::Partial(mut errs) => if errs.is_empty() { Error::Partial(errs) } else { errs.reverse(); let next = errs.pop().unwrap(); stack.push(Frame::Partial { done: Vec::with_capacity(errs.len() + 1), rem: errs }); cur = next; continue; },
++            Error::WithLineNumber { line, err } => { stack.push(Frame::Line(line)); cur = *err; continue; }
++            Error::WithPath { path, err } => { stack.push(Frame::Path(escape_path(&path).into_owned())); cur = *err; continue; }
++            Error::WithDepth { depth, err } => { stack.push(Frame::Depth(depth)); cur = *err; continue; }
++            Error::Loop { ancestor, child } => Error::Loop { ancestor: escape_path(&ancestor).into_owned(), child: escape_path(&child).into_owned() },
++            other => other,
++        };
++        let mut descending = false;
++        while let Some(frame) = stack.pop() {
++            match frame {
++                Frame::Partial { mut done, mut rem } => { done.push(cur); if let Some(next) = rem.pop() { stack.push(Frame::Partial { done, rem }); cur = next; descending = true; break; } cur = Error::Partial(done); }
++                Frame::Line(line) => { cur = Error::WithLineNumber { line, err: Box::new(cur) }; }
++                Frame::Path(path) => { cur = Error::WithPath { path, err: Box::new(cur) }; }
++                Frame::Depth(depth) => { cur = Error::WithDepth { depth, err: Box::new(cur) }; }
++            }
+         }
+-        err => err,
+-    }
+-}
++        if !descending { break; }
++    } cur
++} fn path_to_bytes_lossy(path: &Path) -> Cow<'_, [u8]> { Vec::from_path_lossy(path) } fn bytes_to_path_lossy(bytes: &[u8]) -> PathBuf { bytes.to_path_lossy().into_owned() }
+ 
+ #[cfg(test)]
+ mod tests {

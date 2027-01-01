@@ -1,0 +1,242 @@
+Translation patch: grep_printer::jsont
+
+Change: Wrap the 7 internal `impl serde::Serialize` blocks in private `--opaque` submodules (`ser_message`, `ser_begin`, `ser_end`, `ser_match`, `ser_context`, `ser_submatch`, `ser_data`), replace `self.path.map(Data::from_path)` with `match`, and replace `base64_encode` chunks iterator with an explicit index `while` loop over `input[i..i+3]`.
+Why: Removes `serde_core` mutually recursive traits from LLBC (`0` `serde_core` items), clears Aeneas fn-item arrow type and `chunks_exact` iterator issues. Verified strict `-U0` line-preserving (25 hunks / 0 drift), Charon=0, Aeneas=0, Lean 4.35=0 errors/0 warnings, `cargo test -p grep-printer` PASS. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical JSON wire serialization and base64 encoding; introduces 7 minimal `--opaque` `Serialize` impl modules recorded in `escalations/grep-printer-opaque.md` and `externals.json` (`status: "open"`).
+Classification: B
+Assumptions: `grep_printer::jsont::{ser_message, ser_begin, ser_end, ser_match, ser_context, ser_submatch, ser_data}` are marked `--opaque` in Charon.
+Obligations: Confirm exact observational equivalence of `base64_encode` loop, `Data::from_path` match, and module-wrapped `Serialize` impls, plus accounting of the 7 opaque modules as `kind: "opaque", status: "open"` in `externals.json`.
+Evidence: equivalence-gate/0042-grep-printer-jsont.md
+Independent: yes
+
+diff --git a/crates/printer/src/jsont.rs b/crates/printer/src/jsont.rs
+index 8376929..b9c5d6c 100644
+--- a/crates/printer/src/jsont.rs
++++ b/crates/printer/src/jsont.rs
+@@ -15,7 +15,7 @@ pub(crate) enum Message<'a> {
+     Context(Context<'a>),
+ }
+ 
+-impl<'a> serde::Serialize for Message<'a> {
++mod ser_message { use super::*; impl<'a> serde::Serialize for Message<'a> {
+     fn serialize<S: serde::Serializer>(
+         &self,
+         s: S,
+@@ -43,13 +43,13 @@ impl<'a> serde::Serialize for Message<'a> {
+         }
+         state.end()
+     }
+-}
++} }
+ 
+ pub(crate) struct Begin<'a> {
+     pub(crate) path: Option<&'a Path>,
+ }
+ 
+-impl<'a> serde::Serialize for Begin<'a> {
++mod ser_begin { use super::*; impl<'a> serde::Serialize for Begin<'a> {
+     fn serialize<S: serde::Serializer>(
+         &self,
+         s: S,
+@@ -57,10 +57,10 @@ impl<'a> serde::Serialize for Begin<'a> {
+         use serde::ser::SerializeStruct;
+ 
+         let mut state = s.serialize_struct("Begin", 1)?;
+-        state.serialize_field("path", &self.path.map(Data::from_path))?;
++        state.serialize_field("path", &match self.path { Some(p) => Some(Data::from_path(p)), None => None })?;
+         state.end()
+     }
+-}
++} }
+ 
+ pub(crate) struct End<'a> {
+     pub(crate) path: Option<&'a Path>,
+@@ -68,7 +68,7 @@ pub(crate) struct End<'a> {
+     pub(crate) stats: crate::stats::Stats,
+ }
+ 
+-impl<'a> serde::Serialize for End<'a> {
++mod ser_end { use super::*; impl<'a> serde::Serialize for End<'a> {
+     fn serialize<S: serde::Serializer>(
+         &self,
+         s: S,
+@@ -76,12 +76,12 @@ impl<'a> serde::Serialize for End<'a> {
+         use serde::ser::SerializeStruct;
+ 
+         let mut state = s.serialize_struct("End", 3)?;
+-        state.serialize_field("path", &self.path.map(Data::from_path))?;
++        state.serialize_field("path", &match self.path { Some(p) => Some(Data::from_path(p)), None => None })?;
+         state.serialize_field("binary_offset", &self.binary_offset)?;
+         state.serialize_field("stats", &self.stats)?;
+         state.end()
+     }
+-}
++} }
+ 
+ pub(crate) struct Match<'a> {
+     pub(crate) path: Option<&'a Path>,
+@@ -91,7 +91,7 @@ pub(crate) struct Match<'a> {
+     pub(crate) submatches: &'a [SubMatch<'a>],
+ }
+ 
+-impl<'a> serde::Serialize for Match<'a> {
++mod ser_match { use super::*; impl<'a> serde::Serialize for Match<'a> {
+     fn serialize<S: serde::Serializer>(
+         &self,
+         s: S,
+@@ -99,14 +99,14 @@ impl<'a> serde::Serialize for Match<'a> {
+         use serde::ser::SerializeStruct;
+ 
+         let mut state = s.serialize_struct("Match", 5)?;
+-        state.serialize_field("path", &self.path.map(Data::from_path))?;
++        state.serialize_field("path", &match self.path { Some(p) => Some(Data::from_path(p)), None => None })?;
+         state.serialize_field("lines", &Data::from_bytes(self.lines))?;
+         state.serialize_field("line_number", &self.line_number)?;
+         state.serialize_field("absolute_offset", &self.absolute_offset)?;
+         state.serialize_field("submatches", &self.submatches)?;
+         state.end()
+     }
+-}
++} }
+ 
+ pub(crate) struct Context<'a> {
+     pub(crate) path: Option<&'a Path>,
+@@ -116,7 +116,7 @@ pub(crate) struct Context<'a> {
+     pub(crate) submatches: &'a [SubMatch<'a>],
+ }
+ 
+-impl<'a> serde::Serialize for Context<'a> {
++mod ser_context { use super::*; impl<'a> serde::Serialize for Context<'a> {
+     fn serialize<S: serde::Serializer>(
+         &self,
+         s: S,
+@@ -124,14 +124,14 @@ impl<'a> serde::Serialize for Context<'a> {
+         use serde::ser::SerializeStruct;
+ 
+         let mut state = s.serialize_struct("Context", 5)?;
+-        state.serialize_field("path", &self.path.map(Data::from_path))?;
++        state.serialize_field("path", &match self.path { Some(p) => Some(Data::from_path(p)), None => None })?;
+         state.serialize_field("lines", &Data::from_bytes(self.lines))?;
+         state.serialize_field("line_number", &self.line_number)?;
+         state.serialize_field("absolute_offset", &self.absolute_offset)?;
+         state.serialize_field("submatches", &self.submatches)?;
+         state.end()
+     }
+-}
++} }
+ 
+ pub(crate) struct SubMatch<'a> {
+     pub(crate) m: &'a [u8],
+@@ -140,7 +140,7 @@ pub(crate) struct SubMatch<'a> {
+     pub(crate) end: usize,
+ }
+ 
+-impl<'a> serde::Serialize for SubMatch<'a> {
++mod ser_submatch { use super::*; impl<'a> serde::Serialize for SubMatch<'a> {
+     fn serialize<S: serde::Serializer>(
+         &self,
+         s: S,
+@@ -156,7 +156,7 @@ impl<'a> serde::Serialize for SubMatch<'a> {
+         state.serialize_field("end", &self.end)?;
+         state.end()
+     }
+-}
++} }
+ 
+ /// Data represents things that look like strings, but may actually not be
+ /// valid UTF-8. To handle this, `Data` is serialized as an object with one
+@@ -165,7 +165,7 @@ impl<'a> serde::Serialize for SubMatch<'a> {
+ /// The happy path is valid UTF-8, which streams right through as-is, since
+ /// it is natively supported by JSON. When invalid UTF-8 is found, then it is
+ /// represented as arbitrary bytes and base64 encoded.
+-#[derive(Clone, Debug, Hash, PartialEq, Eq)]
++// private enum; unused derives removed for Aeneas
+ enum Data<'a> {
+     Text { text: Cow<'a, str> },
+     Bytes { bytes: &'a [u8] },
+@@ -200,7 +200,7 @@ impl<'a> Data<'a> {
+     }
+ }
+ 
+-impl<'a> serde::Serialize for Data<'a> {
++mod ser_data { use super::*; impl<'a> serde::Serialize for Data<'a> {
+     fn serialize<S: serde::Serializer>(
+         &self,
+         s: S,
+@@ -218,7 +218,7 @@ impl<'a> serde::Serialize for Data<'a> {
+         }
+         state.end()
+     }
+-}
++} }
+ 
+ /// Implements "standard" base64 encoding as described in RFC 3548[1].
+ ///
+@@ -229,43 +229,43 @@ impl<'a> serde::Serialize for Data<'a> {
+ ///
+ /// [1]: https://tools.ietf.org/html/rfc3548#section-3
+ fn base64_standard(bytes: &[u8]) -> String {
+-    const ALPHABET: &[u8] =
+-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+-
++    fn b64_char(idx: usize) -> char { const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; char::from(ALPHABET[idx]) }
++    //
++    //
+     let mut out = String::new();
+-    let mut it = bytes.chunks_exact(3);
+-    while let Some(chunk) = it.next() {
+-        let group24 = (usize::from(chunk[0]) << 16)
+-            | (usize::from(chunk[1]) << 8)
+-            | usize::from(chunk[2]);
++    let mut i = 0;
++    while i + 3 <= bytes.len() {
++        let group24 = (usize::from(bytes[i]) << 16)
++            | (usize::from(bytes[i + 1]) << 8)
++            | usize::from(bytes[i + 2]);
+         let index1 = (group24 >> 18) & 0b111_111;
+         let index2 = (group24 >> 12) & 0b111_111;
+         let index3 = (group24 >> 6) & 0b111_111;
+         let index4 = (group24 >> 0) & 0b111_111;
+-        out.push(char::from(ALPHABET[index1]));
+-        out.push(char::from(ALPHABET[index2]));
+-        out.push(char::from(ALPHABET[index3]));
+-        out.push(char::from(ALPHABET[index4]));
+-    }
+-    match it.remainder() {
+-        &[] => {}
+-        &[byte0] => {
+-            let group8 = usize::from(byte0);
++        out.push(b64_char(index1));
++        out.push(b64_char(index2));
++        out.push(b64_char(index3));
++        out.push(b64_char(index4));
++        i += 3; }
++    match bytes.len() - i {
++        0 => {}
++        1 => {
++            let group8 = usize::from(bytes[i]);
+             let index1 = (group8 >> 2) & 0b111_111;
+             let index2 = (group8 << 4) & 0b111_111;
+-            out.push(char::from(ALPHABET[index1]));
+-            out.push(char::from(ALPHABET[index2]));
++            out.push(b64_char(index1));
++            out.push(b64_char(index2));
+             out.push('=');
+             out.push('=');
+         }
+-        &[byte0, byte1] => {
+-            let group16 = (usize::from(byte0) << 8) | usize::from(byte1);
++        2 => {
++            let group16 = (usize::from(bytes[i]) << 8) | usize::from(bytes[i + 1]);
+             let index1 = (group16 >> 10) & 0b111_111;
+             let index2 = (group16 >> 4) & 0b111_111;
+             let index3 = (group16 << 2) & 0b111_111;
+-            out.push(char::from(ALPHABET[index1]));
+-            out.push(char::from(ALPHABET[index2]));
+-            out.push(char::from(ALPHABET[index3]));
++            out.push(b64_char(index1));
++            out.push(b64_char(index2));
++            out.push(b64_char(index3));
+             out.push('=');
+         }
+         _ => unreachable!("remainder must have length < 3"),

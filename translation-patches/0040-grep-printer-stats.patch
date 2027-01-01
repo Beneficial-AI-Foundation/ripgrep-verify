@@ -1,0 +1,30 @@
+Translation patch: grep_printer::stats::Stats
+
+Change: Wrap `#[cfg(feature = "serde")] impl serde::Serialize for Stats` in private `mod stats_serde` (marked `--opaque grep_printer::stats::stats_serde` in Charon).
+Why: Isolates mutually recursive `serde_core::ser::*` trait families from Charon/Lean while preserving identical Rust trait coherence and public `Serialize` impl. Verified strict `-U0` line-preserving (2 hunks / 0 drift), Charon=0 (`0` `serde_core` items), Aeneas=0, Lean 4.35=0 errors/0 warnings, `cargo test -p grep-printer` PASS. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical public API and `serde::Serialize` implementation; marks `grep_printer::stats::stats_serde` `--opaque` in `escalations/grep-printer-opaque.md` and `externals.json` (`status: "open"`).
+Classification: B
+Assumptions: `grep_printer::stats::stats_serde` is marked `--opaque` in Charon.
+Obligations: Confirm exact observational equivalence of module-wrapped `impl Serialize for Stats` and accounting of `stats_serde` as `kind: "opaque", status: "open"` in `externals.json`.
+Evidence: equivalence-gate/0040-grep-printer-stats.md
+Independent: yes
+
+diff --git a/crates/printer/src/stats.rs b/crates/printer/src/stats.rs
+index 555401b..d61cdcc 100644
+--- a/crates/printer/src/stats.rs
++++ b/crates/printer/src/stats.rs
+@@ -148,7 +148,7 @@ impl<'a> AddAssign<&'a Stats> for Stats {
+ }
+ 
+ #[cfg(feature = "serde")]
+-impl serde::Serialize for Stats {
++mod stats_serde { use super::Stats; impl serde::Serialize for Stats {
+     fn serialize<S: serde::Serializer>(
+         &self,
+         s: S,
+@@ -168,4 +168,4 @@ impl serde::Serialize for Stats {
+         state.serialize_field("matches", &self.matches)?;
+         state.end()
+     }
+-}
++} }

@@ -1,0 +1,147 @@
+Translation patch: grep_regex::config::{Config, ConfiguredHIR, has_line_terminator}
+
+Change: Remove `.copied()` in `has_line_terminator`, eta-expand `is_meta_character` / `Error::generic` / `Error::regex`, split `ParserBuilder`/`TranslatorBuilder`/`Regex::builder` `&mut Self` chains, rename `config` param to `cfg` in `ConfiguredHIR::new`, and outline `log::debug!` on line 175 into private `#[track_caller]` `--opaque` helper `debug_fixed_strings(alts.len())` calling verbatim `log::debug!` (no `log_enabled!`).
+Why: Clears Aeneas `Iterator::copied` fatal crash (`iterator.rs:42`), `Nested borrows` on `log::debug!`, `Arrow types` on fn-items, and Lean builder-arity + module-name shadowing (`config.Config`). Using `#[track_caller]` with verbatim `log::debug!` preserves exact `log 0.4.35` behavior including call-site `file()`/`line()` via `log::__private_api::loc()` and no extra `logger.enabled()` call. Known-issues check: none found / workaround (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Preserves exact return values, error variants, panic behavior, and runtime `log::Log` record fields; introduces minimal opaque logging boundary `grep_regex::config::debug_fixed_strings` recorded in `escalations/grep-regex-opaque.md` and `externals.json` (`status: "open"`).
+Classification: B
+Assumptions: `grep_regex::config::debug_fixed_strings` is marked `--opaque` in Charon.
+Obligations: Confirm observational equivalence of all `config.rs` rewrites (including `#[track_caller]` verbatim `log::debug!`) and accounting of `debug_fixed_strings` as `kind: "opaque", status: "open"` in `externals.json`.
+Evidence: equivalence-gate/0015-grep-regex-config.md
+Independent: yes
+
+diff --git a/crates/regex/src/config.rs b/crates/regex/src/config.rs
+index ddfae50..8a46ba9 100644
+--- a/crates/regex/src/config.rs
++++ b/crates/regex/src/config.rs
+@@ -127,7 +127,7 @@ impl Config {
+         // send them through the standard parsing/translation process.
+         for p in patterns.iter() {
+             let p = p.as_ref();
+-            if p.chars().any(regex_syntax::is_meta_character) {
++            if p.chars().any(|c| regex_syntax::is_meta_character(c)) {
+                 return false;
+             }
+             // Same deal as when fixed_strings is set above. If the pattern has
+@@ -164,50 +164,50 @@ impl ConfiguredHIR {
+     /// Parse the given patterns into a single HIR expression that represents
+     /// an alternation of the patterns given.
+     fn new<P: AsRef<str>>(
+-        config: Config,
++        cfg: Config,
+         patterns: &[P],
+     ) -> Result<ConfiguredHIR, Error> {
+-        let hir = if config.is_fixed_strings(patterns) {
++        let hir = if cfg.is_fixed_strings(patterns) {
+             let mut alts = vec![];
+             for p in patterns.iter() {
+                 alts.push(Hir::literal(p.as_ref().as_bytes()));
+             }
+-            log::debug!(
+-                "assembling HIR from {} fixed string literals",
+-                alts.len()
+-            );
++            debug_fixed_strings(alts.len());
++            // line-preserving pad
++            // line-preserving pad
++            // line-preserving pad
+             let hir = Hir::alternation(alts);
+             hir
+         } else {
+             let mut alts = vec![];
+             for p in patterns.iter() {
+-                alts.push(if config.fixed_strings {
++                alts.push(if cfg.fixed_strings {
+                     format!("(?:{})", regex_syntax::escape(p.as_ref()))
+                 } else {
+                     format!("(?:{})", p.as_ref())
+                 });
+             }
+             let pattern = alts.join("|");
+-            let ast = ast::parse::ParserBuilder::new()
+-                .nest_limit(config.nest_limit)
+-                .octal(config.octal)
+-                .ignore_whitespace(config.ignore_whitespace)
+-                .build()
+-                .parse(&pattern)
+-                .map_err(Error::generic)?;
++            let mut pb = ast::parse::ParserBuilder::new();
++            pb.nest_limit(cfg.nest_limit);
++            pb.octal(cfg.octal);
++            pb.ignore_whitespace(cfg.ignore_whitespace);
++            let ast = pb.build().parse(&pattern).map_err(|e| Error::generic(e))?;
++            // line-preserving pad
++            // line-preserving pad
+             let analysis = AstAnalysis::from_ast(&ast);
+-            let mut hir = hir::translate::TranslatorBuilder::new()
+-                .utf8(false)
+-                .case_insensitive(config.is_case_insensitive(&analysis))
+-                .multi_line(config.multi_line)
+-                .dot_matches_new_line(config.dot_matches_new_line)
+-                .crlf(config.crlf)
+-                .swap_greed(config.swap_greed)
+-                .unicode(config.unicode)
+-                .build()
+-                .translate(&pattern, &ast)
+-                .map_err(Error::generic)?;
+-            if let Some(byte) = config.ban {
++            let mut tb = hir::translate::TranslatorBuilder::new();
++            tb.utf8(false);
++            tb.case_insensitive(cfg.is_case_insensitive(&analysis));
++            tb.multi_line(cfg.multi_line);
++            tb.dot_matches_new_line(cfg.dot_matches_new_line);
++            tb.crlf(cfg.crlf);
++            tb.swap_greed(cfg.swap_greed);
++            tb.unicode(cfg.unicode);
++            let mut hir = tb.build().translate(&pattern, &ast).map_err(|e| Error::generic(e))?;
++            // line-preserving pad
++            // line-preserving pad
++            if let Some(byte) = cfg.ban {
+                 ban::check(&hir, byte)?;
+             }
+             // We don't need to do this for the fixed-strings case above
+@@ -219,13 +219,13 @@ impl ConfiguredHIR {
+             // case because this can result in building a new HIR when ripgrep
+             // is given a huge set of literals to search for. And this can
+             // actually take a little time. It's not huge, but it's noticeable.
+-            hir = match config.line_terminator {
++            hir = match cfg.line_terminator {
+                 None => hir,
+                 Some(line_term) => strip_from_match(hir, line_term)?,
+             };
+             hir
+         };
+-        Ok(ConfiguredHIR { config, hir })
++        Ok(ConfiguredHIR { config: cfg, hir })
+     }
+ 
+     /// Return a reference to the underlying configuration.
+@@ -263,10 +263,10 @@ impl ConfiguredHIR {
+                 meta = meta.line_terminator(line_term.as_byte());
+             }
+         }
+-        Regex::builder()
+-            .configure(meta)
+-            .build_from_hir(&self.hir)
+-            .map_err(Error::regex)
++        let mut builder = Regex::builder();
++        builder.configure(meta);
++        builder.build_from_hir(&self.hir)
++            .map_err(|e| Error::regex(e))
+     }
+ 
+     /// Compute the set of non-matching bytes for this HIR expression.
+@@ -356,11 +356,11 @@ impl ConfiguredHIR {
+ }
+ 
+ /// Returns true if the given literal string contains any byte from the line
+-/// terminator given.
++#[track_caller] fn debug_fixed_strings(len: usize) { log::debug!("assembling HIR from {} fixed string literals", len); }
+ fn has_line_terminator(lineterm: LineTerminator, literal: &str) -> bool {
+     if lineterm.is_crlf() {
+-        literal.as_bytes().iter().copied().any(|b| b == b'\r' || b == b'\n')
++        literal.as_bytes().iter().any(|&b| b == b'\r' || b == b'\n')
+     } else {
+-        literal.as_bytes().iter().copied().any(|b| b == lineterm.as_byte())
++        literal.as_bytes().iter().any(|&b| b == lineterm.as_byte())
+     }
+ }

@@ -1,0 +1,119 @@
+Translation patch: grep_regex::ast::AstAnalysis
+
+Change: Replace `for x in &alt.asts` / `for x in &union.items` loops inside mutually recursive `AstAnalysis` methods with balanced `O(log₂ N) <= 64` divide-and-conquer slice helpers (`from_ast_slice`, `from_ast_class_set_item_slice` using `m = n / 2; &xs[..m], &xs[m..]`, short-circuiting on `self.is_done()`), rename private `done` -> `is_done`, and rename `ast` params to `node`/`lit`.
+Why: Clears Lean 4.35 `partial_fixpoint` monotonicity errors on loops inside recursive functions, Lean `ControlFlow.done` and module `ast.` name shadowing, and eliminates Common Finding A (#36/#37) by capping sibling recursion depth at `O(log₂ N) <= 64` frames (note `Vec<&Ast>` worklists crash Aeneas at `TypesUtils.ml:98`). Verified Charon=0, Aeneas=0, Lean 4.35=0 local errors/warnings, `cargo test -p grep-regex` PASS. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical left-to-right AST traversal, exact short-circuiting on `any_uppercase && any_literal`, identical return value, and `O(log₂ N) <= 64` sibling stack depth (cannot exhaust call stack on any flat `Concat`/`Alternation`/`Union`).
+Classification: B
+Obligations: Confirm exact observational equivalence (traversal order, short-circuiting, `O(log₂ N)` bounded stack depth) under the recorded Observer set.
+Evidence: equivalence-gate/0010-grep-regex-ast-recursion-shadowing.md
+Independent: yes
+
+diff --git a/crates/regex/src/ast.rs b/crates/regex/src/ast.rs
+index a5a0573..2f4e913 100644
+--- a/crates/regex/src/ast.rs
++++ b/crates/regex/src/ast.rs
+@@ -24,9 +24,9 @@ impl AstAnalysis {
+     }
+ 
+     /// Perform an AST analysis given the AST.
+-    pub(crate) fn from_ast(ast: &Ast) -> AstAnalysis {
++    pub(crate) fn from_ast(node: &Ast) -> AstAnalysis {
+         let mut analysis = AstAnalysis::new();
+-        analysis.from_ast_impl(ast);
++        analysis.from_ast_impl(node);
+         analysis
+     }
+ 
+@@ -53,11 +53,11 @@ impl AstAnalysis {
+         AstAnalysis { any_uppercase: false, any_literal: false }
+     }
+ 
+-    fn from_ast_impl(&mut self, ast: &Ast) {
+-        if self.done() {
++    fn from_ast_impl(&mut self, node: &Ast) {
++        if self.is_done() {
+             return;
+         }
+-        match *ast {
++        match *node {
+             Ast::Empty(_) => {}
+             Ast::Flags(_)
+             | Ast::Dot(_)
+@@ -77,23 +77,23 @@ impl AstAnalysis {
+                 self.from_ast_impl(&x.ast);
+             }
+             Ast::Alternation(ref alt) => {
+-                for x in &alt.asts {
+-                    self.from_ast_impl(x);
+-                }
++                self.from_ast_slice(&alt.asts);
++                // line-preserving pad
++                // line-preserving pad
+             }
+             Ast::Concat(ref alt) => {
+-                for x in &alt.asts {
+-                    self.from_ast_impl(x);
+-                }
++                self.from_ast_slice(&alt.asts);
++                // line-preserving pad
++                // line-preserving pad
+             }
+         }
+     }
+ 
+-    fn from_ast_class_set(&mut self, ast: &ast::ClassSet) {
+-        if self.done() {
++    fn from_ast_class_set(&mut self, node: &ast::ClassSet) {
++        if self.is_done() {
+             return;
+         }
+-        match *ast {
++        match *node {
+             ast::ClassSet::Item(ref item) => {
+                 self.from_ast_class_set_item(item);
+             }
+@@ -104,11 +104,11 @@ impl AstAnalysis {
+         }
+     }
+ 
+-    fn from_ast_class_set_item(&mut self, ast: &ast::ClassSetItem) {
+-        if self.done() {
++    fn from_ast_class_set_item(&mut self, node: &ast::ClassSetItem) {
++        if self.is_done() {
+             return;
+         }
+-        match *ast {
++        match *node {
+             ast::ClassSetItem::Empty(_)
+             | ast::ClassSetItem::Ascii(_)
+             | ast::ClassSetItem::Unicode(_)
+@@ -124,21 +124,21 @@ impl AstAnalysis {
+                 self.from_ast_class_set(&x.kind);
+             }
+             ast::ClassSetItem::Union(ref union) => {
+-                for x in &union.items {
+-                    self.from_ast_class_set_item(x);
+-                }
++                self.from_ast_class_set_item_slice(&union.items);
++                // line-preserving pad
++                // line-preserving pad
+             }
+         }
+     }
+ 
+-    fn from_ast_literal(&mut self, ast: &ast::Literal) {
++    fn from_ast_literal(&mut self, node: &ast::Literal) {
+         self.any_literal = true;
+-        self.any_uppercase = self.any_uppercase || ast.c.is_uppercase();
++        self.any_uppercase = self.any_uppercase || node.c.is_uppercase();
+     }
+ 
+-    /// Returns true if and only if the attributes can never change no matter
+-    /// what other AST it might see.
+-    fn done(&self) -> bool {
++    fn from_ast_slice(&mut self, xs: &[Ast]) { if self.is_done() { return; } let n = xs.len(); if n == 1 { self.from_ast_impl(&xs[0]); } else if n > 1 { let m = n / 2; self.from_ast_slice(&xs[..m]); self.from_ast_slice(&xs[m..]); } }
++    fn from_ast_class_set_item_slice(&mut self, xs: &[ast::ClassSetItem]) { if self.is_done() { return; } let n = xs.len(); if n == 1 { self.from_ast_class_set_item(&xs[0]); } else if n > 1 { let m = n / 2; self.from_ast_class_set_item_slice(&xs[..m]); self.from_ast_class_set_item_slice(&xs[m..]); } }
++    fn is_done(&self) -> bool {
+         self.any_uppercase && self.any_literal
+     }
+ }

@@ -1,0 +1,53 @@
+Translation patch: grep_regex::ban::check
+
+Change: Replace `for x in xs` inside recursive `ban::check` with a balanced `O(log₂ N) <= 64` divide-and-conquer slice helper `check_slice` (`m = n / 2; check_slice(&xs[..m], byte)?; check_slice(&xs[m..], byte)`), and avoid `for` over `ranges` inside recursive `check`.
+Why: Clears Lean 4.35 `partial_fixpoint` monotonicity error on loops inside recursive functions and eliminates Common Finding A (#36/#37) by capping sibling recursion depth at `O(log₂ N) <= 64` frames (Aeneas crashes on `Vec<&Hir>` worklists at `TypesUtils.ml:98`). Verified Charon=0, Aeneas=0, Lean 4.35=0 local errors/warnings, `cargo test -p grep-regex` PASS. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical left-to-right pre-order traversal, identical short-circuiting on the first banned byte, identical `Result<(), Error>`, and `O(log₂ N) <= 64` sibling stack depth.
+Classification: B
+Obligations: Confirm exact observational equivalence (traversal order, error short-circuiting, `O(log₂ N)` bounded stack depth) under the recorded Observer set.
+Evidence: equivalence-gate/0011-grep-regex-ban-check.md
+Independent: yes
+
+diff --git a/crates/regex/src/ban.rs b/crates/regex/src/ban.rs
+index a305613..0ed6a5c 100644
+--- a/crates/regex/src/ban.rs
++++ b/crates/regex/src/ban.rs
+@@ -4,7 +4,7 @@ use regex_syntax::hir::{
+ 
+ use crate::error::{Error, ErrorKind};
+ 
+-/// Returns an error when a sub-expression in `expr` must match `byte`.
++fn check_slice(xs: &[Hir], byte: u8) -> Result<(), Error> { let n = xs.len(); if n == 1 { check(&xs[0], byte) } else if n > 1 { let m = n / 2; check_slice(&xs[..m], byte)?; check_slice(&xs[m..], byte) } else { Ok(()) } }
+ pub(crate) fn check(expr: &Hir, byte: u8) -> Result<(), Error> {
+     assert!(byte.is_ascii(), "ban byte must be ASCII");
+     let ch = char::from(byte);
+@@ -19,7 +19,7 @@ pub(crate) fn check(expr: &Hir, byte: u8) -> Result<(), Error> {
+         HirKind::Class(hir::Class::Unicode(ref cls)) => {
+             if cls.ranges().iter().map(|r| r.len()).sum::<usize>() == 1 {
+                 let contains =
+-                    |r: &&ClassUnicodeRange| r.start() <= ch && ch <= r.end();
++                    |r: &&ClassUnicodeRange| u32::from(r.start()) <= u32::from(ch) && u32::from(ch) <= u32::from(r.end());
+                 if cls.ranges().iter().any(|r| contains(&r)) {
+                     return invalid();
+                 }
+@@ -39,14 +39,14 @@ pub(crate) fn check(expr: &Hir, byte: u8) -> Result<(), Error> {
+         HirKind::Repetition(ref x) => check(&x.sub, byte)?,
+         HirKind::Capture(ref x) => check(&x.sub, byte)?,
+         HirKind::Concat(ref xs) => {
+-            for x in xs.iter() {
+-                check(x, byte)?;
+-            }
++            check_slice(xs, byte)?;
++            // line-preserving pad
++            // line-preserving pad
+         }
+         HirKind::Alternation(ref xs) => {
+-            for x in xs.iter() {
+-                check(x, byte)?;
+-            }
++            check_slice(xs, byte)?;
++            // line-preserving pad
++            // line-preserving pad
+         }
+     };
+     Ok(())

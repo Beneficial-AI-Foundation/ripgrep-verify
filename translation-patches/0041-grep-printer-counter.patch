@@ -1,0 +1,33 @@
+Translation patch: grep_printer::counter
+
+Change: Add explicit `fn write_all(&mut self, buf: &[u8])` on `impl<W: Write> Write for CounterWriter<W>` delegating to private `--opaque counter_write_all(self, buf)`, which wraps `w: &mut CounterWriter<W>` in a local `Write` newtype delegating directly to stdlib's default `io::Write::write_all` (Round 2: preserves exact stdlib `io::Error::WRITE_ALL_EOF` with `get_ref() == None` and exact `Debug` representation while routing every chunk through `CounterWriter::write` to update `self.count`).
+Why: Clears Aeneas unsupported stdlib `io::Write::write_all` default body. Verified strict `-U0` line-preserving, Charon=0 (`Virtual: []`), Aeneas=0, Lean 4.35=0 bytes output, `cargo test -p grep-printer` PASS. Known-issues check: none found (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical `Write::write_all` byte counting and exact stdlib `WRITE_ALL_EOF` error; 1 `--opaque` helper recorded in `escalations/grep-printer-opaque.md`.
+Classification: B
+Assumptions: `grep_printer::counter::counter_write_all` is marked `--opaque` in Charon.
+Obligations: Confirm exact observational equivalence of `CounterWriter::write_all` (including `WRITE_ALL_EOF` and `count` updates) and accounting of `counter_write_all` as `kind: "opaque", status: "open"`.
+Evidence: equivalence-gate/0041-grep-printer-counter.md
+Independent: yes
+
+diff --git a/crates/printer/src/counter.rs b/crates/printer/src/counter.rs
+index 3f74d93..42f604d 100644
+--- a/crates/printer/src/counter.rs
++++ b/crates/printer/src/counter.rs
+@@ -11,7 +11,7 @@ pub(crate) struct CounterWriter<W> {
+     total_count: u64,
+ }
+ 
+-impl<W: Write> CounterWriter<W> {
++impl<W> CounterWriter<W> {
+     pub(crate) fn new(wtr: W) -> CounterWriter<W> {
+         CounterWriter { wtr, count: 0, total_count: 0 }
+     }
+@@ -62,7 +62,7 @@ impl<W: Write> Write for CounterWriter<W> {
+     fn flush(&mut self) -> Result<(), io::Error> {
+         self.wtr.flush()
+     }
+-}
++    #[inline] fn write_all(&mut self, buf: &[u8]) -> Result<(), io::Error> { counter_write_all(self, buf) } } fn counter_write_all<W: Write>(w: &mut CounterWriter<W>, buf: &[u8]) -> Result<(), io::Error> { struct Inner<'a, W>(&'a mut CounterWriter<W>); impl<W: Write> Write for Inner<'_, W> { fn write(&mut self, b: &[u8]) -> io::Result<usize> { self.0.write(b) } fn flush(&mut self) -> io::Result<()> { self.0.flush() } } Inner(w).write_all(buf) }
+ 
+ impl<W: WriteColor> WriteColor for CounterWriter<W> {
+     #[inline]

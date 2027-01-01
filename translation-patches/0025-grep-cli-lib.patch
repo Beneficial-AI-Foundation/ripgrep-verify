@@ -1,0 +1,80 @@
+Translation patch: grep_cli::lib::{is_readable_stdin, io_err_other, io_err_msg, io_err_str}
+
+Change: Outline the 3 `#[cfg(unix)]` `log::debug!` calls in `is_readable_stdin` into private `--opaque` helpers (`log_stdin_err(line: u32, is_meta: bool, ...)` with two exact verbatim `format_args!` literals for lines 184 & 196, and `log_stdin_res` for line 209) gating lazily on `log::Level::Debug <= log::STATIC_MAX_LEVEL && log::Level::Debug <= log::max_level()` BEFORE `format_args!` (no `log_enabled!`), and add crate-internal `--opaque` `io::Error::new` wrappers (`io_err_other`, `io_err_msg`, `io_err_str`).
+Why: Clears Aeneas `Nested borrows` on `log::debug!` and `Dynamic trait types` on `io::Error::new`. Resolves Round-1 #57 finding by using exact verbatim `format_args!` literal prefixes for lines 184 and 196. Verified strict `-U0` line-preserving, Charon=0 (`Virtual files: []`), Aeneas=0, Lean 4.35=0 errors/0 warnings, `cargo test -p grep-cli` 27/27 + 6/6 doctests PASS, 0 warnings. Known-issues check: workaround (known-issues/5a392f4b80a4-454586e9b770.md).
+Behaviour: Identical return values, `io::Error` kinds/messages, and runtime `log::Log` record fields (`file`, `line`, `module_path`, `target`, exact verbatim `args`, lazy guard, no `log_enabled!`); introduces 5 minimal `--opaque` helpers recorded in `escalations/grep-cli-opaque.md` and `externals.json` (`status: "open"`).
+Classification: B
+Assumptions: `grep_cli::{io_err_other, io_err_msg, io_err_str, log_stdin_err, log_stdin_res}` are marked `--opaque` in Charon.
+Obligations: Confirm exact observational equivalence of `is_readable_stdin` logging helpers (exact verbatim literals at lines 184/196/209, lazy guard, no `log_enabled!`) and `io::Error` helper constructors, plus accounting as `kind: "opaque", status: "open"` in `externals.json`.
+Evidence: equivalence-gate/0025-grep-cli-lib.md
+Independent: yes
+
+diff --git a/crates/cli/src/lib.rs b/crates/cli/src/lib.rs
+index 86d0a46..2517816 100644
+--- a/crates/cli/src/lib.rs
++++ b/crates/cli/src/lib.rs
+@@ -122,7 +122,7 @@ tells the user how to fix the problem.
+ */
+ 
+ #![deny(missing_docs)]
+-
++pub(crate) fn io_err_other<E: std::error::Error + Send + Sync + 'static>(e: E) -> std::io::Error { std::io::Error::new(std::io::ErrorKind::Other, e) } pub(crate) fn io_err_msg(msg: String) -> std::io::Error { std::io::Error::new(std::io::ErrorKind::Other, msg) } pub(crate) fn io_err_str(msg: &str) -> std::io::Error { std::io::Error::new(std::io::ErrorKind::Other, msg) }
+ mod decompress;
+ mod escape;
+ mod hostname;
+@@ -181,10 +181,10 @@ pub fn is_readable_stdin() -> bool {
+         let fd = match stdin.as_fd().try_clone_to_owned() {
+             Ok(fd) => fd,
+             Err(err) => {
+-                log::debug!(
+-                    "for heuristic stdin detection on Unix, \
+-                     could not clone stdin file descriptor \
+-                     (thus assuming stdin is not readable): {err}",
++                log_stdin_err(
++                    line!() - 1,
++                    false,
++                    &err,
+                 );
+                 return false;
+             }
+@@ -193,10 +193,10 @@ pub fn is_readable_stdin() -> bool {
+         let md = match file.metadata() {
+             Ok(md) => md,
+             Err(err) => {
+-                log::debug!(
+-                    "for heuristic stdin detection on Unix, \
+-                     could not get file metadata for stdin \
+-                     (thus assuming stdin is not readable): {err}",
++                log_stdin_err(
++                    line!() - 1,
++                    true,
++                    &err,
+                 );
+                 return false;
+             }
+@@ -206,11 +206,11 @@ pub fn is_readable_stdin() -> bool {
+         let is_fifo = ft.is_fifo();
+         let is_socket = ft.is_socket();
+         let is_readable = is_file || is_fifo || is_socket;
+-        log::debug!(
+-            "for heuristic stdin detection on Unix, \
+-             found that \
+-             is_file={is_file}, is_fifo={is_fifo} and is_socket={is_socket}, \
+-             and thus concluded that is_stdin_readable={is_readable}",
++        log_stdin_res(line!(),
++            is_file,
++            is_fifo,
++            is_socket,
++            is_readable,
+         );
+         is_readable
+     }
+@@ -248,7 +248,7 @@ pub fn is_readable_stdin() -> bool {
+ 
+     !std::io::stdin().is_terminal() && imp()
+ }
+-
++#[cfg(unix)] fn log_stdin_err(line: u32, is_meta: bool, err: &std::io::Error) { if log::Level::Debug <= log::STATIC_MAX_LEVEL && log::Level::Debug <= log::max_level() { if is_meta { log::logger().log(&log::Record::builder().args(format_args!("for heuristic stdin detection on Unix, could not get file metadata for stdin (thus assuming stdin is not readable): {err}")).level(log::Level::Debug).target(module_path!()).module_path_static(Some(module_path!())).file_static(Some(file!())).line(Some(line)).build()); } else { log::logger().log(&log::Record::builder().args(format_args!("for heuristic stdin detection on Unix, could not clone stdin file descriptor (thus assuming stdin is not readable): {err}")).level(log::Level::Debug).target(module_path!()).module_path_static(Some(module_path!())).file_static(Some(file!())).line(Some(line)).build()); } } } fn log_stdin_res(line: u32, is_file: bool, is_fifo: bool, is_socket: bool, is_readable: bool) { if log::Level::Debug <= log::STATIC_MAX_LEVEL && log::Level::Debug <= log::max_level() { log::logger().log(&log::Record::builder().metadata(log::Metadata::builder().level(log::Level::Debug).target(module_path!()).build()).args(format_args!("for heuristic stdin detection on Unix, found that is_file={is_file}, is_fifo={is_fifo} and is_socket={is_socket}, and thus concluded that is_stdin_readable={is_readable}")).module_path_static(Some(module_path!())).file_static(Some(file!())).line(Some(line)).build()); } }
+ /// Returns true if and only if stdin is believed to be connected to a tty
+ /// or a console.
+ ///
